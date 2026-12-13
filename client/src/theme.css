@@ -1,0 +1,312 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-display: "Songti SC", "STSong", "Noto Serif SC", SimSun, serif;
+}
+
+:root {
+  color-scheme: dark;
+  --bg: #0b0e1e;
+  --surface: #171b2e;
+  --surface-2: #1f2440;
+  --text: #eceaf6;
+  --dim: #a7a9c4;
+  --border: #343a5e;
+  --accent: #7c5cd6;
+  --accent-2: #e8c476;
+  --danger: #e0604f;
+  --on-accent: #ffffff;
+  --radius: 12px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-2);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: dark;
+    --bg: #0b0e1e;
+    --surface: #171b2e;
+    --surface-2: #1f2440;
+    --text: #eceaf6;
+    --dim: #a7a9c4;
+    --border: #343a5e;
+    --accent: #7c5cd6;
+    --accent-2: #e8c476;
+    --danger: #e0604f;
+    --on-accent: #ffffff;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+  body {
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+/* Gothic panel: stone-like surface with a thin gold inner line. */
+.gothic-panel {
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px rgba(232, 196, 118, 0.08), 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+
+.card-tier-legendary {
+  border-color: var(--accent-2) !important;
+  box-shadow: 0 0 10px rgba(232, 196, 118, 0.35);
+}
+
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 6px rgba(124, 92, 214, 0.5); }
+  50% { box-shadow: 0 0 16px rgba(124, 92, 214, 0.9); }
+}
+.armed-glow {
+  animation: pulse-glow 1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .armed-glow { animation: none; }
+}
+
+/* Low-HP warning pulse for the battle shield plaque (Battle.tsx). */
+@keyframes hp-low-pulse {
+  0%, 100% { box-shadow: inset 0 1px 0 rgba(254,205,211,0.35), 0 0 5px rgba(244,63,94,0.35), 0 2px 8px rgba(0,0,0,0.45); }
+  50% { box-shadow: inset 0 1px 0 rgba(254,205,211,0.5), 0 0 14px rgba(244,63,94,0.8), 0 2px 8px rgba(0,0,0,0.45); }
+}
+.hp-low-pulse {
+  animation: hp-low-pulse 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .hp-low-pulse { animation: none; }
+}
+
+/* Thin scrollbars inside the landscape home panels. */
+.slim-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+.slim-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.slim-scroll::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 3px;
+}
+
+/* Card face sheen sweep for legendary / 3-star cards. */
+@keyframes card-sheen {
+  0% { transform: translateX(-130%) skewX(-18deg); }
+  55%, 100% { transform: translateX(240%) skewX(-18deg); }
+}
+.card-sheen::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
+  animation: card-sheen 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-sheen::after { animation: none; }
+}
+
+/* ---- Home hero idle animation (HeroElf.tsx) ----
+   Only transform / opacity animate, on a single image layer, so the
+   motion stays fluid with no ghosting or double edges. */
+@keyframes hero-breathe {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  50% { transform: translateY(-0.7%) scale(1.004, 1.013); }
+}
+.hero-breathe {
+  animation: hero-breathe 4.4s ease-in-out infinite;
+  transform-origin: 50% 92%;
+  will-change: transform;
+}
+
+@keyframes hero-sway {
+  0%, 100% { transform: rotate(-0.5deg) translateX(-0.35%); }
+  50% { transform: rotate(0.5deg) translateX(0.35%); }
+}
+.hero-sway {
+  animation: hero-sway 7.6s ease-in-out infinite;
+  transform-origin: 50% 100%;
+  will-change: transform;
+}
+
+/* Staff orb at ~20.5% x / ~10.5% y of the portrait (see HeroElf.tsx). */
+.hero-orb-halo {
+  position: absolute;
+  left: 20.5%;
+  top: 10.5%;
+  width: 38%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(191, 219, 254, 0.55) 0%, rgba(125, 211, 252, 0.32) 38%, rgba(96, 165, 250, 0) 70%);
+  filter: blur(3px);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: hero-orb-pulse 4.4s ease-in-out infinite;
+}
+.hero-orb-core {
+  position: absolute;
+  left: 20.5%;
+  top: 10.5%;
+  width: 17%;
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(240, 249, 255, 0.95) 0%, rgba(186, 230, 253, 0.55) 45%, rgba(147, 197, 253, 0) 72%);
+  mix-blend-mode: screen;
+  pointer-events: none;
+  animation: hero-orb-pulse 4.4s ease-in-out infinite;
+}
+@keyframes hero-orb-pulse {
+  0%, 100% { opacity: 0.5; transform: translate(-50%, -50%) scale(0.9); }
+  50% { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+}
+
+/* Four-point star sparkles twinkling around the orb. */
+.hero-twinkle {
+  position: absolute;
+  background: linear-gradient(180deg, #f0f9ff, #bae6fd);
+  clip-path: polygon(50% 0%, 63% 37%, 100% 50%, 63% 63%, 50% 100%, 37% 63%, 0% 50%, 37% 37%);
+  filter: drop-shadow(0 0 4px rgba(147, 197, 253, 0.9));
+  pointer-events: none;
+  animation: hero-twinkle ease-in-out infinite;
+}
+@keyframes hero-twinkle {
+  0%, 100% { opacity: 0.15; transform: scale(0.55) rotate(0deg); }
+  50% { opacity: 1; transform: scale(1) rotate(25deg); }
+}
+
+/* Light dust rising slowly around the figure, drifting as it fades. */
+.hero-mote {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(224, 242, 254, 0.95) 0%, rgba(125, 211, 252, 0.45) 55%, rgba(125, 211, 252, 0) 75%);
+  box-shadow: 0 0 6px 1px rgba(147, 197, 253, 0.55);
+  opacity: 0;
+  pointer-events: none;
+  animation: hero-mote-rise linear infinite;
+  will-change: transform, opacity;
+}
+@keyframes hero-mote-rise {
+  0% { transform: translate3d(0, 10px, 0); opacity: 0; }
+  14% { opacity: 0.95; }
+  55% { transform: translate3d(7px, -24px, 0); }
+  86% { opacity: 0.65; }
+  100% { transform: translate3d(-5px, -54px, 0); opacity: 0; }
+}
+
+/* ---- Home summon entrance (HeroElf.tsx, login only) ----
+   One-shot 2.7s sequence: the magic circle unfolds flat at her feet
+   (rotateX keeps it lying on the ground plane), she rises out of it
+   while fading in, a light pillar and sparks lift with her, then
+   everything magical dissolves and only the idle layers remain.
+   Overlay pieces rest at opacity 0 so a no-animation environment
+   simply never shows them. */
+.hero-summon-circle {
+  position: absolute;
+  left: 50%;
+  bottom: -4%;
+  width: 118%;
+  aspect-ratio: 1;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: 50% 50%;
+  filter: drop-shadow(0 0 10px rgba(125, 211, 252, 0.65));
+  animation: hero-summon-circle 2.7s ease-out forwards;
+}
+@keyframes hero-summon-circle {
+  0% { opacity: 0; transform: translateX(-50%) rotateX(68deg) rotateZ(-40deg) scale(0.35); }
+  16% { opacity: 1; }
+  62% { opacity: 0.95; transform: translateX(-50%) rotateX(68deg) rotateZ(28deg) scale(1); }
+  100% { opacity: 0; transform: translateX(-50%) rotateX(68deg) rotateZ(52deg) scale(1.07); }
+}
+
+.hero-summon-beam {
+  position: absolute;
+  left: 50%;
+  bottom: -2%;
+  width: 74%;
+  height: 108%;
+  transform: translateX(-50%);
+  background: linear-gradient(to top, rgba(125, 211, 252, 0.4) 0%, rgba(186, 230, 253, 0.16) 45%, rgba(186, 230, 253, 0) 78%);
+  filter: blur(5px);
+  opacity: 0;
+  pointer-events: none;
+  animation: hero-summon-beam 2.7s ease-out forwards;
+}
+@keyframes hero-summon-beam {
+  0% { opacity: 0; }
+  22% { opacity: 1; }
+  68% { opacity: 0.75; }
+  100% { opacity: 0; }
+}
+
+.hero-summon-rise {
+  animation: hero-summon-rise 2.7s cubic-bezier(0.22, 0.7, 0.3, 1) forwards;
+}
+@keyframes hero-summon-rise {
+  0% { opacity: 0; transform: translateY(7%) scale(0.965); filter: brightness(1.7) saturate(0.6); }
+  34% { opacity: 1; filter: brightness(1.35) saturate(0.85); }
+  62% { transform: translateY(0) scale(1); filter: brightness(1.08) saturate(1); }
+  100% { opacity: 1; transform: translateY(0) scale(1); filter: brightness(1) saturate(1); }
+}
+
+.hero-summon-spark {
+  position: absolute;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(240, 249, 255, 0.95) 0%, rgba(125, 211, 252, 0.5) 55%, rgba(125, 211, 252, 0) 78%);
+  box-shadow: 0 0 7px 1px rgba(147, 197, 253, 0.6);
+  opacity: 0;
+  pointer-events: none;
+  animation: hero-summon-spark 1.9s ease-out forwards;
+}
+@keyframes hero-summon-spark {
+  0% { opacity: 0; transform: translateY(6px) scale(0.6); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-64px) scale(1.05); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-breathe, .hero-sway, .hero-orb-halo, .hero-orb-core, .hero-twinkle, .hero-mote,
+  .hero-summon-circle, .hero-summon-beam, .hero-summon-rise, .hero-summon-spark {
+    animation: none;
+  }
+  .hero-orb-halo { opacity: 0.45; transform: translate(-50%, -50%); }
+  .hero-orb-core { opacity: 0.6; transform: translate(-50%, -50%); }
+  .hero-twinkle { opacity: 0.5; }
+  .hero-mote { opacity: 0.35; }
+}
