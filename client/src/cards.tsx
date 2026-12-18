@@ -18,11 +18,12 @@
 // (user rule, 2026-12-17): 1★ white, 2★ blue, 3★ purple, 4★ gold —
 // frame and star pips alike, in battle and out.
 
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import { CardMotif } from "./cartoonArt";
 import {
 ELEMENT_META,
 ELEMENT_ORDER,
+NORMAL_RANK_MAX,
 NORMAL_STAR_MAX,
 NORMAL_STAR_META,
 RANK_MAX,
@@ -34,6 +35,26 @@ type ElementKey,
 type NormalCard,
 type SkillCard,
 } from "./gameData";
+
+// Memo comparator for card faces (2026-12-18 卡顿优化）: the
+// battle HUD re-renders ~8x/s and every card face used to
+// re-render with it. Faces only depend on their primitive props
+// (card objects are module constants); the inline onClick
+// closures capture only the card id/uid, so identity changes
+// there must not defeat the memo. WARNING: because onClick is not
+// compared, a face can keep an old closure — handlers must never
+// read captured state (the deck toggle reads only previous state;
+// a captured-deck toggle caused 取消自动选后不能选别的高级卡）.
+function facePropsEqual<T extends object>(a: T, b: T): boolean {
+  const ka = Object.keys(a) as Array<keyof T>;
+  const kb = Object.keys(b) as Array<keyof T>;
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    if (k === "onClick") continue;
+    if (!Object.is(a[k], b[k])) return false;
+  }
+  return true;
+}
 
 // The whole-element cost of a skill card's first manual cast, as
 // coloured element glyphs (金3 水2 …). Used on both card-face sizes.
@@ -122,11 +143,32 @@ export function CardArtPanel(props: {
   );
 }
 
-// Five rank pips, filled up to the card's permanent rank. `compact`
-// drops the rank-name text (the small battle-hand faces have no room
-// for it; the pips alone still read clearly).
-export function RankPips(props: { rank: number; className?: string; compact?: boolean }) {
-  const rank = Math.max(1, Math.min(RANK_MAX, props.rank));
+// Permanent-rank marker. Skill cards (max 5阶） show five pips
+// filled up to the rank; normal cards (max 100阶， pass
+// max={NORMAL_RANK_MAX}) show a diamond plus the numeric rank —
+// 100 pips would not fit any face. `compact` drops the "/100"
+// suffix on the small faces.
+export function RankPips(props: {
+  rank: number;
+  max?: number;
+  className?: string;
+  compact?: boolean;
+}) {
+  const max = props.max ?? RANK_MAX;
+  const rank = Math.max(1, Math.min(max, props.rank));
+  if (max > RANK_MAX) {
+    return (
+      <span
+        className={`inline-flex items-center gap-[3px] ${props.className ?? ""}`}
+        aria-label={`永久${rank}阶，最高${max}阶`}
+      >
+        <span className="inline-block h-[6px] w-[6px] rotate-45 bg-amber-300" />
+        <span className="text-[9px] font-bold leading-none text-amber-200">
+          {rank}阶{props.compact ? "" : `/${max}`}
+        </span>
+      </span>
+    );
+  }
   return (
     <span className={`inline-flex items-center gap-[2px] ${props.className ?? ""}`} aria-label={RANK_NAMES[rank - 1]}>
       {Array.from({ length: RANK_MAX }, (_, i) => (
@@ -159,7 +201,7 @@ export interface SkillFaceProps {
   ariaLabel?: string;
 }
 
-export function SkillCardFace(props: SkillFaceProps) {
+function SkillCardFaceInner(props: SkillFaceProps) {
   const { card } = props;
   const mini = props.variant === "mini";
   const compact = props.variant === "compact";
@@ -321,7 +363,7 @@ export function SkillCardFace(props: SkillFaceProps) {
 // badge at the top-left rim and a crescent notch at the bottom.
 // No rank, no name plate: the battle hand stays icon-only, exactly
 // like the reference's left card zone.
-export function SkillOrb(props: {
+function SkillOrbInner(props: {
   card: SkillCard;
   armed?: boolean;
   onClick?: () => void;
@@ -380,12 +422,12 @@ export interface NormalFaceProps {
   ariaLabel?: string;
 }
 
-export function NormalCardFace(props: NormalFaceProps) {
+function NormalCardFaceInner(props: NormalFaceProps) {
   const { card } = props;
   const star = Math.max(1, Math.min(NORMAL_STAR_MAX, props.star));
   const mini = props.variant === "mini";
   const compact = props.variant === "compact";
-  const rank = Math.max(1, Math.min(RANK_MAX, props.rank ?? 1));
+  const rank = Math.max(1, Math.min(NORMAL_RANK_MAX, props.rank ?? 1));
   // Star colour (user rule, 2026-12-17): 1★ white / 2★ blue /
   // 3★ purple / 4★ gold — the frame and the star pips share it on
   // every variant, so a hand card's tier reads at a glance.
@@ -427,7 +469,7 @@ export function NormalCardFace(props: NormalFaceProps) {
         // Compact face for the card-selection screens: artwork plus a
         // slim strip (rank pips + star level), no description text.
         <div className="flex items-center justify-between px-1 py-0.5">
-          <RankPips rank={rank} compact />
+          <RankPips rank={rank} max={NORMAL_RANK_MAX} compact />
           {stars}
         </div>
       ) : mini ? (
@@ -448,7 +490,7 @@ export function NormalCardFace(props: NormalFaceProps) {
             {stars}
           </div>
           <div className="mt-1 flex items-center justify-between">
-            <RankPips rank={rank} />
+            <RankPips rank={rank} max={NORMAL_RANK_MAX} />
             <span className="text-[9px] text-white/50">永久阶位</span>
           </div>
           <p className="mt-1 line-clamp-2 min-h-7 text-[10px] leading-snug text-white/70">{card.desc}</p>
@@ -485,3 +527,9 @@ export function NormalCardFace(props: NormalFaceProps) {
     </div>
   );
 }
+
+export const SkillCardFace = memo(SkillCardFaceInner, facePropsEqual);
+
+export const SkillOrb = memo(SkillOrbInner, facePropsEqual);
+
+export const NormalCardFace = memo(NormalCardFaceInner, facePropsEqual);

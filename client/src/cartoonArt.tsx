@@ -3,7 +3,7 @@
 // 粗描边（ink）+ 平涂大色块，与战斗 canvas 的 cartoon.ts 同一
 // 视觉语言。旧贴图素材保留在 assets/ 作回退，不再引用。
 
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useRef } from "react";
 import { drawCartoonMonsterPortrait } from "./cartoon";
 
 export const INK = "#241133";
@@ -12,7 +12,7 @@ const SW = 5; // 主描边宽（viewBox 100 单位）
 // ---------- 主角立绘（首页/登录） ----------
 
 /** 卡通精灵法师立绘：大头、金发大团、尖耳、青绿斗篷、白裙、法杖蓝宝珠。 */
-export function CartoonElfSvg(props: { className?: string }) {
+function CartoonElfSvgInner(props: { className?: string }) {
   return (
     <svg
       viewBox="0 0 200 300"
@@ -108,7 +108,7 @@ export type CartoonIconName =
   | "pet";
 
 /** 粗描边大色块 UI 图标（viewBox 100）。 */
-export function CartoonIcon(props: { name: CartoonIconName; className?: string }) {
+function CartoonIconInner(props: { name: CartoonIconName; className?: string }) {
   const s = { stroke: INK, strokeWidth: SW, strokeLinejoin: "round" as const, strokeLinecap: "round" as const };
   const body = (() => {
     switch (props.name) {
@@ -240,7 +240,7 @@ export function CartoonIcon(props: { name: CartoonIconName; className?: string }
 // ---------- 卡面主体（22 张） ----------
 
 /** 每张卡的大色块主体 motif（viewBox 100），粗描边。 */
-export function CardMotif(props: { kind: "skill" | "normal"; id: number; className?: string }) {
+function CardMotifInner(props: { kind: "skill" | "normal"; id: number; className?: string }) {
   const s = { stroke: INK, strokeWidth: SW, strokeLinejoin: "round" as const, strokeLinecap: "round" as const };
   const key = `${props.kind}-${props.id}`;
   const body = (() => {
@@ -524,7 +524,7 @@ export function CardMotif(props: { kind: "skill" | "normal"; id: number; classNa
 // ---------- 怪物小图 / 卡通背景 ----------
 
 /** 怪物小图：canvas 绘制同一套卡通怪物（下一波预告/图鉴用）。 */
-export function CartoonMonsterThumb(props: { type: string; className?: string; size?: number }) {
+function CartoonMonsterThumbInner(props: { type: string; className?: string; size?: number }) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   const size = props.size ?? 72;
   useEffect(() => {
@@ -551,7 +551,7 @@ export function CartoonMonsterThumb(props: { type: string; className?: string; s
 }
 
 /** 页面卡通夜空背景：平涂色带 + 大月亮 + 星芒 + 云团 + 远山。 */
-export function CartoonSky(props: { className?: string }) {
+function CartoonSkyInner(props: { className?: string }) {
   return (
     <svg
       viewBox="0 0 1200 675"
@@ -614,7 +614,7 @@ export function CartoonSky(props: { className?: string }) {
 // ---------- 宠物肖像（7 只，B 卡通夸张风） ----------
 // viewBox 100，粗描边平涂，与战斗 canvas 的 drawCartoonPet 同一
 // 造型语言：小蝙蝠 / 史莱姆 / 独角兽 / 精灵龙 / 古龙 / 凤凰 / 麒麟。
-export function PetPortrait(props: { speciesId: number; className?: string }) {
+function PetPortraitInner(props: { speciesId: number; className?: string }) {
   const s = { stroke: INK, strokeWidth: SW, strokeLinejoin: "round" as const, strokeLinecap: "round" as const };
   const eyes = (x1: number, x2: number, y: number, r = 4.6) => (
     <>
@@ -756,3 +756,15 @@ export function PetPortrait(props: { speciesId: number; className?: string }) {
     </svg>
   );
 }
+
+export const CartoonElfSvg = memo(CartoonElfSvgInner);
+
+export const CartoonIcon = memo(CartoonIconInner);
+
+export const CardMotif = memo(CardMotifInner);
+
+export const CartoonSky = memo(CartoonSkyInner);
+
+export const PetPortrait = memo(PetPortraitInner);
+
+export const CartoonMonsterThumb = memo(CartoonMonsterThumbInner);

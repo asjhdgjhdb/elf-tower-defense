@@ -70,16 +70,28 @@ function paint(
   ow: number = OW, alpha = 1,
 ) {
   if (alpha <= 0.01) return;
-  g.save();
+  // Manual state restore instead of save()/restore() — see
+  // cartoon.ts paint (2026-12-18 卡顿优化）.
+  const prevAlpha = g.globalAlpha;
+  const prevJoin = g.lineJoin;
+  const prevCap = g.lineCap;
+  const prevStroke = g.strokeStyle;
+  const prevWidth = g.lineWidth;
+  const prevFill = g.fillStyle;
   g.globalAlpha = alpha;
   g.lineJoin = "round";
   g.lineCap = "round";
   g.strokeStyle = INK;
-  g.lineWidth = ow;
+  if (ow > 0) g.lineWidth = ow;
   g.stroke(path);
   g.fillStyle = fill;
   g.fill(path);
-  g.restore();
+  g.globalAlpha = prevAlpha;
+  g.lineJoin = prevJoin;
+  g.lineCap = prevCap;
+  g.strokeStyle = prevStroke;
+  g.lineWidth = prevWidth;
+  g.fillStyle = prevFill;
 }
 
 /** 果冻团块轮廓：半径被谐波调制的闭合曲线，火球/雾团/云团共用。 */

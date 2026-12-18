@@ -10,31 +10,31 @@
 // landT；锁链 0.62s 锁住；时停 0.67s 冻结），画面与结算同帧。
 
 import {
-  ARROWRAIN_FIRST_LAUNCH_T,
-  ARROWRAIN_FLIGHT_T,
-  ARROWRAIN_INTERVAL_T,
-  DOOM_CHARGE_T,
-  DOOM_TIP_END_X,
-  DOOM_TIP_START_OFF,
-  DOOM_TRAVEL_T,
-  FIREBALL_FLY_T,
-  FIREBALL_LAUNCH_T,
-  HOLYCHAIN_BIND_T,
-  METEOR_FALLS,
-  METEOR_IMPACT_XS,
-  PIERCE_DRAW_T,
-  PIERCE_NOCK_FWD,
-  PIERCE_PULL,
-  PIERCE_STAGGER_T,
-  PIERCE_TRAVEL_T,
-  ROAD_Y,
-  TIMESTOP_FORM_T,
-  TOWER_X,
-  W,
-  dragonFlameLength,
-  type BattleState,
-  type Effect,
-  type Monster,
+ARROWRAIN_FIRST_LAUNCH_T,
+ARROWRAIN_FLIGHT_T,
+ARROWRAIN_INTERVAL_T,
+DOOM_CHARGE_T,
+DOOM_TIP_END_X,
+DOOM_TIP_START_OFF,
+DOOM_TRAVEL_T,
+FIREBALL_FLY_T,
+FIREBALL_LAUNCH_T,
+HOLYCHAIN_BIND_T,
+METEOR_FALLS,
+METEOR_IMPACT_XS,
+PIERCE_DRAW_T,
+PIERCE_NOCK_FWD,
+PIERCE_PULL,
+PIERCE_STAGGER_T,
+PIERCE_TRAVEL_T,
+ROAD_Y,
+TIMESTOP_FORM_T,
+TOWER_X,
+W,
+dragonFlameLength,
+type BattleState,
+type Effect,
+type Monster,
 } from "./engine";
 
 // ---------- 卡通工具箱 ----------
@@ -67,16 +67,32 @@ type G = CanvasRenderingContext2D;
 /** 平涂 + 粗描边。 */
 function paint(g: G, path: Path2D, fill: string, ow: number = OW, alpha = 1) {
   if (alpha <= 0.01) return;
-  g.save();
+  // Manual state restore instead of save()/restore() (2026-12-18
+  // 卡顿优化）: paint runs hundreds of times per frame and the
+  // full state-stack copy adds up on phones. Every property paint
+  // touches is put back, including lineWidth — ow=0 deliberately
+  // strokes at the caller's inherited width (canvas ignores a
+  // lineWidth of 0), exactly as the save/restore version did.
+  const prevAlpha = g.globalAlpha;
+  const prevJoin = g.lineJoin;
+  const prevCap = g.lineCap;
+  const prevStroke = g.strokeStyle;
+  const prevWidth = g.lineWidth;
+  const prevFill = g.fillStyle;
   g.globalAlpha = alpha;
   g.lineJoin = "round";
   g.lineCap = "round";
   g.strokeStyle = INK;
-  g.lineWidth = ow;
+  if (ow > 0) g.lineWidth = ow;
   g.stroke(path);
   g.fillStyle = fill;
   g.fill(path);
-  g.restore();
+  g.globalAlpha = prevAlpha;
+  g.lineJoin = prevJoin;
+  g.lineCap = prevCap;
+  g.strokeStyle = prevStroke;
+  g.lineWidth = prevWidth;
+  g.fillStyle = prevFill;
 }
 function circ(cx: number, cy: number, r: number): Path2D {
   const p = new Path2D();
@@ -149,7 +165,11 @@ function thickLine(
   g: G, pts: Array<[number, number]>, color: string, w: number, alpha = 1,
 ) {
   if (alpha <= 0.01 || pts.length < 2) return;
-  g.save();
+  const prevAlpha = g.globalAlpha;
+  const prevJoin = g.lineJoin;
+  const prevCap = g.lineCap;
+  const prevStroke = g.strokeStyle;
+  const prevWidth = g.lineWidth;
   g.globalAlpha = alpha;
   g.lineJoin = "round";
   g.lineCap = "round";
@@ -160,7 +180,11 @@ function thickLine(
     pts.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
     g.stroke();
   }
-  g.restore();
+  g.globalAlpha = prevAlpha;
+  g.lineJoin = prevJoin;
+  g.lineCap = prevCap;
+  g.strokeStyle = prevStroke;
+  g.lineWidth = prevWidth;
 }
 function projArc(x0: number, y0: number, x1: number, y1: number, p: number, lift: number) {
   const q = clamp01(p);
@@ -199,6 +223,67 @@ function debris(
   }
 }
 
+
+// ---------- 静态层缓存（2026-12-18 卡顿优化）----------
+// 背景与高塔绝大部分是静止的平涂大块，原先每帧重画（背景约
+// 900 次、高塔约 600 次画布调用），手机上光栅化跟不上就微微
+// 卡顿。静止部分按当前渲染倍率渲染到离屏画布一次，之后每帧
+// 1:1 贴回；星星眨眼、云漂移、旗帜、火把、爪印圈仍逐帧画，
+// 画面与逐帧全画一致。缓存四周留 LAYER_PAD 余量，震屏平移
+// 时不露边；渲染倍率变化（缩放/动态分辨率）时自动重建。
+const LAYER_PAD = 28;
+
+interface LayerCache {
+  canvas: HTMLCanvasElement;
+  scale: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function blitLayer(
+  g: G,
+  cache: LayerCache | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  render: (cg: G) => void,
+): LayerCache | null {
+  const scale = g.getTransform().a;
+  if (!(scale > 0) || typeof document === "undefined") {
+    render(g);
+    return cache;
+  }
+  let c = cache;
+  if (
+    !c ||
+    Math.abs(c.scale - scale) > 0.001 ||
+    c.x !== x ||
+    c.y !== y ||
+    c.w !== w ||
+    c.h !== h
+  ) {
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const cg = canvas.getContext("2d");
+    if (!cg) {
+      render(g);
+      return cache;
+    }
+    cg.setTransform(scale, 0, 0, scale, -x * scale, -y * scale);
+    render(cg);
+    c = { canvas, scale, x, y, w, h };
+  }
+  const alpha = g.globalAlpha;
+  g.globalAlpha = 1;
+  g.drawImage(c.canvas, x, y, w, h);
+  g.globalAlpha = alpha;
+  return c;
+}
+
 // ---------- 战斗背景 ----------
 
 /**
@@ -206,10 +291,29 @@ function debris(
  * 城堡剪影、墓碑枯树、笔直大石板路。几何与旧版一致：路面顶边
  * ROAD_Y+6，怪物脚线不变。
  */
+let skyLayer: LayerCache | null = null;
+let groundLayer: LayerCache | null = null;
+
 export function drawCartoonBackground(
   g: G, vx: number, vy: number, vw: number, vh: number, now: number,
 ) {
-  const bottom = vy + vh;
+  // 天空+月亮、远山到路面都是静止的，走静态层缓存；中间的
+  // 星星眨眼与云漂移逐帧画，叠放顺序与逐帧全画时一致。
+  skyLayer = blitLayer(
+    g, skyLayer,
+    vx - LAYER_PAD, vy - LAYER_PAD, vw + LAYER_PAD * 2, ROAD_Y - vy + LAYER_PAD,
+    (cg) => drawSkyStatic(cg, vx, vy, vw, vh),
+  );
+  drawSkyLive(g, vx, vy, vw, vh, now);
+  groundLayer = blitLayer(
+    g, groundLayer,
+    vx - LAYER_PAD, 130, vw + LAYER_PAD * 2, vy + vh + LAYER_PAD - 130,
+    (cg) => drawGroundStatic(cg, vx, vy, vw, vh),
+  );
+}
+
+/** 静止层一：天空三档平涂色带 + 大月亮。 */
+function drawSkyStatic(g: G, vx: number, vy: number, vw: number, vh: number) {
   // 天空三档平涂色带
   const bands: Array<[number, string]> = [
     [0, "#2c2470"],
@@ -217,19 +321,13 @@ export function drawCartoonBackground(
     [0.72, "#4a3aa8"],
     [1, "#553f9e"],
   ];
+  g.fillStyle = bands[0]![1];
+  g.fillRect(vx - LAYER_PAD, vy - LAYER_PAD, vw + LAYER_PAD * 2, LAYER_PAD + 1);
   for (let i = 0; i < bands.length - 1; i++) {
     const [f0, c] = bands[i]!;
     const f1 = bands[i + 1]![0];
     g.fillStyle = c;
-    g.fillRect(vx, vy + f0 * vh, vw, (f1 - f0) * vh + 1);
-  }
-  // 星星：四角星大块面，慢慢眨
-  for (let i = 0; i < 46; i++) {
-    const x = vx + hash(i * 3.7) * vw;
-    const y = vy + hash(i * 9.1) * vh * 0.52;
-    const tw = 0.55 + 0.45 * Math.sin(now / 700 + i * 1.7);
-    const r = (3.5 + hash(i * 5.3) * 5) * tw;
-    paint(g, star4(x, y, r, i), i % 4 === 0 ? "#ffd23f" : "#fff3c4", 2, 0.95);
+    g.fillRect(vx - LAYER_PAD, vy + f0 * vh, vw + LAYER_PAD * 2, (f1 - f0) * vh + 1);
   }
   // 大月亮（右上）：粗描边圆盘 + 陨石坑 + 眯眼笑
   const moonX = vx + vw * 0.8;
@@ -252,6 +350,18 @@ export function drawCartoonBackground(
   g.arc(moonX, moonY + moonR * 0.18, moonR * 0.3, Math.PI * 0.15, Math.PI * 0.85);
   g.stroke();
   g.restore();
+}
+
+/** 逐帧层：星星慢慢眨、云团缓慢漂。 */
+function drawSkyLive(g: G, vx: number, vy: number, vw: number, vh: number, now: number) {
+  // 星星：四角星大块面，慢慢眨
+  for (let i = 0; i < 46; i++) {
+    const x = vx + hash(i * 3.7) * vw;
+    const y = vy + hash(i * 9.1) * vh * 0.52;
+    const tw = 0.55 + 0.45 * Math.sin(now / 700 + i * 1.7);
+    const r = (3.5 + hash(i * 5.3) * 5) * tw;
+    paint(g, star4(x, y, r, i), i % 4 === 0 ? "#ffd23f" : "#fff3c4", 2, 0.95);
+  }
   // 云团：粗描边扁团，缓慢漂
   const cloud = (cx: number, cy: number, s: number, color: string) => {
     const p = new Path2D();
@@ -265,10 +375,16 @@ export function drawCartoonBackground(
   cloud(vx - 160 + drift, vy + vh * 0.16, 1.05, "#6a5acd");
   cloud(vx - 160 + ((drift + vw * 0.55) % (vw + 320)), vy + vh * 0.3, 0.8, "#5b4bb3");
   cloud(vx + vw * 0.34 + Math.sin(now / 2600) * 14, vy + vh * 0.1, 0.66, "#7a68d8");
+}
+
+/** 静止层二：远山、城堡、枯树墓碑、草地与大石板路。 */
+function drawGroundStatic(g: G, vx: number, vy: number, vw: number, vh: number) {
+  const bottom = vy + vh;
   // 远山两层大色块
   const hill = (baseY: number, amp: number, color: string, seed: number) => {
     const p = new Path2D();
-    p.moveTo(vx - 10, bottom);
+    p.moveTo(vx - LAYER_PAD - 10, bottom + LAYER_PAD);
+    p.lineTo(vx - LAYER_PAD - 10, baseY);
     p.lineTo(vx - 10, baseY);
     const steps = 7;
     for (let i = 1; i <= steps; i++) {
@@ -277,7 +393,8 @@ export function drawCartoonBackground(
       const px = vx + ((i - 0.5) / steps) * (vw + 20) - 10;
       p.quadraticCurveTo(px, y - amp * 0.55, x, baseY - Math.abs(Math.sin(seed + (i + 0.5) * 1.35)) * amp * 0.4);
     }
-    p.lineTo(vx + vw + 10, bottom);
+    p.lineTo(vx + vw + LAYER_PAD + 10, baseY - Math.abs(Math.sin(seed + (steps + 0.5) * 1.35)) * amp * 0.4);
+    p.lineTo(vx + vw + LAYER_PAD + 10, bottom + LAYER_PAD);
     p.closePath();
     paint(g, p, color, OW);
   };
@@ -324,12 +441,12 @@ export function drawCartoonBackground(
   tomb(vx + vw * 0.86, 0.8, 0.1);
   // 草地带：路面后一排草丛大块
   g.fillStyle = "#37b24d";
-  g.fillRect(vx, ROAD_Y - 6, vw, 14);
+  g.fillRect(vx - LAYER_PAD, ROAD_Y - 6, vw + LAYER_PAD * 2, 14);
   g.strokeStyle = INK;
   g.lineWidth = OW_S;
   g.beginPath();
-  g.moveTo(vx, ROAD_Y - 6);
-  g.lineTo(vx + vw, ROAD_Y - 6);
+  g.moveTo(vx - LAYER_PAD, ROAD_Y - 6);
+  g.lineTo(vx + vw + LAYER_PAD, ROAD_Y - 6);
   g.stroke();
   for (let i = 0; i < 26; i++) {
     const x = vx + hash(i * 7.3) * vw;
@@ -349,11 +466,11 @@ export function drawCartoonBackground(
     { y: 42, h: 38, w: 196, off: 20 },
   ];
   g.fillStyle = "#5b4bb3";
-  g.fillRect(vx, deckTop, vw, bottom - deckTop);
+  g.fillRect(vx - LAYER_PAD, deckTop, vw + LAYER_PAD * 2, bottom + LAYER_PAD - deckTop);
   rows.forEach((row, ri) => {
     let x = vx - row.w + row.off;
     let idx = 0;
-    while (x < vx + vw + row.w) {
+    while (x < vx + vw + LAYER_PAD + row.w) {
       const v = hash(ri * 131 + idx * 17.3);
       const color = v < 0.33 ? "#8f7bd8" : v < 0.66 ? "#7a63c7" : "#9d8ae0";
       paint(g, rr(x + 3, deckTop + row.y + 3, row.w - 6, row.h - 5, 9), color, OW_S);
@@ -367,10 +484,10 @@ export function drawCartoonBackground(
   const faceY = deckTop + 80;
   if (faceY < bottom) {
     g.fillStyle = "#3f3690";
-    g.fillRect(vx, faceY, vw, bottom - faceY);
-    thickLine(g, [[vx, faceY], [vx + vw, faceY]], "#553f9e", 4);
-    for (let x = vx + 40; x < vx + vw; x += 150)
-      thickLine(g, [[x, faceY + 8], [x, bottom - 6]], "#2c2470", 5);
+    g.fillRect(vx - LAYER_PAD, faceY, vw + LAYER_PAD * 2, bottom + LAYER_PAD - faceY);
+    thickLine(g, [[vx - LAYER_PAD, faceY], [vx + vw + LAYER_PAD, faceY]], "#553f9e", 4);
+    for (let x = vx - 110; x < vx + vw + LAYER_PAD; x += 150)
+      thickLine(g, [[x, faceY + 8], [x, bottom + LAYER_PAD - 6]], "#2c2470", 5);
   }
 }
 
@@ -390,7 +507,178 @@ function doorOpenAmount(elapsed: number): number {
  * 双开木门带开合动画（开局打开再合上，doorOverride 优先）、
  * 两侧火把、宠物爪印圈。受击时整塔红闪抖动。
  */
+let towerLayer: LayerCache | null = null;
+
 export function drawCartoonTower(g: G, s: BattleState, now: number) {
+  // 静止的塔身走静态层缓存，旗帜/火把/爪印圈逐帧画；受击红闪
+  // 与开门动画期间（开局几秒）整塔逐帧画，画面不变。
+  const open = s.doorOverride ?? doorOpenAmount(s.elapsed);
+  if (s.towerFlash > 0 || open > 0.02) {
+    drawCartoonTowerLive(g, s, now);
+    return;
+  }
+  towerLayer = blitLayer(g, towerLayer, -300, -64, 264, 452, (cg) => drawTowerStatic(cg));
+  drawTowerAnimated(g, now);
+}
+
+/** 静止层：塔身、城垛、锥顶、徽记、藤蔓、关着的大门。 */
+function drawTowerStatic(g: G) {
+  const baseY = ROAD_Y + 12;
+  // 接触影
+  paint(g, ell(-188, baseY + 4, 104, 13), "#241133", 0, 0.35);
+  // 塔身：微收分梯形大块
+  const body = poly([[-272, baseY], [-258, 92], [-118, 92], [-104, baseY]]);
+  paint(g, body, "#c9bdf2", OW + 1);
+  // 右侧暗面色阶
+  paint(g, poly([[-150, 92], [-118, 92], [-104, baseY], [-138, baseY]]), "#a794e0", 0, 0.85);
+  // 石砖大块：粗横线 + 错缝竖线（裁在塔身内）
+  g.save();
+  g.clip(body);
+  g.strokeStyle = INK;
+  g.lineWidth = OW_S;
+  g.lineCap = "round";
+  for (let y = 128; y < baseY; y += 36) {
+    g.beginPath();
+    g.moveTo(-276, y);
+    g.lineTo(-100, y);
+    g.stroke();
+  }
+  for (let r = 0; r < 7; r++) {
+    const y0 = 92 + r * 36;
+    for (let x = -258 + (r % 2) * 34; x < -112; x += 68) {
+      g.beginPath();
+      g.moveTo(x, y0 + 3);
+      g.lineTo(x - 2, y0 + 33);
+      g.stroke();
+    }
+  }
+  // 几块砖换色
+  paint(g, rr(-248, 164, 62, 32, 8), "#b3a4ea", 0, 0.9);
+  paint(g, rr(-180, 236, 62, 32, 8), "#b3a4ea", 0, 0.9);
+  paint(g, rr(-252, 272, 62, 32, 8), "#d8cff7", 0, 0.9);
+  g.restore();
+  paint(g, body, "rgba(0,0,0,0)", OW + 1);
+  // 城垛
+  for (let i = 0; i < 5; i++) {
+    const x = -262 + i * 34;
+    paint(g, rr(x, 62, 26, 36, 6), "#c9bdf2", OW);
+  }
+  paint(g, rr(-268, 88, 160, 16, 7), "#8f7bd8", OW);
+  // 中央锥顶 + 旗
+  paint(g, poly([[-228, 66], [-188, -16], [-148, 66]]), "#ff5d8f", OW);
+  paint(g, poly([[-188, -16], [-148, 66], [-172, 66]]), "#e0447c", 0, 0.9);
+  thickLine(g, [[-188, -16], [-188, -40]], INK, 3.4);
+  // 月亮徽记 + 小窗
+  paint(g, circ(-188, 138, 17), "#ffd23f", OW);
+  paint(g, circ(-180, 132, 14), "#c9bdf2", 0);
+  paint(g, rr(-238, 118, 22, 30, 10), "#ffe9a8", OW_S);
+  paint(g, rr(-140, 118, 22, 30, 10), "#ffe9a8", OW_S);
+  thickLine(g, [[-227, 120], [-227, 146]], INK, 2.6);
+  thickLine(g, [[-129, 120], [-129, 146]], INK, 2.6);
+  // 藤蔓大叶
+  thickLine(g, [[-262, baseY], [-252, 280], [-260, 220]], "#2f9e44", 6);
+  for (const [lx, ly, a] of [[-254, 292, -0.7], [-248, 252, 0.6], [-258, 214, -0.5]] as Array<[number, number, number]>)
+    paint(g, ell(lx, ly, 13, 8, a), "#40c057", OW_S);
+  // ---- 大门：拱形门洞 + 双开木门（开合动画） ----
+  const doorL = -196;
+  const doorR = -118;
+  const doorTop = 186;
+  const arch = new Path2D();
+  arch.moveTo(doorL, baseY);
+  arch.lineTo(doorL, doorTop + 44);
+  arch.quadraticCurveTo(doorL, doorTop, (doorL + doorR) / 2, doorTop);
+  arch.quadraticCurveTo(doorR, doorTop, doorR, doorTop + 44);
+  arch.lineTo(doorR, baseY);
+  arch.closePath();
+  paint(g, arch, "#2c1a4d", OW + 1);
+  const open = 0; // 静止层固定关门，开门动画走逐帧版
+  g.save();
+  g.clip(arch);
+  // 门内暖光
+  if (open > 0.02) paint(g, ell(-157, baseY - 60, 30 + open * 26, 78), "#ffd23f", 0, 0.35 + open * 0.4);
+  const leaf = (hingeX: number, dir: 1 | -1, amt: number) => {
+    const w = 39 * (1 - amt * 0.82);
+    const x0 = dir === 1 ? hingeX : hingeX - w;
+    const p = new Path2D();
+    p.moveTo(x0, baseY);
+    p.lineTo(x0, doorTop + 40);
+    p.quadraticCurveTo(x0 + (dir === 1 ? w : 0), doorTop + 2, x0 + w, doorTop + 26);
+    p.lineTo(x0 + w, baseY);
+    p.closePath();
+    paint(g, p, "#b5651d", OW_S);
+    // 木板粗线 + 铁带 + 门环
+    g.save();
+    g.clip(p);
+    g.strokeStyle = INK;
+    g.lineWidth = OW_S * 0.8;
+    for (let i = 1; i < 3; i++) {
+      g.beginPath();
+      g.moveTo(x0 + (w / 3) * i, doorTop);
+      g.lineTo(x0 + (w / 3) * i, baseY);
+      g.stroke();
+    }
+    g.restore();
+    for (const by of [doorTop + 58, doorTop + 108]) {
+      paint(g, rr(x0 + 2, by, Math.max(4, w - 4), 11, 4), "#495057", OW_S * 0.7);
+      paint(g, circ(x0 + 8, by + 5.5, 2.6), "#ffd23f", 1.6);
+      paint(g, circ(x0 + w - 8, by + 5.5, 2.6), "#ffd23f", 1.6);
+    }
+    const ringX = dir === 1 ? x0 + w - 9 : x0 + 9;
+    g.save();
+    g.strokeStyle = INK;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = "#ffd23f";
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  };
+  leaf(doorL, 1, Math.min(1, open * 1.12));
+  leaf(doorR, -1, Math.max(0, Math.min(1, (open - 0.09) / 0.91)));
+  g.restore();
+  paint(g, arch, "rgba(0,0,0,0)", OW + 1);
+  // 门框石块
+  for (let i = 0; i < 5; i++) {
+    const a = Math.PI * (0.08 + i * 0.21);
+    const x = -157 + Math.cos(a) * -46;
+    const y = doorTop + 40 - Math.sin(a) * 46;
+    paint(g, circ(x, y, 9), "#8f7bd8", OW_S);
+  }
+}
+
+/** 逐帧层：旗帜飘动、两侧火把、宠物爪印圈呼吸。 */
+function drawTowerAnimated(g: G, now: number) {
+  const wave = Math.sin(now / 300) * 3;
+  paint(g, poly([[-188, -40], [-158, -33 + wave], [-188, -25]]), "#ffd23f", OW_S);
+  // 两侧火把：粗火焰团
+  for (const tx of [-216, -98]) {
+    thickLine(g, [[tx, 252], [tx, 228]], "#8a5a2b", 7);
+    const fl = 1 + Math.sin(now / 110 + tx) * 0.14;
+    paint(g, blob(tx, 214, 15 * fl, tx, now, 0.16, 0.78, 1.25), "#ff922b", OW_S);
+    paint(g, blob(tx, 218, 8.5 * fl, tx + 3, now, 0.14, 0.75, 1.2), "#ffd23f", OW_S * 0.7);
+  }
+  // 宠物爪印圈（主角左侧路面）
+  const pulse = 0.82 + Math.sin(now / 620) * 0.18;
+  paint(g, ell(-98, 350, 27, 8.5), "#4dabf7", OW_S, 0.3 + pulse * 0.25);
+  g.save();
+  g.strokeStyle = "#a5d8ff";
+  g.lineWidth = 3;
+  g.setLineDash([7, 6]);
+  g.beginPath();
+  g.ellipse(-98, 350, 27, 8.5, 0, 0, Math.PI * 2);
+  g.stroke();
+  g.setLineDash([]);
+  g.restore();
+  paint(g, ell(-98, 351, 5, 3.6), "#e7f5ff", OW_S * 0.6, pulse);
+  for (const [tx, ty] of [[-7, -2.4], [-2.4, -4.4], [2.4, -4.4], [7, -2.4]] as Array<[number, number]>)
+    paint(g, ell(-98 + tx, 350 + ty, 2.1, 2.7), "#e7f5ff", OW_S * 0.5, pulse);
+}
+
+function drawCartoonTowerLive(g: G, s: BattleState, now: number) {
   const baseY = ROAD_Y + 12;
   const flash = s.towerFlash > 0;
   const shakeX = flash ? Math.sin(now / 24) * 2.4 : 0;
@@ -2517,6 +2805,25 @@ export function drawCartoonEffect(g: G, s: BattleState, e: Effect, k: number, no
       paint(g, circ(cx, topY + 2, 14), "#ffd23f", OW_S);
       paint(g, star4(cx, topY + 2, 10, now / 700), "#ffffff", OW_S * 0.6);
       g.restore();
+      return true;
+    }
+    case "doomburst": {
+      // 终焉之箭命中爆点（2026-12-18 卡顿优化）：原先落到旧贴图
+      // 层，会在战斗中触发整套序列帧下载解码，且与全游戏 B 风
+      // 不一致；改卡通月光爆裂，与箭体同色系。
+      const sc = 1 + 0.15 * ((e.x2 || 1) - 1);
+      drawCartoonBlast(g, e.x, e.y, 58 * sc, k, now, 7.7, ["#3b5bdb", "#74c0fc", "#d0ebff"]);
+      for (let i = 0; i < 5; i++) {
+        const a = -Math.PI / 2 + (i - 2) * 0.55;
+        const d = (26 + k * 62) * sc;
+        paint(
+          g,
+          star4(e.x + Math.cos(a) * d, e.y + Math.sin(a) * d, (11 - k * 5) * sc, now / 260 + i),
+          "#e7f5ff",
+          OW_S * 0.7,
+          1 - k,
+        );
+      }
       return true;
     }
     default:

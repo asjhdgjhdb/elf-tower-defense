@@ -693,21 +693,63 @@ export const SKILL_COSTS: Record<number, Partial<Record<ElementKey, number>>> = 
 };
 
 // ---------- card ranks （升阶） ----------
-// Every skill card and normal card has a permanent rank from 1 to 5, stored
-// in the account save. Ranks are bought with 卡牌碎片 (card fragments),
-// which are granted at battle settlement. In battle, a normal card also has
-// a temporary star level from merging; the permanent rank is the base and
-// always applies on top of the star level.
+// Skill cards （高级/传说） have a permanent rank from 1 to 5; normal
+// cards go 1 to 100 (user-fixed 2026-12-18: 普通卡阶位增加到100阶）.
+// Ranks are stored in the account save and bought with 卡牌碎片
+// (card fragments), granted at battle settlement. In battle, a
+// normal card also has a temporary star level from merging; the
+// permanent rank is the base and always applies on top of the star
+// level. Normal ranks 1-5 keep their original numbers exactly
+// (effect multiplier, power, and the old 五阶 = 120,000 power), so
+// nobody is nerfed; ranks 6-100 are the long tail on top.
 
-export const RANK_MAX = 5;
+export const RANK_MAX = 5; // skill cards （高级/传说）
+export const NORMAL_RANK_MAX = 100; // normal cards, per star level
 export const RANK_NAMES = ["一阶", "二阶", "三阶", "四阶", "五阶"];
+
+// Normal-card ranks are PER STAR LEVEL (user-fixed 2026-12-18:
+// 不同星数都要能升阶）: each of the 6 normal cards has four
+// independent rank tracks (1星白/2星蓝/3星紫/4星金）, 24 tracks in
+// all, stored flat at index (cardId-1)*4 + (star-1). Battle reads
+// the track matching the hand card's current star. Legacy saves
+// carry 6 entries (one rank per card); that rank seeds all four
+// star tracks, so existing progress and power are preserved.
+export function normalRankIndex(cardId: number, star: number): number {
+  const s = Math.max(1, Math.min(NORMAL_STAR_MAX, Math.floor(star) || 1));
+  return (cardId - 1) * NORMAL_STAR_MAX + (s - 1);
+}
+
+export function normalRankOf(ranks: number[] | undefined, cardId: number, star: number): number {
+  if (!ranks) return 1;
+  const value =
+    ranks.length >= NORMAL_CARDS.length * NORMAL_STAR_MAX
+      ? ranks[normalRankIndex(cardId, star)]
+      : ranks[cardId - 1];
+  return Math.max(1, Math.min(NORMAL_RANK_MAX, Math.floor(value ?? 1) || 1));
+}
+
+// Any stored shape -> the current 24-track layout (legacy 6-entry
+// ranks replicate across the four stars; missing entries = 1阶）.
+export function normalizeNormalRankTracks(ranks: number[] | undefined): number[] {
+  return NORMAL_CARDS.flatMap((card) =>
+    Array.from({ length: NORMAL_STAR_MAX }, (_, i) => normalRankOf(ranks, card.id, i + 1)),
+  );
+}
+
+// Display label for a normal card's rank (1阶 .. 100阶）.
+export function normalRankLabel(rank: number): string {
+  return `${Math.max(1, Math.min(NORMAL_RANK_MAX, Math.floor(rank) || 1))}阶`;
+}
 
 // Cost in fragments to go from `rank` to `rank + 1`.
 export function skillRankUpCost(card: SkillCard, rank: number): number {
   return (card.tier === "传说" ? 25 : 15) * rank;
 }
+// Normal cards: 4 + rank/5 fragments (1→2阶 4 碎片， 99→100阶 23
+// 碎片； 1→100阶 one card totals 1,346 fragments — a long-term
+// grind at ~14-24 fragments per clear,拟定待调）.
 export function normalRankUpCost(rank: number): number {
-  return 8 * rank;
+  return 4 + Math.floor(Math.max(1, rank) / 5);
 }
 
 // ---------- settlement rewards （通关全给 / 失败按波数比例） ----------
@@ -766,13 +808,20 @@ export function petCoinReward(won: boolean, wavesHeld: number, level: number): n
 }
 
 // 宠物币 sources (user, 2026-12-18): 通关 settlement above, Boss
-// kills, 活动 rewards (ACTIVITIES petCoins), 每日副本 (once a day,
+// kills, 活动 rewards (ACTIVITIES petCoins), 每日副本 (3 runs a day,
 // full clear pays PET_DUNGEON_REWARD, a loss pays the wave share),
 // 挂机 idle accrual, and 分解 (decomposing a pet refunds coins).
-// Daily budget ≈ 8 星尘 pets (80 coins): 每日副本 40 + 挂机 24 +
-// one normal clear 20 = 84, before Boss/activity extras.
+// Daily coin budget ≈ 每日副本 40x3 + 挂机 24 + one normal clear 20
+// = 164, before Boss/activity extras. The dungeon is also the main
+// pet source now: each run drops PET_DUNGEON_DROPS_PER_RUN pets at
+// high realms directly (user-fixed 2026-12-18 — 每天3次、每把8只、
+// 直接掉高境界宠物，10点升境界保持不变； drop table below by
+// PET_SPECIES), so realm progression no longer needs years of
+// swallowing shop-bought 恶魔 pets.
 export const PET_COIN_BOSS_KILL = 10;
 export const PET_DUNGEON_REWARD = 40;
+export const PET_DUNGEON_RUNS_PER_DAY = 3;
+export const PET_DUNGEON_DROPS_PER_RUN = 8;
 // 挂机： 1 coin per 30 minutes, accrual capped at 24 (12 hours).
 export const PET_IDLE_MS_PER_COIN = 30 * 60 * 1000;
 export const PET_IDLE_CAP = 24;
@@ -796,8 +845,19 @@ export function skillRankMults(rank: number): { dmg: number; ctrl: number; range
   return { dmg: 1 + 0.15 * r, ctrl: 1 + 0.12 * r, range: 1 + 0.06 * r, cd: 1 - 0.04 * r };
 }
 export function normalRankMult(rank: number): number {
-  const r = Math.max(1, Math.min(RANK_MAX, rank)) - 1;
-  return 1 + 0.2 * r;
+  const r = Math.max(1, Math.min(NORMAL_RANK_MAX, rank));
+  // Ranks 1-5 keep the original curve (五阶 = 1.8x); each rank past
+  // 5 adds +3.5%, so 100阶 = 1.8 + 0.035*95 ≈ 5.13x base effect.
+  return r <= RANK_MAX ? 1 + 0.2 * (r - 1) : 1.8 + 0.035 * (r - RANK_MAX);
+}
+
+// Radius growth for the area normal cards （冰锥/毒刺/毒雾）: ranks
+// 1-5 keep the original +5%/rank （五阶 = 1.2x), past 5 only
+// +0.5%/rank so 100阶 = 1.675x instead of a screen-wide 5.95x.
+// Engine cast radius and the Battle drag preview both read this.
+export function normalRankRangeMult(rank: number): number {
+  const r = Math.max(1, Math.min(NORMAL_RANK_MAX, rank));
+  return r <= RANK_MAX ? 1 + 0.05 * (r - 1) : 1.2 + 0.005 * (r - RANK_MAX);
 }
 
 // ---------- 抽奖加成 (lottery bonuses, 2026-12-18) ----------
@@ -1065,15 +1125,18 @@ export function lotteryStats(levels: number[] | undefined): LotteryStats {
   };
 }
 
-// Effective tower max HP with lottery bonuses and the 高塔血量
-// gem folded in.
+// Effective tower max HP with lottery bonuses, the 高塔血量 gem
+// and the 裤子 (clothing) bonus folded in.
 export function effectiveTowerMax(
   base: number,
   levels: number[] | undefined,
   gemTowerHpPct = 0,
+  clothingTowerHpPct = 0,
 ): number {
   const st = lotteryStats(levels);
-  return Math.round((base + st.flatTowerHp) * (1 + st.towerHpPct + gemTowerHpPct));
+  return Math.round(
+    (base + st.flatTowerHp) * (1 + st.towerHpPct + gemTowerHpPct + clothingTowerHpPct),
+  );
 }
 
 
@@ -1146,6 +1209,52 @@ export function petSpeciesById(id: number): PetSpecies {
 
 export function petPrice(species: PetSpecies): number {
   return PET_QUALITY_META[species.quality].price;
+}
+
+// 每日副本 pet drops (user-fixed 2026-12-18): 3 runs a day, 8 pets
+// per full clear, dropped at high realms directly — swallowing
+// stays 10 points per realm, this is the output side that makes it
+// reachable. Realm chances are a fitted starting point (待放验后调）:
+// 魔将 55% / 魔王 32% / 魔尊 11% / 魔皇 2%, never 魔神 (the top realm
+// is still earned by swallowing) and never 恶魔 (the shop sells
+// those). Species is uniform over all 7. At 24 drops a day that is
+// roughly 魔将 13 + 魔王 8 + 魔尊 2.6 + 魔皇 0.5 a day, putting one
+// 魔神 at about two weeks of daily runs once crits/direct-ups count.
+// A loss drops the wave share of 8 (same rule as the coin reward),
+// so entering and dying on purpose farms nothing.
+export const PET_DUNGEON_DROP_TABLE: { realm: number; chance: number }[] = [
+  { realm: 1, chance: 0.55 }, // 魔将
+  { realm: 2, chance: 0.32 }, // 魔王
+  { realm: 3, chance: 0.11 }, // 魔尊
+  { realm: 4, chance: 0.02 }, // 魔皇
+];
+
+export interface PetDungeonDrop {
+  speciesId: number;
+  realm: number;
+}
+
+export function petDungeonDropCount(won: boolean, wavesHeld: number): number {
+  return Math.floor(PET_DUNGEON_DROPS_PER_RUN * rewardShare(won, wavesHeld));
+}
+
+export function rollPetDungeonDrops(
+  count: number,
+  rng: () => number = Math.random,
+): PetDungeonDrop[] {
+  return Array.from({ length: Math.max(0, Math.floor(count)) }, () => {
+    let roll = rng();
+    let realm = PET_DUNGEON_DROP_TABLE[PET_DUNGEON_DROP_TABLE.length - 1]!.realm;
+    for (const entry of PET_DUNGEON_DROP_TABLE) {
+      if (roll < entry.chance) {
+        realm = entry.realm;
+        break;
+      }
+      roll -= entry.chance;
+    }
+    const species = PET_SPECIES[Math.min(PET_SPECIES.length - 1, Math.floor(rng() * PET_SPECIES.length))]!;
+    return { speciesId: species.id, realm };
+  });
 }
 
 // One owned pet. `points` is progress toward the next realm (0..9);
@@ -1421,8 +1530,9 @@ export const WEAPON_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
 // socketed once, so the 15 sockets are 15 different effects at
 // their best drawn quality. Kind ids encode the category:
 // 1-5 攻击， 6-10 控制， 11-15 生存 (the server mirror relies on it).
-// Quality rises by SWALLOWING gems of the SAME quality (any kind),
-// mirroring the pet rules exactly (user-fixed 2026-12-18): 10 points
+// Quality rises by SWALLOWING gems of the SAME category AND the
+// SAME quality (different categories cannot swallow each other —
+// user-fixed 2026-12-18), mirroring the pet numbers: 10 points
 // per quality, one swallowed gem grants 1 + the points that gem
 // itself had banked, a 10% crit grants +5 extra points, and a 1%
 // roll raises the quality directly (banked points are kept).
@@ -1540,18 +1650,22 @@ export interface GemSwallowResult {
 }
 
 // One swallow, user rules (2026-12-18): food must be the same
-// QUALITY as the target (the caller enforces it); the food's kind /
+// CATEGORY （攻击/控制/生存 — different categories cannot swallow
+// each other) and the same QUALITY as the target; the food's kind /
 // effect is NOT inherited — the target keeps its own effect and
 // only its quality rises. Gain = 1 + food's banked points, 10%
 // crit +5 extra, 1% direct quality-up keeping banked points.
 // Overflow carries over, so one big swallow can cross two
-// qualities. `rng` is injectable for tests. Returns null at 彩虹.
+// qualities. `rng` is injectable for tests. Returns null at 彩虹
+// and on a category/quality mismatch.
 export function swallowGem(
   target: GemInstance,
   food: GemInstance,
   rng: () => number = Math.random,
 ): GemSwallowResult | null {
   if (target.quality >= GEM_QUALITY_MAX) return null;
+  if (food.quality !== target.quality) return null;
+  if (gemCategoryOfKind(food.kindId) !== gemCategoryOfKind(target.kindId)) return null;
   const roll = rng();
   if (roll < GEM_SWALLOW_DIRECT_CHANCE) {
     const quality = target.quality + 1;
@@ -1742,13 +1856,223 @@ export function gemPower(
   return Math.min(500_000, total);
 }
 
+// ---------- 衣服 (clothing, 2026-12-18) ----------
+// User-fixed design: NOT set-based （不按套装） — six single slots
+// 王冠 / 上衣 / 裤子 / 鞋子 / 斗篷 / 饰品， no quality tiers, only
+// levels 1-5 （不同价值的衣服有不同的等级）; bonuses a notch higher
+// than the comparable lottery/gem lines （加成稍微高一点） and the
+// clothing power slot raised 800,000 → 1,500,000 (six Lv5 pieces
+// at 250,000 each fill it exactly). One stat per slot, always on
+// in battle like lottery/gems. Acquisition (user-fixed): bought
+// with 游戏币 in the clothing shop (price by level, any slot),
+// dropped by 世界挑战 (daily challenge battle, below), and traded
+// player-to-player in the 拍卖行 (auction house, server actions).
+// Duplicates decompose back into coins at 30% of the shop price.
+export type ClothingStatKey =
+  | "critDmg"
+  | "cardDmg"
+  | "towerHpPct"
+  | "attackSpeed"
+  | "elementGain"
+  | "critRate";
+
+export interface ClothingSlot {
+  id: number; // 1-6, save format — append-only, never reorder
+  name: string;
+  icon: string;
+  stat: ClothingStatKey;
+  statLabel: string;
+  // Effect per level in percentage points (Lv5 = 5x this).
+  perLevel: number;
+  // Display name of the piece at each level 1-5.
+  pieceNames: string[];
+}
+
+export const CLOTHING_SLOTS: ClothingSlot[] = [
+  { id: 1, name: "王冠", icon: "👑", stat: "critDmg", statLabel: "暴击伤害", perLevel: 12, pieceNames: ["小银冠", "月光冠", "星辉王冠", "恶魔王冠", "童话至尊冠"] },
+  { id: 2, name: "上衣", icon: "👕", stat: "cardDmg", statLabel: "卡牌伤害", perLevel: 8, pieceNames: ["粗布上衣", "月光长袍", "星纹法袍", "恶魔礼服", "童话至尊袍"] },
+  { id: 3, name: "裤子", icon: "👖", stat: "towerHpPct", statLabel: "高塔血量", perLevel: 10, pieceNames: ["粗布长裤", "月光长裤", "星纹长裤", "恶魔长裤", "童话至尊裤"] },
+  { id: 4, name: "鞋子", icon: "👟", stat: "attackSpeed", statLabel: "攻击速度", perLevel: 6, pieceNames: ["布鞋", "月光靴", "星纹战靴", "恶魔战靴", "童话至尊靴"] },
+  { id: 5, name: "斗篷", icon: "🧥", stat: "elementGain", statLabel: "元素获取", perLevel: 12, pieceNames: ["灰斗篷", "月光斗篷", "星辉斗篷", "恶魔斗篷", "童话至尊斗篷"] },
+  { id: 6, name: "饰品", icon: "💍", stat: "critRate", statLabel: "暴击率", perLevel: 4, pieceNames: ["木坠饰", "月光坠饰", "星辉项链", "恶魔之心", "童话至尊饰"] },
+];
+
+export const CLOTHING_LEVEL_MAX = 5;
+export const CLOTHING_INVENTORY_MAX = 100;
+// Shop price in 游戏币 by piece level (index = level - 1); the
+// same table prices every slot. 拟定待调 against coin income
+// (a clear pays ~100 early to ~2,500 at level 200 plus kill coins).
+export const CLOTHING_PRICES = [200, 600, 1_500, 3_200, 6_500];
+// Level colours for display only (levels, not quality tiers):
+// 1 白 2 蓝 3 紫 4 金 5 红， like the normal-card star colours.
+export const CLOTHING_LEVEL_COLORS = ["#e2e8f0", "#60a5fa", "#c084fc", "#ffd23f", "#ff6b6b"];
+export const CLOTHING_LEVEL_BG = [
+  "rgba(226,232,240,0.10)",
+  "rgba(96,165,250,0.14)",
+  "rgba(192,132,252,0.14)",
+  "rgba(255,210,63,0.14)",
+  "rgba(255,107,107,0.16)",
+];
+
+export interface ClothingInstance {
+  uid: string;
+  slot: number; // 1-6 into CLOTHING_SLOTS
+  level: number; // 1-5
+}
+
+export function clothingSlotById(id: number): ClothingSlot {
+  return CLOTHING_SLOTS.find((s) => s.id === id) ?? CLOTHING_SLOTS[0]!;
+}
+
+export function clothingPieceName(piece: { slot: number; level: number }): string {
+  const slot = clothingSlotById(piece.slot);
+  const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(piece.level) || 1));
+  return slot.pieceNames[lv - 1] ?? slot.name;
+}
+
+export function clothingPrice(level: number): number {
+  const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(level) || 1));
+  return CLOTHING_PRICES[lv - 1]!;
+}
+
+// 分解 refund: 30% of the shop price of that level.
+export function clothingDecomposeValue(piece: { level: number }): number {
+  return Math.round(clothingPrice(piece.level) * 0.3);
+}
+
+// 战力 of one equipped piece by level: a Lv5 piece is 250,000
+// (six of them fill the 1,500,000 clothing slot), lower levels
+// take the same cumulative share as card ranks (4/12/28/55/100%).
+const CLOTHING_POWER_FRACTION = [0.04, 0.12, 0.28, 0.55, 1];
+export function clothingPiecePower(level: number): number {
+  const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(level) || 1));
+  return Math.round(250_000 * CLOTHING_POWER_FRACTION[lv - 1]!);
+}
+
+// The pieces actually worn: one per slot, valid uid and matching
+// slot (the server normalizes the same way). Everything
+// downstream — stats, power, UI — reads this.
+export function equippedClothes(
+  clothes: ClothingInstance[] | undefined,
+  equipped: Array<string | null> | undefined,
+): Array<{ piece: ClothingInstance; slot: number }> {
+  if (!clothes?.length || !equipped?.length) return [];
+  const byUid = new Map(clothes.map((c) => [c.uid, c]));
+  const out: Array<{ piece: ClothingInstance; slot: number }> = [];
+  CLOTHING_SLOTS.forEach((slotDef, i) => {
+    const uid = equipped[i];
+    if (!uid) return;
+    const piece = byUid.get(uid);
+    if (!piece || piece.slot !== slotDef.id) return;
+    out.push({ piece, slot: slotDef.id });
+  });
+  return out;
+}
+
+// Aggregated battle multipliers from the worn pieces. Fractions
+// are plain ratios (0.4 = +40%).
+export interface ClothingStats {
+  critDmg: number;
+  cardDmg: number;
+  towerHpPct: number;
+  attackSpeed: number;
+  elementGain: number;
+  critRate: number;
+}
+
+export function clothingStats(
+  clothes: ClothingInstance[] | undefined,
+  equipped: Array<string | null> | undefined,
+): ClothingStats {
+  const st: ClothingStats = {
+    critDmg: 0, cardDmg: 0, towerHpPct: 0, attackSpeed: 0, elementGain: 0, critRate: 0,
+  };
+  for (const { piece } of equippedClothes(clothes, equipped)) {
+    const slot = clothingSlotById(piece.slot);
+    const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(piece.level) || 1));
+    st[slot.stat] += (slot.perLevel * lv) / 100;
+  }
+  return st;
+}
+
+// 战力 from worn clothing alone (the 1,500,000 slot).
+export function clothingPower(
+  clothes: ClothingInstance[] | undefined,
+  equipped: Array<string | null> | undefined,
+): number {
+  const total = equippedClothes(clothes, equipped).reduce(
+    (sum, { piece }) => sum + clothingPiecePower(piece.level),
+    0,
+  );
+  return Math.min(1_500_000, total);
+}
+
+export function clothingEffectText(piece: { slot: number; level: number }): string {
+  const slot = clothingSlotById(piece.slot);
+  const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(piece.level) || 1));
+  return `${slot.statLabel} +${slot.perLevel * lv}%`;
+}
+
+// 世界挑战 (world challenge, 2026-12-18): a daily challenge battle
+// whose reward is clothing. Strength scales off the player's
+// progress like the pet dungeon but hotter (highest cleared + 15,
+// clamped 10..100, monster HP x1.5 / damage x1.3 on top of the
+// level scaling). 3 runs a day, counted on finish like the
+// dungeon. A clear drops one piece (random slot, level by the
+// weights below — Lv5 is a 5% chase); a loss that still holds 20+
+// waves drops one Lv1-2 piece so a hard fight is never empty.
+// Drop weights/prices are 拟定待调 after playtesting.
+export const CHALLENGE_RUNS_PER_DAY = 3;
+export const CHALLENGE_LEVEL_BONUS = 15;
+export const CHALLENGE_HP_MUL = 1.5;
+export const CHALLENGE_DMG_MUL = 1.3;
+export const CHALLENGE_COIN_MUL = 1.2;
+export const CHALLENGE_DROP_WEIGHTS = [35, 30, 20, 10, 5]; // Lv1..Lv5 on a clear
+export const CHALLENGE_LOSS_MIN_WAVES = 20;
+
+export function challengeLevelFor(highestCleared: number): number {
+  return Math.max(10, Math.min(100, highestCleared + CHALLENGE_LEVEL_BONUS));
+}
+
+// One challenge drop roll, or null when the run earns nothing.
+// `rng` is injectable for tests.
+export function rollChallengeDrop(
+  won: boolean,
+  wavesHeld: number,
+  rng: () => number = Math.random,
+): { slot: number; level: number } | null {
+  const slot = 1 + Math.floor(rng() * CLOTHING_SLOTS.length);
+  if (won) {
+    const total = CHALLENGE_DROP_WEIGHTS.reduce((a, b) => a + b, 0);
+    let roll = rng() * total;
+    for (let i = 0; i < CHALLENGE_DROP_WEIGHTS.length; i++) {
+      roll -= CHALLENGE_DROP_WEIGHTS[i]!;
+      if (roll < 0) return { slot, level: i + 1 };
+    }
+    return { slot, level: CLOTHING_LEVEL_MAX };
+  }
+  if (wavesHeld >= CHALLENGE_LOSS_MIN_WAVES) {
+    return { slot, level: rng() < 0.7 ? 1 : 2 };
+  }
+  return null;
+}
+
+// 拍卖行 (auction house): player listings run 24 hours; the
+// server (actions.ts) owns escrow/settlement. These bounds are
+// shared by the UI inputs and the server request schemas.
+export const AUCTION_DURATION_MS = 24 * 60 * 60 * 1000;
+export const AUCTION_MIN_PRICE = 10;
+export const AUCTION_MAX_PRICE = 9_999_999;
+
 // ---------- 战力 (combat power) ----------
 // One total power number per player, derived entirely from the save
 // (no extra stored field, so existing accounts get their power the
-// moment this ships). Full build = 10,500,000, split by system
-// (user-fixed 2026-12-18; 武器核心宝石 +500,000 added the same day
-// without shrinking any existing slot):
-//   卡阶 4,000,000 — ALL 22 cards count: 6 normal + 8 高级 + 8 传说，
+// moment this ships). Full build = 11,920,000, split by system
+// (user-fixed 2026-12-18; 武器核心宝石 +500,000, normal cards
+// to 100阶 +720,000 and 衣服 raised 800,000 → 1,500,000 the same
+// day without shrinking any existing slot):
+//   卡阶 4,720,000 — ALL 22 cards count: 6 normal (100阶） + 8 高级
+//     + 8 传说，
 //     every card's permanent rank counts whether or not the card is
 //     in the 8-card deck brought into a battle.
 //   武器 1,500,000 — the currently EQUIPPED weapon only; swapping
@@ -1759,25 +2083,26 @@ export function gemPower(
 //     100%/70%/40% of their instance power, capped at the slot.
 //   武器核心宝石 500,000 — the 15 socketed gems by quality
 //     (gemPower; 15 rainbow gems fill it exactly).
-//   衣服 800,000 — reserved slot, contributes 0 until it lands.
+//   衣服 1,500,000 — the six worn pieces （王冠/上衣/裤子/鞋子/
+//     斗篷/饰品） by level (clothingPower; six Lv5 fill it exactly).
 // A brand-new account (all cards 一阶 + 普通法杖） starts at exactly
 // 190,000.
-export const POWER_MAX_TOTAL = 10_500_000;
+export const POWER_MAX_TOTAL = 11_920_000;
 
 export const POWER_CAPS = {
-  normalCards: 720_000, // 6 张 × 120,000
+  normalCards: 1_440_000, // 6 张 × 4 星 × 60,000 (100阶/条）
   advancedCards: 1_280_000, // 8 张高级 × 160,000
   legendaryCards: 2_000_000, // 8 张传说 × 250,000
   weapon: 1_500_000,
-  clothing: 800_000,
+  clothing: 1_500_000, // 6 部位 × 250,000 (Lv5)
   lottery: 1_000_000,
   pet: 2_700_000, // 宠物含阵法
   gems: 500_000, // 武器核心 15 颗宝石
 } as const;
 
-// Cumulative share of a card's max power at each permanent rank
-// （一阶 → 五阶）: early ranks are cheap, the last rank is the big
-// jump, so a 五阶 card is worth 25x its 一阶 self.
+// Cumulative share of a skill card's max power at each permanent
+// rank （一阶 → 五阶）: early ranks are cheap, the last rank is the
+// big jump, so a 五阶 card is worth 25x its 一阶 self.
 const RANK_POWER_FRACTION = [0.04, 0.12, 0.28, 0.55, 1];
 
 function rankPower(maxPerCard: number, rank: number): number {
@@ -1785,8 +2110,16 @@ function rankPower(maxPerCard: number, rank: number): number {
   return Math.round(maxPerCard * RANK_POWER_FRACTION[r - 1]!);
 }
 
+// Normal cards (100阶 per star track): ONE track's power. Ranks
+// 1-5 keep a quarter of the original per-card table （五阶 =
+// 30,000/track, so a legacy 五阶 card replicated over four stars
+// still totals the original 120,000 — no nerf), then power climbs
+// linearly to 60,000 at 100阶. 24 tracks fill the 1,440,000 slot.
+// The server mirror in actions.ts must match this exactly.
 export function normalCardPower(rank: number): number {
-  return rankPower(120_000, rank);
+  const r = Math.max(1, Math.min(NORMAL_RANK_MAX, Math.floor(rank) || 1));
+  if (r <= RANK_MAX) return rankPower(30_000, r);
+  return 30_000 + Math.round(((r - RANK_MAX) / (NORMAL_RANK_MAX - RANK_MAX)) * 30_000);
 }
 
 export function skillCardPower(card: SkillCard, rank: number): number {
@@ -1835,9 +2168,15 @@ export function computePower(save: {
   formationPetUids?: Array<string | null>;
   gems?: GemInstance[];
   gemSockets?: Array<string | null>;
+  clothes?: ClothingInstance[];
+  equippedClothes?: Array<string | null>;
 }): PowerBreakdown {
   const normalCards = NORMAL_CARDS.reduce(
-    (sum, c) => sum + normalCardPower(save.normalRanks[c.id - 1] ?? 1),
+    (sum, c) =>
+      sum +
+      Array.from({ length: NORMAL_STAR_MAX }, (_, i) =>
+        normalCardPower(normalRankOf(save.normalRanks, c.id, i + 1)),
+      ).reduce((a, b) => a + b, 0),
     0,
   );
   let advancedCards = 0;
@@ -1851,8 +2190,8 @@ export function computePower(save: {
   const weapon = weaponPower(save.equippedWeapon);
   // 抽奖加成 feeds its slot from the 30 bonus levels; 宠物 feeds
   // its slot from the formation's three pets at 100%/70%/40%;
-  // 衣服 is not built yet and contributes 0 until it lands.
-  const clothing = 0;
+  // 衣服 feeds its slot from the six worn pieces by level.
+  const clothing = clothingPower(save.clothes, save.equippedClothes);
   const lottery = lotteryPower(save.lotteryLevels);
   const pet = petPower(save.pets, save.formationPetUids);
   const gems = gemPower(save.gems, save.gemSockets);
@@ -1918,6 +2257,7 @@ export const POWER_MILESTONES: PowerMilestone[] = [
   { power: 7_500_000, coins: 5_000, fragments: 500 },
   { power: 9_000_000, coins: 8_000, fragments: 800 },
   { power: 10_000_000, coins: 15_000, fragments: 1_500 },
+  { power: 11_920_000, coins: 30_000, fragments: 3_000 },
 ];
 
 export function claimableMilestones(totalPower: number, claimed: number[]): PowerMilestone[] {

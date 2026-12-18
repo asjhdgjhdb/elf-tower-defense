@@ -58,13 +58,9 @@ type Effect,
 type Monster,
 } from "./engine";
 import {
-BAT_DOWN_URL,
 ELF_SIDE_CAST_URL,
 ELF_SIDE_URL,
-SPRITE_URLS,
-THROWER_THROW_URL,
 TOWER_TALL_URL,
-WALK_FRAME_B,
 } from "./sprites";
 import { FX_URLS } from "./fxSprites";
 import { drawDragonRig } from "./dragonRig";
@@ -86,19 +82,19 @@ drawTrueMeteorFall,
 import { drawNormalEffect, drawNormalTornadoes, drawNormalZone } from "./normalFx";
 import { REACTION_ELEMENT_META } from "./gameData";
 import {
-  drawCartoonBackground,
-  drawCartoonDemon,
-  drawCartoonDragon,
-  drawCartoonEffect,
-  drawCartoonElf,
-  drawCartoonMonster,
-  drawCartoonMonsterPortrait,
-  drawCartoonPet,
-  drawCartoonProjectile,
-  drawCartoonRoots,
-  drawCartoonTower,
-  drawCartoonVineFront,
-  drawCartoonZone,
+drawCartoonBackground,
+drawCartoonDemon,
+drawCartoonDragon,
+drawCartoonEffect,
+drawCartoonElf,
+drawCartoonMonster,
+drawCartoonMonsterPortrait,
+drawCartoonPet,
+drawCartoonProjectile,
+drawCartoonRoots,
+drawCartoonTower,
+drawCartoonVineFront,
+drawCartoonZone,
 } from "./cartoon";
 // 改风格前旧绘制（路面/藤笼前层/根须/恶魔齿轮贴图版）保留作回退，
 // 当前由 cartoon.ts 接管，不再调用。
@@ -8586,6 +8582,30 @@ function drawTower(g: CanvasRenderingContext2D, s: BattleState, now: number) {
 // radius the old vector figures used). The three 小怪 (bat / thrower /
 // spider) are drawn noticeably smaller than the rest; 普通 / 精英 / Boss
 // keep their size.
+// Body width/height ratio per monster type (the retired sprite
+// crops' aspects, kept as numbers): shadow width and burn-flame
+// spread still derive from it, but no sprite file is fetched any
+// more — the B 卡通夸张风 body is code-drawn (cartoon.ts). The old
+// code still called spriteImage() for every monster every frame,
+// downloading + decoding 14 sprite files nothing drew (2026-12-18
+// 卡顿优化）.
+const BODY_ASPECT: Record<string, number> = {
+  bat: 543 / 560,
+  thrower: 500 / 560,
+  skeleton: 403 / 560,
+  zombie: 305 / 560,
+  archer: 392 / 560,
+  gargoyle: 383 / 560,
+  werewolf: 527 / 560,
+  vampire: 449 / 557,
+  necromancer: 489 / 560,
+  knight: 420 / 513,
+  banshee: 411 / 560,
+  boss: 558 / 539,
+  spider: 560 / 398,
+  cultist: 327 / 560,
+};
+
 const SPRITE_H: Record<string, number> = {
   bat: 3.0,
   spider: 2.6,
@@ -8606,75 +8626,79 @@ const SPRITE_H: Record<string, number> = {
 // Draws the monster body only and returns the sprite's top offset;
 // HP bars / badges are a separate pass (drawMonsterBars) so the
 // 月光藤蔓 front vines can cover the body without covering the bars.
+// Pre-rendered contact-shadow sprite: the exact radial gradient
+// the per-monster shadow used to build every frame (centre
+// rgba(3,6,16,0.44) -> 0.62 stop -> transparent), baked once into
+// a 256x64 canvas and scaled to each monster's shadow ellipse.
+let shadowCanvas: HTMLCanvasElement | null = null;
+function shadowSprite(): HTMLCanvasElement | null {
+  if (shadowCanvas) return shadowCanvas;
+  if (typeof document === "undefined") return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const cg = canvas.getContext("2d");
+  if (!cg) return null;
+  // The old fill was an ellipse (ry = 0.17 rx) clipped from a
+  // circular radial gradient, so alpha fell off with
+  // sqrt(u^2 + 0.17^2 v^2) in ellipse-normalised coords; bake
+  // that exact falloff (0.68 = 0.17 * 256/64) into the sprite.
+  cg.translate(128, 32);
+  cg.scale(1, 0.68);
+  const grad = cg.createRadialGradient(0, 0, 2, 0, 0, 128);
+  grad.addColorStop(0, "rgba(3,6,16,0.44)");
+  grad.addColorStop(0.62, "rgba(3,6,16,0.242)");
+  grad.addColorStop(1, "rgba(3,6,16,0)");
+  cg.fillStyle = grad;
+  cg.fillRect(-128, -48, 256, 96);
+  shadowCanvas = canvas;
+  return canvas;
+}
+
+// measureText width cache (badge labels repeat every frame for
+// every monster; the font is part of the key).
+const textWidthCache = new Map<string, number>();
+function textWidth(g: CanvasRenderingContext2D, text: string): number {
+  const key = `${g.font}|${text}`;
+  let w = textWidthCache.get(key);
+  if (w === undefined) {
+    if (textWidthCache.size > 512) textWidthCache.clear();
+    w = g.measureText(text).width;
+    textWidthCache.set(key, w);
+  }
+  return w;
+}
+
 function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number): number {
   const frozen = m.freeze > 0 || m.stun > 0;
-  // --- Pose frame for this instant, drawn as ONE sprite, never a
-  // blend: each pose frame is an independent painting of the monster
-  // (measured: they differ across the whole canvas, not just in the
-  // moving limb), so crossfading two frames would show a double body
-  // — a ghost. Instead the swaps are timed to the extremes of the
-  // stride / flap cycle, where the pose changes anyway, and the
-  // smoothness comes from the body's continuous sinusoidal motion
-  // below, the distance-driven walkPhase and the engine's fixed
-  // substeps. The bat alternates its wings-up / wings-down artwork on
-  // a fast flap clock, each frame anchored on its own body centre so
-  // the body stays put while the wings sweep; the spider, skeleton
-  // and zombie alternate two stride frames in step with walkPhase;
-  // the thrower shows its throw-release frame for the whole attack
-  // window the engine opens when the bone leaves its hand.
-  let url = SPRITE_URLS[m.type];
-  let anchor: { ax: number; ay: number } | null = null;
-  if (m.type === "bat") {
-    if (Math.sin(now / 85 + m.walkPhase * 2.2) < 0) {
-      url = BAT_DOWN_URL;
-      anchor = { ax: 0.32, ay: 0.31 };
-    } else {
-      anchor = { ax: 0.34, ay: 0.71 };
-    }
-  } else if (m.type === "thrower" && m.attackT > 0.02) {
-    url = THROWER_THROW_URL;
-  } else if (!frozen && WALK_FRAME_B[m.type]) {
-    const stride =
-      m.type === "spider"
-        ? Math.floor((m.walkPhase * 1.7) / Math.PI) % 2
-        : Math.floor(m.walkPhase / Math.PI) % 2;
-    if (stride === 1) url = WALK_FRAME_B[m.type];
-  }
-  const img = url ? spriteImage(url) : null;
-  const hasSprite = !!img && imgReady(img);
-  let dispW = m.r * 2;
-  let dispH = m.r * 2;
-  if (hasSprite) {
-    dispH = m.r * (SPRITE_H[m.type] ?? 3.4);
-    dispW = dispH * (img.naturalWidth / img.naturalHeight);
-  }
-  // Sprite's top edge relative to the monster's anchor point: ground
-  // units stand with the sprite's bottom just below the ground point,
-  // flyers are centre-anchored — except the bat, whose draw offset
-  // follows its per-frame body anchor.
+  // Body box from the type's display height/aspect (SPRITE_H /
+  // BODY_ASPECT above): the code-drawn cartoon body stands in the
+  // same box the old sprite did, so foot line, HP-bar height and
+  // shadow width are unchanged. The bat's bar anchor still follows
+  // its flap phase so the bar rides the wingbeat.
+  const dispH = m.r * (SPRITE_H[m.type] ?? 3.4);
+  const dispW = dispH * (BODY_ASPECT[m.type] ?? 0.75);
   let topOff = m.fly ? -dispH / 2 : m.r + 12 - dispH;
-  let leftOff = -dispW / 2;
-  if (anchor) {
-    leftOff = -anchor.ax * dispW;
-    topOff = -anchor.ay * dispH;
+  if (m.type === "bat") {
+    topOff = -(Math.sin(now / 85 + m.walkPhase * 2.2) < 0 ? 0.31 : 0.71) * dispH;
   }
 
-  // Contact shadow (battle-page polish): a soft dark ellipse pooled
-  // at the feet — on the deck for ground units, on the road under
-  // flyers — so every monster is visibly grounded and lifts off the
-  // deepened backdrop instead of hovering on it.
+  // Contact shadow: a soft dark ellipse pooled at the feet — on
+  // the deck for ground units, on the road under flyers — so every
+  // monster is visibly grounded. One pre-rendered gradient sprite
+  // scaled per monster (2026-12-18 卡顿优化： was a fresh radial
+  // gradient + ellipse fill per monster per frame).
   {
     const shY = m.fly ? ROAD_Y + 16 : m.y + m.r + 11;
-    const shW = dispW * (m.fly ? 0.30 : 0.38);
-    const shA = m.fly ? 0.20 : 0.44;
-    const shGrad = g.createRadialGradient(m.x, shY, 1, m.x, shY, shW);
-    shGrad.addColorStop(0, `rgba(3,6,16,${shA})`);
-    shGrad.addColorStop(0.62, `rgba(3,6,16,${shA * 0.55})`);
-    shGrad.addColorStop(1, "rgba(3,6,16,0)");
-    g.fillStyle = shGrad;
-    g.beginPath();
-    g.ellipse(m.x, shY, shW, shW * 0.17, 0, 0, Math.PI * 2);
-    g.fill();
+    const shW = dispW * (m.fly ? 0.3 : 0.38);
+    const shA = m.fly ? 0.2 : 0.44;
+    const sprite = shadowSprite();
+    if (sprite) {
+      const alpha = g.globalAlpha;
+      g.globalAlpha = alpha * (shA / 0.44);
+      g.drawImage(sprite, m.x - shW, shY - shW * 0.17, shW * 2, shW * 0.34);
+      g.globalAlpha = alpha;
+    }
   }
 
   g.save();
@@ -8782,9 +8806,6 @@ function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number): numb
   g.scale(stretchX * atkScale, flap * atkScale);
   // B 卡通夸张风怪物（cartoon.ts）：占位/脚线/血条位置与旧精灵一致，
   // 步伐扇翅由 walkPhase、攻击动作由 attackT 脉冲驱动。
-  void hasSprite;
-  void img;
-  void leftOff;
   drawCartoonMonster(g, m.type, m.r, {
     walkPhase: m.walkPhase,
     attackPulse:
@@ -8865,11 +8886,11 @@ function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number
   if (badges.length) {
     g.font = "bold 9px system-ui, sans-serif";
     g.textAlign = "center";
-    const totalW = badges.reduce((sum, b) => sum + g.measureText(b.text).width + 10, -4);
+    const totalW = badges.reduce((sum, b) => sum + textWidth(g, b.text) + 10, -4);
     let cx = m.x - totalW / 2;
     const badgeY = by - (m.maxShield > 0 ? 22 : 15);
     for (const b of badges) {
-      const w = g.measureText(b.text).width + 6;
+      const w = textWidth(g, b.text) + 6;
       g.fillStyle = "rgba(5,6,18,0.72)";
       g.beginPath();
       g.roundRect(cx, badgeY - 8, w, 11, 3);
@@ -8887,7 +8908,7 @@ function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number
     g.textAlign = "center";
     g.fillStyle = "rgba(5,6,18,0.72)";
     const label = `⛓ 受控 ${ctrlLeft.toFixed(1)}s`;
-    const w = g.measureText(label).width + 8;
+    const w = textWidth(g, label) + 8;
     const cy = by - (m.maxShield > 0 ? 38 : 31) - (badges.length ? 13 : 0);
     g.beginPath();
     g.roundRect(m.x - w / 2, cy - 9, w, 13, 4);

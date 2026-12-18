@@ -30,9 +30,12 @@ petSkillDesc,
 petSpeciesById,
 PET_REALMS,
 skillById,
+normalRankOf,
+normalRankRangeMult,
 skillRankMults,
 type ElementKey,
 type GemStats,
+type ClothingStats,
 type LevelDef,
 } from "./gameData";
 import {
@@ -143,11 +146,13 @@ function snapshot(s: BattleState): Hud {
     coins: s.coinsEarned,
     // Raw seconds remaining until the next normal card is dealt; the
     // bottom-right gauge turns this into a bottom-up fill fraction.
-    normalTimer: Math.max(0, s.normalTimer),
+    // Quantised so hudEqual can skip no-op HUD renders (gauge
+    // fill moves in 0.04s steps, still smooth at 8 updates/s).
+    normalTimer: Math.round(Math.max(0, s.normalTimer) / 0.04) * 0.04,
     nextNormalId: s.nextNormalId,
     hand: [...s.hand],
     cooldowns: { ...s.cooldowns },
-    loops: s.loops.map((l) => ({ uid: l.uid, id: l.id, t: l.t })),
+    loops: s.loops.map((l) => ({ uid: l.uid, id: l.id, t: Math.ceil(l.t) })),
     elements: { ...s.elements },
     particles: { ...s.particles },
     castingSkill: s.castingSkill,
@@ -156,12 +161,49 @@ function snapshot(s: BattleState): Hud {
     speed: s.speed,
     petCharges: s.petCharges,
     petChargeFrac:
-      s.petCharges >= PET_SKILL_MAX_CHARGES ? 1 : Math.min(1, s.petChargeHits / PET_SKILL_HITS_PER_CHARGE),
+      s.petCharges >= PET_SKILL_MAX_CHARGES
+        ? 1
+        : Math.round(Math.min(1, s.petChargeHits / PET_SKILL_HITS_PER_CHARGE) / 0.02) * 0.02,
     towerShield: Math.round(s.towerShield),
     phoenixRevivePct: s.phoenixRevivePct,
     message: s.messageT > 0 ? s.message : "",
     phase: s.phase,
   };
+}
+
+// HUD equality (2026-12-18 卡顿优化）: the loop snapshots the HUD
+// ~8x/s; when nothing the player can see changed, skip the React
+// render entirely instead of reconciling the whole card bar.
+function hudEqual(a: Hud | null, b: Hud): boolean {
+  if (!a) return false;
+  const scalarKeys = [
+    "towerHp", "towerMax", "remaining", "total", "wave", "totalWaves",
+    "wavesCleared", "nextWaveIn", "timeLeft", "bossIncoming", "bossAlive",
+    "spawnPaused", "aliveCount", "controlledCount", "coins", "normalTimer",
+    "nextNormalId", "castingSkill", "castingNormalUid", "paused", "speed",
+    "petCharges", "petChargeFrac", "towerShield", "phoenixRevivePct",
+    "message", "phase",
+  ] as const;
+  for (const k of scalarKeys) if (!Object.is(a[k], b[k])) return false;
+  if (a.hand.length !== b.hand.length) return false;
+  for (let i = 0; i < a.hand.length; i++) {
+    const x = a.hand[i]!;
+    const y = b.hand[i]!;
+    if (x.uid !== y.uid || x.id !== y.id || x.star !== y.star) return false;
+  }
+  if (a.loops.length !== b.loops.length) return false;
+  for (let i = 0; i < a.loops.length; i++) {
+    const x = a.loops[i]!;
+    const y = b.loops[i]!;
+    if (x.uid !== y.uid || x.id !== y.id || x.t !== y.t) return false;
+  }
+  for (const k of ELEMENT_ORDER) {
+    if (a.elements[k] !== b.elements[k] || a.particles[k] !== b.particles[k]) return false;
+  }
+  const cdKeys = Object.keys(b.cooldowns);
+  if (Object.keys(a.cooldowns).length !== cdKeys.length) return false;
+  for (const k of cdKeys) if (a.cooldowns[Number(k)] !== b.cooldowns[Number(k)]) return false;
+  return true;
 }
 
 // ---------- drag-to-cast ----------
@@ -203,13 +245,13 @@ function previewRadius(kind: "skill" | "normal", id: number, star: number, rank:
       return NORMAL_FIRE_R[star - 1] ?? 64;
     case 2: {
       if (star === 4) return 600; // 全屏冻结
-      const coneR = (star === 3 ? 98 : 78) * (1 + 0.05 * (rank - 1));
+      const coneR = (star === 3 ? 98 : 78) * normalRankRangeMult(rank);
       return coneR * (star === 1 ? 1 : star === 2 ? 1.85 : 2.45);
     }
     case 3:
-      return star === 4 ? 600 : (NORMAL_THORN_R[star - 1] ?? 78) * (1 + 0.05 * (rank - 1));
+      return star === 4 ? 600 : (NORMAL_THORN_R[star - 1] ?? 78) * normalRankRangeMult(rank);
     case 5:
-      return star === 4 ? 600 : (NORMAL_POISON_R[star - 1] ?? 72) * (1 + 0.05 * (rank - 1));
+      return star === 4 ? 600 : (NORMAL_POISON_R[star - 1] ?? 72) * normalRankRangeMult(rank);
     case 6:
       return NORMAL_WIND_R[star - 1] ?? 90;
     default:
@@ -247,6 +289,8 @@ export function BattleScreen(props: {
   lotteryLevels?: number[];
   // 武器核心宝石 aggregated stats from the 15 socketed gems.
   gemStats?: GemStats;
+  // 衣服 aggregated stats from the six worn pieces.
+  clothingStats?: ClothingStats;
   // Formation pets in slot order (100%/70%/40%). Battle shows only
   // the first beside the elf; the pet button casts all three
   // skills together at their slot scales.
@@ -267,6 +311,7 @@ export function BattleScreen(props: {
   const finishRef = useRef(props.onFinish);
   finishRef.current = props.onFinish;
   const [hud, setHud] = useState<Hud | null>(null);
+  const lastHudRef = useRef<Hud | null>(null);
   // Single card zone (original layout, restored 2026-12-14): the
   // bottom-left toggle button switches the one zone between the
   // normal-card hand and the advanced/legendary skill medallions —
@@ -289,11 +334,11 @@ export function BattleScreen(props: {
 
   useEffect(() => {
     const s = props.training
-      ? createTraining(props.deck, props.weaponId, { skill: props.skillRanks, normal: props.normalRanks }, props.lotteryLevels, props.formation ?? [], props.gemStats)
+      ? createTraining(props.deck, props.weaponId, { skill: props.skillRanks, normal: props.normalRanks }, props.lotteryLevels, props.formation ?? [], props.gemStats, props.clothingStats)
       : createBattle(props.level.id, props.waves, props.deck, props.weaponId, props.towerMax, props.mods, {
           skill: props.skillRanks,
           normal: props.normalRanks,
-        }, props.lotteryLevels, props.formation ?? [], props.gemStats);
+        }, props.lotteryLevels, props.formation ?? [], props.gemStats, props.clothingStats);
     stateRef.current = s;
     // Battle core first (2026-12-15 loading fix): background, tower,
     // elf and only this fight's monster types load at core priority,
@@ -303,7 +348,8 @@ export function BattleScreen(props: {
     // 没有贴图预载与加载门，开战即完整、首放即完整。
     fxReadyRef.current = true;
     setFxLoad(null);
-    setHud(snapshot(s));
+    lastHudRef.current = snapshot(s);
+    setHud(lastHudRef.current);
     audio.startMusic("battle");
     const assets = { bg: null };
     // Render scale for the canvas bitmap: the element is CSS-scaled
@@ -318,6 +364,13 @@ export function BattleScreen(props: {
     // phones (dpr ~2.6-3, contain ~0.85-0.95 => scale ~2.4-2.8) at
     // native resolution while still bounding huge desktop windows.
     let renderScale = 1;
+    // Dynamic resolution (2026-12-18 卡顿优化）: start at the full
+    // clarity scale; if frames sustainably miss the display
+    // interval, step the bitmap scale down (0.85x per step, floor
+    // 0.55x) until motion is smooth again, and step back up when
+    // there is clear headroom. Slight softness only ever trades
+    // against actual stutter, never against a smooth fight.
+    let scaleFactor = 1;
     const fitCanvas = () => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -326,7 +379,7 @@ export function BattleScreen(props: {
       if (cw <= 0 || ch <= 0) return;
       const contain = Math.min(cw / W, ch / H);
       const dpr = Math.min(3, window.devicePixelRatio || 1);
-      renderScale = Math.max(1, Math.min(3, contain * dpr));
+      renderScale = Math.max(0.8, Math.max(1, Math.min(3, contain * dpr)) * scaleFactor);
       const bw = Math.round(W * renderScale);
       const bh = Math.round(H * renderScale);
       if (canvas.width !== bw || canvas.height !== bh) {
@@ -342,8 +395,16 @@ export function BattleScreen(props: {
     let hudAcc = 1;
     let finished = false;
     let alive = true;
+    // Dynamic-resolution bookkeeping: EMA of frame interval and of
+    // step+draw work, judged every 45 fighting frames.
+    let intervalEma = 16.7;
+    let workEma = 4;
+    let judgeFrames = 0;
+    let judgeCooldown = 60;
+    let upStreak = 0;
     const loop = (now: number) => {
       if (!alive) return;
+      const frameStart = performance.now();
       // Clamp at 0 as well as at 0.1: a frame timestamp that ever
       // lands behind the previous one (clock restore, throttled tab)
       // must idle the frame, never run the simulation backwards.
@@ -374,11 +435,16 @@ export function BattleScreen(props: {
       hudAcc += dt;
       if (hudAcc > 0.12) {
         hudAcc = 0;
-        setHud(snapshot(s));
+        const next = snapshot(s);
+        if (!hudEqual(lastHudRef.current, next)) {
+          lastHudRef.current = next;
+          setHud(next);
+        }
       }
       if (s.phase !== "fighting" && !finished) {
         finished = true;
-        setHud(snapshot(s));
+        lastHudRef.current = snapshot(s);
+        setHud(lastHudRef.current);
         const result: BattleResult = {
           won: s.phase === "won",
           wavesCleared: s.wavesCleared,
@@ -391,6 +457,32 @@ export function BattleScreen(props: {
         window.setTimeout(() => {
           if (alive) finishRef.current(result);
         }, 1400);
+      }
+      // Judge frame health (fighting only; pause/menu frames say
+      // nothing about battle load).
+      if (s.phase === "fighting" && !s.paused && dt > 0 && dt < 0.09) {
+        intervalEma += (dt * 1000 - intervalEma) * 0.08;
+        workEma += (performance.now() - frameStart - workEma) * 0.08;
+        if (judgeCooldown > 0) {
+          judgeCooldown -= 1;
+        } else if (++judgeFrames >= 45) {
+          judgeFrames = 0;
+          if (intervalEma > 19 && scaleFactor > 0.55) {
+            scaleFactor = Math.max(0.55, scaleFactor * 0.85);
+            fitCanvas();
+            judgeCooldown = 90;
+            upStreak = 0;
+          } else if (workEma < 5 && intervalEma < 17.5 && scaleFactor < 1) {
+            if (++upStreak >= 3) {
+              scaleFactor = Math.min(1, scaleFactor * 1.12);
+              fitCanvas();
+              judgeCooldown = 90;
+              upStreak = 0;
+            }
+          } else {
+            upStreak = 0;
+          }
+        }
       }
       raf = requestAnimationFrame(loop);
     };
@@ -405,7 +497,12 @@ export function BattleScreen(props: {
 
   const sync = () => {
     const s = stateRef.current;
-    if (s) setHud(snapshot(s));
+    if (!s) return;
+    const next = snapshot(s);
+    if (!hudEqual(lastHudRef.current, next)) {
+      lastHudRef.current = next;
+      setHud(next);
+    }
   };
 
   // Map a client (screen) point into stage-local CSS pixels plus world
@@ -416,10 +513,21 @@ export function BattleScreen(props: {
   // (x, y) lands at screen offset (dispH - y, x) inside the box).
   // Without the stage rotation the rect is the box itself. The canvas
   // uses object-fit: contain, so map through the letterboxed area.
+  // Short-lived rect cache (2026-12-18 卡顿优化）: pointermove
+  // bursts during a drag each forced a layout read; the canvas
+  // box cannot move mid-drag, so reuse the rect for 400 ms.
+  const rectCacheRef = useRef<{ rect: DOMRect; at: number } | null>(null);
   const clientToLocal = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
+    const nowMs = performance.now();
+    let rect: DOMRect;
+    if (rectCacheRef.current && nowMs - rectCacheRef.current.at < 400) {
+      rect = rectCacheRef.current.rect;
+    } else {
+      rect = canvas.getBoundingClientRect();
+      rectCacheRef.current = { rect, at: nowMs };
+    }
     let px: number;
     let py: number;
     let dispW: number;
@@ -467,6 +575,7 @@ export function BattleScreen(props: {
   const dragRef = useRef<(DragInfo & { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void }) | null>(null);
   const suppressClickRef = useRef(false);
   const [dragUi, setDragUi] = useState<DragInfo | null>(null);
+  const dragRafRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -600,7 +709,17 @@ export function BattleScreen(props: {
       if (d.active) {
         const barTop = cardBarRef.current?.offsetTop ?? Number.POSITIVE_INFINITY;
         d.valid = l.worldX >= 0 && l.worldX <= W && l.worldY >= 0 && l.worldY <= H && l.py < barTop - 2;
-        setDragUi({ ...d });
+        // Coalesce to one React render per animation frame
+        // (2026-12-18 卡顿优化）: pointermove can fire far faster
+        // than the display, and each setDragUi reconciled the
+        // whole HUD. The ghost still tracks the finger 1:1 at
+        // display rate; the release point is recomputed in end().
+        if (!dragRafRef.current) {
+          dragRafRef.current = requestAnimationFrame(() => {
+            dragRafRef.current = 0;
+            if (dragRef.current) setDragUi({ ...d });
+          });
+        }
       }
     };
     const end = (ev: PointerEvent) => {
@@ -628,6 +747,10 @@ export function BattleScreen(props: {
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", end);
       dragRef.current = null;
+      if (dragRafRef.current) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
       setDragUi(null);
       if (d.scrollLocked) {
         // A scroll swipe also ends in a click on the card it started
@@ -898,57 +1021,47 @@ export function BattleScreen(props: {
                 )}
               </span>
             </div>
-            {/* WAVE banner: same metal frame language as the HP
-                plaque, cut into a hanging banner with a pointed
-                bottom tip and a crescent under the count. Pinned
-                flush to the very top edge, centred horizontally
-                (absolute against the top HUD bar, out of the
-                top-left HP row's flow); the CD row below it at
-                top-[50px] stays clear of its pointed tip. */}
+            {/* 波数牌 — B 卡通夸张风 (user-fixed 2026-12-18): flat
+                yellow block, thick dark outline, hard shadow and
+                chunky display type, matching the home panels; the
+                old thin metal-gradient pointed banner is gone.
+                Still pinned flush to the top edge, centred, and
+                short enough that the CD row at top-[50px] stays
+                clear below it. */}
             <div
-              className="absolute left-1/2 top-0 z-10 -translate-x-1/2 p-[1.5px] shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
-              style={{
-                clipPath: "polygon(0 0, 100% 0, 100% 76%, 50% 100%, 0 76%)",
-                background: "linear-gradient(180deg, rgba(219,234,254,0.55), rgba(96,125,180,0.35))",
-              }}
+              className="absolute left-1/2 top-0 z-10 flex -translate-x-1/2 flex-col items-center gap-[1px] rounded-b-[16px] border-[3px] border-t-0 border-[#241133] bg-[#ffd23f] px-3 pb-1.5 pt-1 shadow-[0_4px_0_#241133]"
+              aria-label={`第 ${hud?.wave ?? 1} 波，共 ${hud?.totalWaves ?? props.waves.length} 波${
+                hud?.spawnPaused
+                  ? `，场上怪物过多（${hud.aliveCount} 只），暂停出怪和波次倒计时，总限时照常走`
+                  : hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined
+                    ? `，下一波 ${hud.nextWaveIn} 秒后到来，不管这一波清没清完`
+                    : "，最后一波"
+              }`}
             >
-              <div
-                className="flex h-full flex-col items-center justify-start gap-[3px] bg-[linear-gradient(170deg,rgba(30,52,102,0.88),rgba(7,17,38,0.92)_60%,rgba(13,32,68,0.9))] px-[9px] pb-[9px] pt-[5px]"
-                style={{ clipPath: "polygon(0 0, 100% 0, 100% 76%, 50% 100%, 0 76%)" }}
-                aria-label={`第 ${hud?.wave ?? 1} 波，共 ${hud?.totalWaves ?? props.waves.length} 波${
-                  hud?.spawnPaused
-                    ? `，场上怪物过多（${hud.aliveCount} 只），暂停出怪和波次倒计时，总限时照常走`
-                    : hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined
-                      ? `，下一波 ${hud.nextWaveIn} 秒后到来，不管这一波清没清完`
-                      : "，最后一波"
+              <span className="whitespace-nowrap font-display text-[15px] font-black leading-none text-[#241133]">
+                🌊 第{" "}
+                <span key={hud?.wave ?? 1} className="power-pop text-[18px] text-[#c9184a]">
+                  {hud?.wave ?? 1}
+                </span>
+                <span className="text-[12px]">/{hud?.totalWaves ?? props.waves.length} 波</span>
+              </span>
+              {/* Wave countdown: the next wave spawns when this
+                  hits zero, cleared or not. */}
+              <span
+                className={`whitespace-nowrap rounded-full px-1.5 py-px text-[9px] font-black leading-none ${
+                  hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined && hud.nextWaveIn <= 5
+                    ? "bg-[#fa5252] text-white"
+                    : "bg-[#241133]/10 text-[#5b4a00]"
                 }`}
               >
-                <span className="text-[8px] font-bold leading-none tracking-[0.24em] text-sky-200/85">WAVE</span>
-                <span
-                  className="whitespace-nowrap text-[12px] font-bold leading-none text-white"
-                  style={{ textShadow: "0 1px 3px rgba(0,0,0,0.85)" }}
-                >
-                  {hud?.wave ?? 1}
-                  <span className="text-sky-200/75"> / {hud?.totalWaves ?? props.waves.length}</span>
-                </span>
-                {/* Wave countdown: the next wave spawns when this
-                    hits zero, cleared or not. */}
-                <span
-                  className={`whitespace-nowrap text-[9px] font-bold leading-none ${
-                    hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined && hud.nextWaveIn <= 5
-                      ? "text-rose-300"
-                      : "text-sky-200/85"
-                  }`}
-                >
-                  {props.training
-                    ? "☾"
-                    : hud?.spawnPaused
-                      ? "暂停出怪 · 怪太多"
-                      : hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined
-                        ? `下一波 ${hud.nextWaveIn}s`
-                        : "最后一波 · Boss"}
-                </span>
-              </div>
+                {props.training
+                  ? "训练营"
+                  : hud?.spawnPaused
+                    ? "暂停出怪 · 怪太多"
+                    : hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined
+                      ? `下一波 ${hud.nextWaveIn}s`
+                      : "最后一波 · Boss"}
+              </span>
             </div>
         </div>
         {/* Exactly three round medallion buttons at the top-right
@@ -1166,7 +1279,9 @@ export function BattleScreen(props: {
         (() => {
           const isSkill = dragUi.kind === "skill";
           const card = isSkill ? skillById(dragUi.id) : normalById(dragUi.id);
-          const rank = isSkill ? props.skillRanks[dragUi.id - 1] ?? 1 : props.normalRanks[dragUi.id - 1] ?? 1;
+          const rank = isSkill
+            ? props.skillRanks[dragUi.id - 1] ?? 1
+            : normalRankOf(props.normalRanks, dragUi.id, dragUi.star);
           const color = dragUi.valid ? (isSkill ? "#bfdbfe" : "#7dd3fc") : "#f87171";
           const cx = dragUi.ox + dragUi.worldX * dragUi.scale;
           // Area cards can only land on the ground road: their preview
@@ -1456,7 +1571,7 @@ export function BattleScreen(props: {
                       <NormalCardFace
                         card={card}
                         star={h.star}
-                        rank={props.normalRanks[h.id - 1] ?? 1}
+                        rank={normalRankOf(props.normalRanks, h.id, h.star)}
                         variant="mini"
                         armed={isRaised}
                         ariaLabel={`普通卡 ${card.name} ${h.star} 星，拖到战场释放`}

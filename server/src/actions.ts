@@ -3,7 +3,7 @@
 // leaderboard derived from those saves.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, lt } from "drizzle-orm";
 import * as schema from "./schema";
 
 // ---------- shared shapes ----------
@@ -18,10 +18,40 @@ const legacyDifficultySchema = z.enum(["normal", "hard", "hell", "nightmare"]);
 
 const WAVES_PER_LEVEL = 30;
 
+// 钳制 (clamping, user-fixed 2026-12-18): a save field over its
+// cap is truncated/clamped down to the cap — only the overflow is
+// cut, every other field saves as usual. No cap in this schema may
+// reject the whole save again (the powerPeak 10M cap did exactly
+// that and silently stopped recording all progress). The same
+// schemas parse stored saves on load, so an already-stored
+// over-cap value also reads back clamped instead of resetting to
+// its default. Under-length guards on the fixed-size rank arrays
+// stay: a truncated payload must not wipe ranks to 1阶.
+function clampedInt(min: number, max: number) {
+  return z
+    .number()
+    .transform((value) => Math.max(min, Math.min(max, Math.floor(value))));
+}
+
+function clampedArray<Item extends z.ZodTypeAny>(item: Item, max: number) {
+  return z.array(item).transform((items) => items.slice(0, max));
+}
+
+function clampedString(max: number) {
+  return z.string().transform((value) => value.slice(0, max));
+}
+
+function clampedIdString(max: number) {
+  return z
+    .string()
+    .min(1)
+    .transform((value) => value.slice(0, max));
+}
+
 const progressEntrySchema = z.object({
-  level: z.number().int().min(1).max(200),
-  waves: z.number().int().min(0).max(WAVES_PER_LEVEL).optional(),
-  stars: z.number().int().min(0).max(3).optional(),
+  level: clampedInt(1, 200),
+  waves: clampedInt(0, WAVES_PER_LEVEL).optional(),
+  stars: clampedInt(0, 3).optional(),
   difficulty: legacyDifficultySchema.optional(),
 });
 
@@ -45,84 +75,92 @@ function normalizeProgress(entries: ProgressEntry[]): z.infer<typeof progressOut
 }
 
 const saveDataSchema = z.object({
-  coins: z.number().int().min(0).max(99999999),
-  progress: z.array(progressEntrySchema).max(400),
-  weapons: z.array(z.number().int().min(0).max(8)).max(9),
-  equippedWeapon: z.number().int().min(0).max(8),
-  towerLevel: z.number().int().min(1).max(10),
-  activitiesClaimed: z.array(z.number().int().min(1).max(20)).max(20),
-  seenMonsters: z.array(z.string().min(1).max(32)).max(32),
+  coins: clampedInt(0, 99999999),
+  progress: clampedArray(progressEntrySchema, 400),
+  weapons: clampedArray(clampedInt(0, 8), 9),
+  equippedWeapon: clampedInt(0, 8),
+  towerLevel: clampedInt(1, 10),
+  activitiesClaimed: clampedArray(clampedInt(1, 20), 20),
+  seenMonsters: clampedArray(clampedIdString(32), 32),
   // Card progression: fragment balance plus per-card permanent ranks
-  // (1-5). normalRanks is indexed by normal card id - 1 (6 cards since
-  // the 2026-12-11 redesign removed 修复术/箭矢齐射）, skillRanks by
-  // skill card id - 1 (16 cards). Legacy saves carry an 8-entry
-  // normalRanks array; both lengths parse here and are converted by
-  // normalizeNormalRanks below — never rejected, never wiped.
-  fragments: z.number().int().min(0).max(999999).default(0),
+  // (normal cards 1-100 PER STAR LEVEL since 2026-12-18 — 6 cards x
+  // 4 stars = 24 tracks at index (cardId-1)*4 + (star-1); skill
+  // cards 1-5, skillRanks by skill card id - 1, 16 cards). Legacy
+  // saves carry 6 entries (one rank per normal card, replicated
+  // over the four stars) or 8 (pre-2026-12-11 redesign); every
+  // length parses here and is converted by normalizeNormalRanks
+  // below — never rejected, never wiped.
+  fragments: clampedInt(0, 999999).default(0),
   normalRanks: z
-    .array(z.number().int().min(1).max(5))
+    .array(clampedInt(1, 100))
     .min(6)
-    .max(8)
-    .default([1, 1, 1, 1, 1, 1]),
+    .transform((ranks) => ranks.slice(0, 24))
+    .default(Array.from({ length: 24 }, () => 1)),
   skillRanks: z
-    .array(z.number().int().min(1).max(5))
-    .length(16)
+    .array(clampedInt(1, 5))
+    .min(16)
+    .transform((ranks) => ranks.slice(0, 16))
     .default([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
   // Claimed 战力里程碑 thresholds (one-time rewards). Legacy saves
   // predate the field and parse with the empty default.
-  powerMilestonesClaimed: z
-    .array(z.number().int().min(0).max(10000000))
-    .max(20)
-    .default([]),
+  powerMilestonesClaimed: clampedArray(clampedInt(0, 99999999), 20).default([]),
   // 历史最高战力： the highest total power this account has ever
   // reached (kept even if a weaker weapon is equipped later).
-  powerPeak: z.number().int().min(0).max(10000000).default(0),
+  // At the old 10,000,000 hard cap, any account whose total
+  // crossed 10M had EVERY saveProgress rejected by schema
+  // validation, so its progress silently stopped recording
+  // (2026-12-18 玩家001 report). The cap now clamps instead of
+  // rejecting (see clampedInt above).
+  powerPeak: clampedInt(0, 99999999).default(0),
   // 抽奖加成： levels (0-10) of the 30 lottery bonuses, indexed by
   // LOTTERY_BONUSES order in client/src/gameData.ts (红5 金7 紫8
   // 蓝6 白4). lotteryPity counts draws since the last gold-or-
   // better (30 = guaranteed); lotteryDraws is the lifetime total.
   // Legacy saves predate all three and parse with the defaults.
   lotteryLevels: z
-    .array(z.number().int().min(0).max(10))
-    .length(30)
+    .array(clampedInt(0, 10))
+    .min(30)
+    .transform((levels) => levels.slice(0, 30))
     .default(Array.from({ length: 30 }, () => 0)),
-  lotteryPity: z.number().int().min(0).max(29).default(0),
-  lotteryDraws: z.number().int().min(0).max(1000000).default(0),
+  lotteryPity: clampedInt(0, 29).default(0),
+  lotteryDraws: clampedInt(0, 1000000).default(0),
   // 魔法水晶球 (crystal balls): the lottery currency — bought with
   // coins up to a daily limit (ballBuyDate "YYYY-MM-DD" + how many
   // were bought that day) and granted by level rewards. Legacy saves
   // predate all three and parse with the defaults.
-  crystalBalls: z.number().int().min(0).max(999999).default(0),
-  ballBuyDate: z.string().max(10).default(""),
-  ballBoughtToday: z.number().int().min(0).max(999).default(0),
+  crystalBalls: clampedInt(0, 999999).default(0),
+  ballBuyDate: clampedString(10).default(""),
+  ballBoughtToday: clampedInt(0, 999).default(0),
   // 宠物系统： petCoins is the pet shop's special currency (battle
   // settlement; legacy saves get the 50-coin starter grant once via
   // this default, then the stored balance rules). pets is the whole
   // inventory — speciesId 1-7, realm 0-5 （恶魔..魔神）, points 0-9
   // toward the next realm; equippedPetUid is the 出战 pet (null =
   // none). Legacy saves predate all three and parse with defaults.
-  petCoins: z.number().int().min(0).max(99999999).default(50),
-  pets: z
-    .array(
-      z.object({
-        uid: z.string().min(1).max(64),
-        speciesId: z.number().int().min(1).max(7),
-        realm: z.number().int().min(0).max(5),
-        points: z.number().int().min(0).max(9),
-      }),
-    )
-    .max(300)
-    .default([]),
-  equippedPetUid: z.string().max(64).nullable().default(null),
+  petCoins: clampedInt(0, 99999999).default(50),
+  pets: clampedArray(
+    z.object({
+      uid: clampedIdString(64),
+      speciesId: clampedInt(1, 7),
+      realm: clampedInt(0, 5),
+      points: clampedInt(0, 9),
+    }),
+    300,
+  ).default([]),
+  equippedPetUid: clampedString(64).nullable().default(null),
   // 阵法： three formation slots (uid or null per slot, scales
   // 100%/70%/40%). Legacy saves carry only equippedPetUid; loadSave
   // folds it into slot 1. equippedPetUid is kept in sync as slot 1
   // for older clients.
-  formationPetUids: z.array(z.string().max(64).nullable()).max(3).default([]),
-  // 每日副本 last completed date "YYYY-MM-DD" (local) and 挂机 idle
-  // accrual anchor (epoch ms, 0 = timer not started yet).
-  petDungeonDate: z.string().max(10).default(""),
-  petIdleAt: z.number().int().min(0).max(9999999999999).default(0),
+  formationPetUids: clampedArray(clampedString(64).nullable(), 3).default([]),
+  // 每日副本 last run date "YYYY-MM-DD" (local), how many of the
+  // day's 3 runs were used on that date (2026-12-18: 每天3次； a
+  // legacy save with today's date but count 0 used its single old
+  // run — the client reads that as 1), and 挂机 idle accrual anchor
+  // (epoch ms, 0 = timer not started yet).
+  petDungeonDate: clampedString(10).default(""),
+  petDungeonCount: clampedInt(0, 99).default(0),
+  petIdleAt: clampedInt(0, 9999999999999).default(0),
   // 武器核心宝石： the whole gem inventory (kindId 1-15 encodes the
   // category: 1-5 攻击 / 6-10 控制 / 11-15 生存； quality 0-7 =
   // 白绿蓝紫橙金红彩虹； points 0-9 = swallow progress toward the
@@ -131,40 +169,70 @@ const saveDataSchema = z.object({
   // and the lifetime draw total. Legacy saves predate all four (and
   // pre-swallow saves predate points) and parse with the defaults —
   // never rejected, never wiped.
-  gems: z
-    .array(
-      z.object({
-        uid: z.string().min(1).max(64),
-        kindId: z.number().int().min(1).max(15),
-        quality: z.number().int().min(0).max(7),
-        points: z.number().int().min(0).max(9).default(0),
-      }),
-    )
-    .max(300)
-    .default([]),
-  gemSockets: z.array(z.string().max(64).nullable()).max(15).default([]),
-  gemPity: z.number().int().min(0).max(59).default(0),
-  gemDraws: z.number().int().min(0).max(1000000).default(0),
+  gems: clampedArray(
+    z.object({
+      uid: clampedIdString(64),
+      kindId: clampedInt(1, 15),
+      quality: clampedInt(0, 7),
+      points: clampedInt(0, 9).default(0),
+    }),
+    300,
+  ).default([]),
+  gemSockets: clampedArray(clampedString(64).nullable(), 15).default([]),
+  gemPity: clampedInt(0, 59).default(0),
+  gemDraws: clampedInt(0, 1000000).default(0),
+  // 管理员测验号 one-time grants (2026-12-18): 玩家001 was granted
+  // 3x 魔神 (max realm) of every pet species and a full socketed
+  // set of 彩虹 (max quality) core gems. Each flag flips true when
+  // its grant lands so it never re-fires and wipes later testing
+  // (buying / swallowing / unsocketing). Legacy saves parse false.
+  adminPetGrantV1: z.boolean().default(false),
+  adminGemGrantV1: z.boolean().default(false),
+  // 衣服 (clothing, 2026-12-18): the whole wardrobe — slot 1-6
+  // （王冠/上衣/裤子/鞋子/斗篷/饰品）, level 1-5, no quality tiers —
+  // plus the six worn uids (index = slot - 1, null = empty).
+  // 世界挑战 daily runs: last run date + runs used that day (3/day).
+  // Legacy saves predate all four and parse with the defaults.
+  clothes: clampedArray(
+    z.object({
+      uid: clampedIdString(64),
+      slot: clampedInt(1, 6),
+      level: clampedInt(1, 5),
+    }),
+    300,
+  ).default([]),
+  equippedClothes: clampedArray(clampedString(64).nullable(), 6).default([]),
+  challengeDate: clampedString(10).default(""),
+  challengeCount: clampedInt(0, 99).default(0),
+  adminClothingGrantV1: z.boolean().default(false),
+  // 卡组云端 (2026-12-18): the 8 skill-card ids brought into battle,
+  // stored in the cloud save instead of only localStorage. null =
+  // a legacy save that predates the field (client migrates its
+  // local deck up once); [] is a real, intentionally emptied deck.
+  deck: clampedArray(clampedInt(1, 16), 8).nullable().default(null),
 });
 
 type SaveData = z.infer<typeof saveDataSchema>;
 
-// Converts a normal-card rank array to the current 6-card layout.
+// Converts a normal-card rank array to the current 24-track layout
+// (6 cards x 4 star levels, index (cardId-1)*4 + (star-1)).
 // Legacy 8-card order: [小火球， 冰锥术， 藤蔓束缚， 闪电箭， 毒雾，
 // 修复术（removed), 击退波， 箭矢齐射（removed)] — the removed cards'
 // ranks are dropped and 击退波's rank carries over to its redesign,
-// 疾风波 (new id 6, index 5). Anything unexpected falls back to a
-// padded 6-entry array instead of failing the save.
+// 疾风波 (new id 6). A legacy 6-entry array replicates each card's
+// rank over its four star tracks. Anything unexpected falls back
+// to padded 1阶 tracks instead of failing the save.
 function normalizeNormalRanks(ranks: number[]): number[] {
-  if (ranks.length === 8) {
-    return [ranks[0]!, ranks[1]!, ranks[2]!, ranks[3]!, ranks[4]!, ranks[6]!];
-  }
-  if (ranks.length === 6) return [...ranks];
-  const out = [1, 1, 1, 1, 1, 1];
-  ranks.slice(0, 6).forEach((r, i) => {
-    out[i] = r;
-  });
-  return out;
+  const clamp = (r: number | undefined) =>
+    Math.max(1, Math.min(100, Math.floor(r ?? 1) || 1));
+  if (ranks.length >= 24) return ranks.slice(0, 24).map(clamp);
+  const species =
+    ranks.length === 8
+      ? [ranks[0], ranks[1], ranks[2], ranks[3], ranks[4], ranks[6]]
+      : ranks.slice(0, 6);
+  return Array.from({ length: 6 }, (_, card) =>
+    Array.from({ length: 4 }, () => clamp(species[card])),
+  ).flat();
 }
 
 const saveResponse = z.object({
@@ -198,6 +266,7 @@ const saveResponse = z.object({
   equippedPetUid: z.string().nullable(),
   formationPetUids: z.array(z.string().nullable()),
   petDungeonDate: z.string(),
+  petDungeonCount: z.number(),
   petIdleAt: z.number(),
   gems: z.array(
     z.object({ uid: z.string(), kindId: z.number(), quality: z.number(), points: z.number() }),
@@ -205,6 +274,19 @@ const saveResponse = z.object({
   gemSockets: z.array(z.string().nullable()),
   gemPity: z.number(),
   gemDraws: z.number(),
+  adminPetGrantV1: z.boolean(),
+  adminGemGrantV1: z.boolean(),
+  clothes: z.array(
+    z.object({ uid: z.string(), slot: z.number(), level: z.number() }),
+  ),
+  equippedClothes: z.array(z.string().nullable()),
+  challengeDate: z.string(),
+  challengeCount: z.number(),
+  adminClothingGrantV1: z.boolean(),
+  deck: z.array(z.number()).nullable(),
+  // 存档版本号： bumped on every server write; the client sends it
+  // back as baseVersion on saveProgress (see schema.ts).
+  version: z.number(),
   updatedAt: z.string(),
 });
 
@@ -224,7 +306,7 @@ function defaultSave(): SaveData {
     activitiesClaimed: [],
     seenMonsters: [],
     fragments: 0,
-    normalRanks: [1, 1, 1, 1, 1, 1],
+    normalRanks: Array.from({ length: 24 }, () => 1),
     skillRanks: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
     powerMilestonesClaimed: [],
     powerPeak: 0,
@@ -239,12 +321,51 @@ function defaultSave(): SaveData {
     equippedPetUid: null,
     formationPetUids: [null, null, null],
     petDungeonDate: "",
+    petDungeonCount: 0,
     petIdleAt: 0,
     gems: [],
     gemSockets: Array.from({ length: 15 }, () => null),
     gemPity: 0,
     gemDraws: 0,
+    adminPetGrantV1: false,
+    adminGemGrantV1: false,
+    clothes: [],
+    equippedClothes: [null, null, null, null, null, null],
+    challengeDate: "",
+    challengeCount: 0,
+    adminClothingGrantV1: false,
+    deck: [1, 5, 6, 8, 9, 13, 14, 16],
   };
+}
+
+// 卡组 cleanup: unique skill ids 1-16, at most 8; null stays null
+// (legacy save, deck not migrated yet).
+function normalizeDeck(deck: number[] | null | undefined): number[] | null {
+  if (deck == null) return null;
+  return [...new Set(deck.filter((id) => Number.isInteger(id) && id >= 1 && id <= 16))].slice(0, 8);
+}
+
+// Clothing cleanup: unique uids (first wins). Mirrors
+// equippedClothes in client gameData.
+function normalizeClothes(data: SaveData): SaveData["clothes"] {
+  const seen = new Set<string>();
+  return (data.clothes ?? []).filter((piece) => {
+    if (seen.has(piece.uid)) return false;
+    seen.add(piece.uid);
+    return true;
+  });
+}
+
+// Worn pieces: exactly six entries (index = slot - 1), only uids
+// that exist in the wardrobe and belong to that slot.
+function normalizeEquippedClothes(data: SaveData): Array<string | null> {
+  const byUid = new Map(normalizeClothes(data).map((c) => [c.uid, c]));
+  return Array.from({ length: 6 }, (_, i) => {
+    const uid = data.equippedClothes?.[i] ?? null;
+    if (!uid) return null;
+    const piece = byUid.get(uid);
+    return piece && piece.slot === i + 1 ? uid : null;
+  });
 }
 
 // Gem inventory cleanup: unique uids (first wins) and swallow
@@ -295,15 +416,18 @@ function scoreWeightForLevel(level: number): number {
 
 // Total 战力 (combat power) derived from a save, mirroring
 // computePower in client/src/gameData.ts — keep the two in sync.
-// Full build = 10,500,000 (gems added 500,000 on top).
+// Full build = 11,920,000 (gems +500,000, normal cards to 100阶
+// +720,000 and clothing raised to 1,500,000 on top of the
+// original 10,000,000).
 // All 22 cards count by permanent rank (skill ids 1-8 高级， 9-16
 // 传说）, plus the equipped weapon, the 30 抽奖加成 bonus levels
 // (红5 金7 紫8 蓝6 白4 by LOTTERY_BONUSES index; per-level power
 // 8000/4000/2500/1500/750, slot max exactly 1,000,000) and the pet
 // body (the formation's three pets at 100%/70%/40%, capped at
 // the 2,700,000 pet slot; the 700,000
-// 阵法 reserve and 衣服 contribute 0 until those systems exist).
-// Full build = 10,000,000; a new account = 190,000.
+// 阵法 reserve contributes 0 until that system exists; 衣服
+// counts the six worn pieces by level, 250,000 at Lv5).
+// A new account = 190,000.
 const RANK_POWER_FRACTION = [0.04, 0.12, 0.28, 0.55, 1];
 const WEAPON_POWER: Record<number, number> = {
   0: 30000,
@@ -323,7 +447,13 @@ function powerOf(save: SaveData): number {
     return Math.round(maxPerCard * RANK_POWER_FRACTION[r - 1]!);
   };
   let total = WEAPON_POWER[save.equippedWeapon] ?? WEAPON_POWER[0]!;
-  for (const rank of normalizeNormalRanks(save.normalRanks)) total += rankPower(120000, rank);
+  // Normal cards 1-100阶 per star track (24 tracks): ranks 1-5 a
+  // quarter of the original table （五阶 30,000/track), then linear
+  // to 60,000 at 100阶 (mirrors normalCardPower in client gameData).
+  for (const rank of normalizeNormalRanks(save.normalRanks)) {
+    const r = Math.max(1, Math.min(100, Math.floor(rank) || 1));
+    total += r <= 5 ? rankPower(30000, r) : 30000 + Math.round(((r - 5) / 95) * 30000);
+  }
   save.skillRanks.forEach((rank, i) => {
     total += rankPower(i < 8 ? 160000 : 250000, rank);
   });
@@ -384,6 +514,20 @@ function powerOf(save: SaveData): number {
       q >= 7 ? here : Math.round(here + ((gemPowerByQuality[q + 1] ?? here) - here) * (gem.points / 10));
   }
   total += Math.min(500000, gemTotal);
+  // 衣服： the six worn pieces by level (Lv1 10,000 / Lv2 30,000 /
+  // Lv3 70,000 / Lv4 137,500 / Lv5 250,000), capped at the
+  // 1,500,000 clothing slot (mirrors clothingPower in gameData).
+  const clothingFraction = [0.04, 0.12, 0.28, 0.55, 1];
+  const clothesByUid = new Map(normalizeClothes(save).map((c) => [c.uid, c]));
+  let clothingTotal = 0;
+  normalizeEquippedClothes(save).forEach((uid) => {
+    if (!uid) return;
+    const piece = clothesByUid.get(uid);
+    if (!piece) return;
+    const lv = Math.max(1, Math.min(5, Math.floor(piece.level) || 1));
+    clothingTotal += Math.round(250000 * clothingFraction[lv - 1]!);
+  });
+  total += Math.min(1500000, clothingTotal);
   return total;
 }
 
@@ -482,7 +626,13 @@ function normalizeFormation(data: SaveData): Array<string | null> {
 // 管理员测验号 (user-fixed 2026-12-18): the account named 玩家001
 // is an admin test account — every currency is topped up to its
 // cap on load and on every save (spending never sticks), and the
-// account is excluded from both leaderboards. Testing only.
+// account is excluded from both leaderboards. Testing only. On top
+// of that, two one-time grants (same day): every pet species x3 at
+// 魔神 (max realm) and every core-gem kind at 彩虹 (max quality),
+// socketed in all 15 sockets. Grants replace the pet/gem
+// inventories once (the test account was sitting on 300 麒麟） and
+// then never re-fire — the flags in the save record that they
+// landed, so later buying/swallowing/unsocketing tests stick.
 export const ADMIN_USERNAME = "玩家001";
 
 function isAdmin(username: string): boolean {
@@ -496,7 +646,114 @@ function topUpAdminCurrencies(data: SaveData): SaveData {
     fragments: 999999,
     crystalBalls: 999999,
     petCoins: 99999999,
+    // 普通卡阶位拉满 (user-fixed 2026-12-18): all 24 normal-card
+    // rank tracks (6 cards x 4 star levels) at 100阶， refilled on
+    // every load/save like the currencies above.
+    normalRanks: Array.from({ length: 24 }, () => 100),
   };
+}
+
+// Pet grant: species 1-7 （小蝙蝠/史莱姆/独角兽/精灵龙/古龙/凤凰/
+// 麒麟）, three copies each, all realm 5 （魔神）. The formation
+// keeps whatever species sat in each slot (mapped onto distinct
+// granted copies); an empty formation defaults to the three 永恒
+// pets so the battle effect is visible immediately.
+function grantAdminPets(data: SaveData): SaveData {
+  const pets = Array.from({ length: 7 }, (_, i) => i + 1).flatMap((speciesId) =>
+    [1, 2, 3].map((n) => ({
+      uid: `admin-pet-${speciesId}-${n}`,
+      speciesId,
+      realm: 5,
+      points: 0,
+    })),
+  );
+  const oldByUid = new Map((data.pets ?? []).map((pet) => [pet.uid, pet]));
+  const used = new Set<string>();
+  let formation = normalizeFormation(data).map((uid) => {
+    const speciesId = uid ? oldByUid.get(uid)?.speciesId : undefined;
+    if (!speciesId) return null;
+    const copy = pets.find((pet) => pet.speciesId === speciesId && !used.has(pet.uid));
+    if (!copy) return null;
+    used.add(copy.uid);
+    return copy.uid;
+  });
+  if (formation.every((uid) => uid === null)) {
+    formation = ["admin-pet-5-1", "admin-pet-6-1", "admin-pet-7-1"];
+  }
+  return {
+    ...data,
+    pets,
+    formationPetUids: formation,
+    equippedPetUid: formation[0] ?? null,
+    adminPetGrantV1: true,
+  };
+}
+
+// Gem grant: kindId 1-15, one 彩虹 (quality 7) gem each, socketed
+// in order — sockets 0-4 攻击 (kinds 1-5), 5-9 控制 (6-10),
+// 10-14 生存 (11-15) — for the full 500,000 gem-slot power.
+function grantAdminGems(data: SaveData): SaveData {
+  const gems = Array.from({ length: 15 }, (_, i) => ({
+    uid: `admin-gem-${i + 1}`,
+    kindId: i + 1,
+    quality: 7,
+    points: 0,
+  }));
+  return {
+    ...data,
+    gems,
+    gemSockets: gems.map((gem) => gem.uid),
+    adminGemGrantV1: true,
+  };
+}
+
+// Clothing grant: one Lv5 piece per slot, worn — the full
+// 1,500,000 clothing slot for testing. Extra pieces for auction
+// tests can be bought with the topped-up coins.
+function grantAdminClothes(data: SaveData): SaveData {
+  const clothes = [1, 2, 3, 4, 5, 6].map((slot) => ({
+    uid: `admin-cloth-${slot}`,
+    slot,
+    level: 5,
+  }));
+  return {
+    ...data,
+    clothes,
+    equippedClothes: clothes.map((piece) => piece.uid),
+    adminClothingGrantV1: true,
+  };
+}
+
+// Applies whichever admin grants have not landed yet.
+function applyAdminGrants(data: SaveData): SaveData {
+  let next = data;
+  if (!next.adminPetGrantV1) next = grantAdminPets(next);
+  if (!next.adminGemGrantV1) next = grantAdminGems(next);
+  if (!next.adminClothingGrantV1) next = grantAdminClothes(next);
+  return next;
+}
+
+// Field-by-field salvage of a stored save that failed full schema
+// validation: every field that still parses is kept exactly, only
+// broken/missing fields take their defaults.
+function salvageSave(json: string): SaveData {
+  const fallback = defaultSave();
+  let obj: Record<string, unknown> = {};
+  try {
+    const parsedJson: unknown = JSON.parse(json);
+    if (parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)) {
+      obj = parsedJson as Record<string, unknown>;
+    }
+  } catch {
+    return fallback;
+  }
+  const out: Record<string, unknown> = { ...fallback };
+  for (const [key, fieldSchema] of Object.entries(saveDataSchema.shape)) {
+    if (!(key in obj)) continue;
+    const result = (fieldSchema as z.ZodTypeAny).safeParse(obj[key]);
+    if (result.success) out[key] = result.data;
+  }
+  return out as SaveData;
 }
 
 async function loadSave(
@@ -507,7 +764,9 @@ async function loadSave(
   const db = ctx.db<typeof schema>();
   const [row] = await db.select().from(schema.saves).where(eq(schema.saves.accountId, accountId));
   if (!row) {
-    const fresh = isAdmin(account.username) ? topUpAdminCurrencies(defaultSave()) : defaultSave();
+    const fresh = isAdmin(account.username)
+      ? topUpAdminCurrencies(applyAdminGrants(defaultSave()))
+      : defaultSave();
     const now = new Date();
     await db.insert(schema.saves).values({
       accountId,
@@ -517,19 +776,318 @@ async function loadSave(
       highestLevel: 0,
       updatedAt: now,
     });
-    return { ...fresh, progress: normalizeProgress(fresh.progress), updatedAt: now.toISOString() };
+    return {
+      ...fresh,
+      progress: normalizeProgress(fresh.progress),
+      deck: normalizeDeck(fresh.deck),
+      version: 0,
+      updatedAt: now.toISOString(),
+    };
   }
   const parsed = saveDataSchema.safeParse(JSON.parse(row.data));
-  const raw = parsed.success ? parsed.data : defaultSave();
-  const data = isAdmin(account.username) ? topUpAdminCurrencies(raw) : raw;
+  // A stored save that fails full validation (one field out of
+  // bounds after a cap change, say) is salvaged field by field —
+  // only the broken field falls back to its default. Returning a
+  // fresh default save here would let the client's next persist
+  // overwrite the real progress with a new-account save.
+  const raw = parsed.success ? parsed.data : salvageSave(row.data);
+  let data = raw;
+  let version = row.version;
+  if (isAdmin(account.username)) {
+    // Land any pending one-time grants and persist them right away,
+    // so the grant flags stick even if the player never saves. A
+    // save that needed salvaging is left untouched on disk — never
+    // wiped by a grant.
+    if (
+      parsed.success &&
+      (!raw.adminPetGrantV1 || !raw.adminGemGrantV1 || !raw.adminClothingGrantV1)
+    ) {
+      data = topUpAdminCurrencies(applyAdminGrants(raw));
+      version = row.version + 1;
+      await db
+        .update(schema.saves)
+        .set({ data: JSON.stringify(data), version, updatedAt: new Date() })
+        .where(eq(schema.saves.accountId, accountId));
+    } else {
+      data = topUpAdminCurrencies(raw);
+    }
+  }
   return {
     ...data,
+    clothes: normalizeClothes(data),
+    equippedClothes: normalizeEquippedClothes(data),
     gems: normalizeGems(data),
     gemSockets: normalizeGemSockets(data),
     formationPetUids: normalizeFormation(data),
     normalRanks: normalizeNormalRanks(data.normalRanks),
     progress: normalizeProgress(data.progress),
+    deck: normalizeDeck(data.deck),
+    version,
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+// ---------- 拍卖行 (auction house, 2026-12-18) ----------
+// Player-to-player clothing auctions. The piece is escrowed out
+// of the seller's wardrobe while listed and the current bid is
+// escrowed out of the bidder's coins; outbidding refunds the
+// previous bidder on the spot. Listings run 24 hours and settle
+// lazily (on the next auctionList / bid touching them): winner
+// gets the piece, seller gets the bid; no bids returns the piece.
+// A buyout price settles instantly. All coin/item movement edits
+// the stored save JSON server-side and the acting client replaces
+// its local save with the returned one, so the client-authoritative
+// saveProgress never resurrects a listed piece. Bounds mirror
+// AUCTION_* in client gameData.
+const AUCTION_DURATION_MS = 24 * 60 * 60 * 1000;
+const COIN_CAP = 99999999;
+
+type AuctionListingRow = typeof schema.auctionListings.$inferSelect;
+
+async function readSaveData(ctx: Ctx, accountId: number): Promise<SaveData | null> {
+  const db = ctx.db<typeof schema>();
+  const [row] = await db.select().from(schema.saves).where(eq(schema.saves.accountId, accountId));
+  if (!row) return null;
+  const parsed = saveDataSchema.safeParse(JSON.parse(row.data));
+  return parsed.success ? parsed.data : salvageSave(row.data);
+}
+
+// Normalizes a save JSON the way saveProgress does (admin currency
+// top-up, power peak, leaderboard stats are derived at write time).
+function cleanSaveData(account: { id: number; username: string }, data: SaveData): SaveData {
+  let clean: SaveData = {
+    ...data,
+    clothes: normalizeClothes(data),
+    equippedClothes: normalizeEquippedClothes(data),
+    gems: normalizeGems(data),
+    gemSockets: normalizeGemSockets(data),
+    formationPetUids: normalizeFormation(data),
+    equippedPetUid: normalizeFormation(data)[0] ?? null,
+    normalRanks: normalizeNormalRanks(data.normalRanks),
+    progress: normalizeProgress(data.progress),
+    deck: normalizeDeck(data.deck),
+    coins: Math.max(0, Math.min(COIN_CAP, Math.floor(data.coins) || 0)),
+  };
+  if (isAdmin(account.username)) clean = topUpAdminCurrencies(clean);
+  return {
+    ...clean,
+    powerPeak: Math.min(99999999, Math.max(clean.powerPeak, powerOf(clean))),
+  };
+}
+
+// Server-side save mutation with optimistic concurrency （拍卖并发
+// 修复 2026-12-18): read row + version, apply the transform to the
+// FRESHEST data, write back only if the version is unchanged
+// (conditional UPDATE ... WHERE version = old). A concurrent write
+// (another auction settlement, a client saveProgress) makes the
+// update match 0 rows and the whole read-transform-write retries
+// on the new data, so concurrent coin/item movements can never
+// silently overwrite each other. The transform must be pure and
+// safe to re-run on fresher data; returning null aborts (false).
+async function mutateSaveData(
+  ctx: Ctx,
+  account: { id: number; username: string },
+  transform: (data: SaveData) => SaveData | null,
+): Promise<boolean> {
+  const db = ctx.db<typeof schema>();
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const [row] = await db
+      .select()
+      .from(schema.saves)
+      .where(eq(schema.saves.accountId, account.id));
+    if (!row) return false;
+    const parsed = saveDataSchema.safeParse(JSON.parse(row.data));
+    const data = parsed.success ? parsed.data : salvageSave(row.data);
+    const next = transform(data);
+    if (!next) return false;
+    const clean = cleanSaveData(account, next);
+    const { totalWaves, score, highestLevel } = statsOf(clean);
+    const updated = await db
+      .update(schema.saves)
+      .set({
+        data: JSON.stringify(clean),
+        totalStars: totalWaves,
+        score,
+        highestLevel,
+        version: row.version + 1,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(eq(schema.saves.accountId, account.id), eq(schema.saves.version, row.version)),
+      )
+      .returning({ accountId: schema.saves.accountId });
+    if (updated.length > 0) return true;
+    // Version moved under us: retry on the freshest save.
+  }
+  return false;
+}
+
+async function accountById(ctx: Ctx, accountId: number) {
+  const db = ctx.db<typeof schema>();
+  const [account] = await db
+    .select()
+    .from(schema.accounts)
+    .where(eq(schema.accounts.id, accountId));
+  return account ?? null;
+}
+
+// Moves coins into (positive) or out of (negative) an account's
+// save, atomically against the freshest balance. Returns false
+// when the account/save is missing or the balance cannot cover a
+// deduction.
+async function adjustCoins(ctx: Ctx, accountId: number, delta: number): Promise<boolean> {
+  const account = await accountById(ctx, accountId);
+  if (!account) return false;
+  return mutateSaveData(ctx, account, (data) => {
+    if (delta < 0 && !isAdmin(account.username) && data.coins < -delta) return null;
+    return { ...data, coins: data.coins + delta };
+  });
+}
+
+// Puts a piece back into an account's wardrobe (auction win /
+// cancel / expiry return). A wardrobe already at the schema cap
+// converts the piece to its decompose value in coins instead of
+// losing it. Idempotent: a piece already present is a no-op, so a
+// retried settlement can never duplicate it.
+async function givePiece(
+  ctx: Ctx,
+  accountId: number,
+  piece: { uid: string; slot: number; level: number },
+): Promise<void> {
+  const account = await accountById(ctx, accountId);
+  if (!account) return;
+  await mutateSaveData(ctx, account, (data) => {
+    const clothes = normalizeClothes(data);
+    if (clothes.some((c) => c.uid === piece.uid)) return data;
+    if (clothes.length >= 300) {
+      const prices = [200, 600, 1500, 3200, 6500];
+      const refund = Math.round((prices[Math.max(1, Math.min(5, piece.level)) - 1] ?? 200) * 0.3);
+      return { ...data, coins: data.coins + refund };
+    }
+    return { ...data, clothes: [...clothes, piece] };
+  });
+}
+
+// Atomically claims a listing for settlement: the DELETE ...
+// RETURNING is the gate — exactly one concurrent settler (expiry
+// sweep, cancel, buyout) gets the row back, everyone else gets
+// null and must not move coins or the piece again （拍卖并发双结
+// 修复 2026-12-18). With requireNoBids the claim only succeeds
+// while nobody has bid (cancel path).
+async function claimListing(
+  ctx: Ctx,
+  listingId: number,
+  requireNoBids = false,
+): Promise<AuctionListingRow | null> {
+  const db = ctx.db<typeof schema>();
+  const condition = requireNoBids
+    ? and(eq(schema.auctionListings.id, listingId), eq(schema.auctionListings.currentBid, 0))
+    : eq(schema.auctionListings.id, listingId);
+  const [claimed] = await db
+    .delete(schema.auctionListings)
+    .where(condition)
+    .returning();
+  return claimed ?? null;
+}
+
+// Settles one listing at its current bid (or returns the piece to
+// the seller when nobody bid). Returns false when another settler
+// already claimed it — the piece/coins move exactly once.
+async function settleListing(
+  ctx: Ctx,
+  listing: AuctionListingRow,
+  requireNoBids = false,
+): Promise<boolean> {
+  const claimed = await claimListing(ctx, listing.id, requireNoBids);
+  if (!claimed) return false;
+  const piece = { uid: claimed.itemUid, slot: claimed.slot, level: claimed.level };
+  if (claimed.bidderId && claimed.currentBid > 0) {
+    await givePiece(ctx, claimed.bidderId, piece);
+    await adjustCoins(ctx, claimed.sellerId, claimed.currentBid);
+  } else {
+    await givePiece(ctx, claimed.sellerId, piece);
+  }
+  return true;
+}
+
+// Lazy expiry: every auction read/write first settles listings
+// whose 24 hours are up.
+async function settleExpiredListings(ctx: Ctx): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const expired = await db
+    .select()
+    .from(schema.auctionListings)
+    .where(lt(schema.auctionListings.endsAt, new Date()));
+  for (const listing of expired) await settleListing(ctx, listing);
+}
+
+// Instant buyout settlement: the buyer's coins are escrowed FIRST
+// (atomic deduction), then the listing is claimed with DELETE ...
+// RETURNING — if a concurrent settler beat us, the escrow refunds
+// and nothing else moves. On a successful claim the escrowed
+// current bid (from the claimed row, the freshest state) refunds
+// to its bidder, the piece goes to the buyer and the price to the
+// seller, each exactly once.
+async function buyoutListing(
+  ctx: Ctx,
+  buyer: { id: number; username: string },
+  listing: AuctionListingRow,
+): Promise<z.infer<typeof saveResponse>> {
+  const price = listing.buyoutPrice;
+  if (price == null) throw new Error("这件衣服没有一口价，只能竞拍");
+  const data = await readSaveData(ctx, buyer.id);
+  if (!data) throw new Error("存档读取失败，请重新登录");
+  const alreadyEscrowed = listing.bidderId === buyer.id ? listing.currentBid : 0;
+  if (!isAdmin(buyer.username) && data.coins + alreadyEscrowed < price) {
+    throw new Error(`金币不足：一口价 ${price}，你有 ${data.coins}`);
+  }
+  const paid = await adjustCoins(ctx, buyer.id, -price);
+  if (!paid) throw new Error("金币不足，购买失败");
+  const claimed = await claimListing(ctx, listing.id);
+  if (!claimed) {
+    await adjustCoins(ctx, buyer.id, price);
+    throw new Error("这件衣服已经拍完了或下架了");
+  }
+  if (claimed.bidderId && claimed.currentBid > 0) {
+    await adjustCoins(ctx, claimed.bidderId, claimed.currentBid);
+  }
+  await givePiece(ctx, buyer.id, {
+    uid: claimed.itemUid,
+    slot: claimed.slot,
+    level: claimed.level,
+  });
+  await adjustCoins(ctx, claimed.sellerId, price);
+  ctx.invalidateQueries();
+  return loadSave(ctx, buyer);
+}
+
+const auctionListingOut = z.object({
+  id: z.number(),
+  sellerName: z.string(),
+  slot: z.number(),
+  level: z.number(),
+  startPrice: z.number(),
+  buyoutPrice: z.number().nullable(),
+  currentBid: z.number(),
+  bidderName: z.string().nullable(),
+  endsAt: z.string(),
+  isMine: z.boolean(),
+  iAmBidder: z.boolean(),
+});
+
+function listingOut(listing: AuctionListingRow, myId: number) {
+  return {
+    id: listing.id,
+    sellerName: listing.sellerName,
+    slot: listing.slot,
+    level: listing.level,
+    startPrice: listing.startPrice,
+    buyoutPrice: listing.buyoutPrice,
+    currentBid: listing.currentBid,
+    bidderName: listing.bidderName,
+    endsAt: listing.endsAt.toISOString(),
+    isMine: listing.sellerId === myId,
+    iAmBidder: listing.bidderId === myId,
   };
 }
 
@@ -614,49 +1172,393 @@ export const Actions = {
   }),
 
   saveProgress: defineAction({
-    description: "Overwrites the logged-in account's cloud save with the latest game progress and refreshes its leaderboard stats.",
-    request: z.object({ token: z.string().min(1).max(128), save: saveDataSchema }),
-    response: z.object({ ok: z.literal(true), updatedAt: z.string() }),
-    async handler(ctx, args): Promise<{ ok: true; updatedAt: string }> {
+    description: "Overwrites the logged-in account's cloud save with the latest game progress and refreshes its leaderboard stats; baseVersion must match the stored save version or the write is rejected as a conflict instead of overwriting newer progress.",
+    request: z.object({
+      token: z.string().min(1).max(128),
+      save: saveDataSchema,
+      // 存档版本号 the payload was based on. Optional only so a
+      // pre-versioning client still saves; the current client
+      // always sends it and serializes its writes.
+      baseVersion: z.number().int().min(0).optional(),
+    }),
+    response: z.object({ ok: z.literal(true), updatedAt: z.string(), version: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; updatedAt: string; version: number }> {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
       const baseSave: SaveData = {
         ...args.save,
+        clothes: normalizeClothes(args.save),
+        equippedClothes: normalizeEquippedClothes(args.save),
         gems: normalizeGems(args.save),
         gemSockets: normalizeGemSockets(args.save),
         formationPetUids: normalizeFormation(args.save),
         equippedPetUid: normalizeFormation(args.save)[0] ?? null,
         normalRanks: normalizeNormalRanks(args.save.normalRanks),
         progress: normalizeProgress(args.save.progress),
+        deck: normalizeDeck(args.save.deck),
       };
-      // 管理员测验号： currencies refill to cap on every save.
-      const cleanSave = isAdmin(account.username) ? topUpAdminCurrencies(baseSave) : baseSave;
+      const [existingRow] = await db
+        .select()
+        .from(schema.saves)
+        .where(eq(schema.saves.accountId, account.id));
+      // 存档防覆盖： a payload based on an older version than the
+      // stored save is stale (a slow/retried request, another
+      // device, an auction settlement) — reject it instead of
+      // letting it冲掉 newer progress. The client refetches and
+      // adopts the freshest save on this error.
+      if (
+        args.baseVersion != null &&
+        existingRow &&
+        existingRow.version !== args.baseVersion
+      ) {
+        throw new Error("存档冲突：存档已在别处更新，已为你同步最新存档");
+      }
+      // 管理员测验号： currencies refill to cap on every save. The
+      // one-time pet/gem grant flags are read from the STORED save,
+      // not the client's payload, so an old client that doesn't send
+      // them can't re-trigger a grant and wipe later testing; a
+      // grant that hasn't landed yet lands on this save instead.
+      let cleanSave: SaveData;
+      if (isAdmin(account.username)) {
+        const existing = existingRow;
+        let storedFlags = {
+          adminPetGrantV1: false,
+          adminGemGrantV1: false,
+          adminClothingGrantV1: false,
+        };
+        if (existing) {
+          // Salvage read: a stored save with one out-of-bounds
+          // field must not read as "grants never landed" and
+          // re-fire them over later testing.
+          const stored = salvageSave(existing.data);
+          storedFlags = {
+            adminPetGrantV1: stored.adminPetGrantV1,
+            adminGemGrantV1: stored.adminGemGrantV1,
+            adminClothingGrantV1: stored.adminClothingGrantV1,
+          };
+        }
+        cleanSave = topUpAdminCurrencies(applyAdminGrants({ ...baseSave, ...storedFlags }));
+      } else {
+        cleanSave = {
+          ...baseSave,
+          adminPetGrantV1: false,
+          adminGemGrantV1: false,
+          adminClothingGrantV1: false,
+        };
+      }
       const { totalWaves, score, highestLevel } = statsOf(cleanSave);
       const now = new Date();
-      await db
-        .insert(schema.saves)
-        .values({
+      let version: number;
+      if (!existingRow) {
+        version = 1;
+        await db.insert(schema.saves).values({
           accountId: account.id,
           data: JSON.stringify(cleanSave),
+          version,
           // The total_stars column now stores total WAVES held (the
           // game dropped star ratings); the column name is historical.
           totalStars: totalWaves,
           score,
           highestLevel,
           updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: schema.saves.accountId,
-          set: {
+        });
+      } else {
+        // Conditional write: only lands if the version is still the
+        // one we read — a write that raced us in between turns this
+        // into a conflict instead of an overwrite.
+        version = existingRow.version + 1;
+        const updated = await db
+          .update(schema.saves)
+          .set({
             data: JSON.stringify(cleanSave),
+            version,
             totalStars: totalWaves,
             score,
             highestLevel,
             updatedAt: now,
-          },
-        });
+          })
+          .where(
+            and(
+              eq(schema.saves.accountId, account.id),
+              eq(schema.saves.version, existingRow.version),
+            ),
+          )
+          .returning({ accountId: schema.saves.accountId });
+        if (updated.length === 0) {
+          throw new Error("存档冲突：存档已在别处更新，已为你同步最新存档");
+        }
+      }
       ctx.invalidateQueries();
-      return { ok: true, updatedAt: now.toISOString() };
+      return { ok: true, updatedAt: now.toISOString(), version };
+    },
+  }),
+
+  worldChatList: defineAction({
+    description: "Returns the latest 50 世界频道 (world channel) chat messages, oldest first.",
+    request: z.object({ token: z.string().min(1).max(128) }),
+    response: z.object({
+      messages: z.array(
+        z.object({
+          id: z.number(),
+          username: z.string(),
+          body: z.string(),
+          createdAt: z.string(),
+          isMe: z.boolean(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.worldMessages)
+        .orderBy(desc(schema.worldMessages.id))
+        .limit(50);
+      return {
+        messages: rows.reverse().map((row) => ({
+          id: row.id,
+          username: row.username,
+          body: row.body,
+          createdAt: row.createdAt.toISOString(),
+          isMe: row.accountId === account.id,
+        })),
+      };
+    },
+  }),
+
+  worldChatPost: defineAction({
+    description: "Posts one message (1-120 characters) to the 世界频道 world channel as the logged-in account.",
+    request: z.object({
+      token: z.string().min(1).max(128),
+      body: z.string().trim().min(1, "消息不能为空").max(120, "消息最多 120 个字"),
+    }),
+    response: z.object({ ok: z.literal(true), id: z.number() }),
+    async handler(ctx, args): Promise<{ ok: true; id: number }> {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      // Simple anti-spam: one message per account every 2 seconds.
+      const [last] = await db
+        .select()
+        .from(schema.worldMessages)
+        .where(eq(schema.worldMessages.accountId, account.id))
+        .orderBy(desc(schema.worldMessages.id))
+        .limit(1);
+      if (last && Date.now() - last.createdAt.getTime() < 2000) {
+        throw new Error("发太快了，歇两秒再发");
+      }
+      const [row] = await db
+        .insert(schema.worldMessages)
+        .values({ accountId: account.id, username: account.username, body: args.body })
+        .returning();
+      if (!row) throw new Error("发送失败，请重试");
+      // Keep only the latest 500 messages.
+      await db.delete(schema.worldMessages).where(lt(schema.worldMessages.id, row.id - 499));
+      ctx.invalidateQueries();
+      return { ok: true, id: row.id };
+    },
+  }),
+
+  auctionList: defineAction({
+    description: "Returns the live 拍卖行 (auction house) clothing listings after settling any expired ones, plus the caller's fresh cloud save.",
+    request: z.object({ token: z.string().min(1).max(128) }),
+    response: z.object({
+      listings: z.array(auctionListingOut),
+      save: saveResponse,
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      await settleExpiredListings(ctx);
+      const db = ctx.db<typeof schema>();
+      const rows = await db
+        .select()
+        .from(schema.auctionListings)
+        .orderBy(schema.auctionListings.endsAt)
+        .limit(100);
+      const save = await loadSave(ctx, account);
+      return { listings: rows.map((row) => listingOut(row, account.id)), save };
+    },
+  }),
+
+  auctionCreate: defineAction({
+    description: "Lists one owned clothing piece in the 拍卖行 for 24 hours with a start price and optional buyout price; the piece leaves the wardrobe while listed.",
+    request: z.object({
+      token: z.string().min(1).max(128),
+      uid: z.string().min(1).max(64),
+      startPrice: z.number().int().min(10, "起拍价至少 10 金币").max(9999999),
+      buyoutPrice: z.number().int().min(10).max(9999999).nullable().optional(),
+    }),
+    response: z.object({ ok: z.literal(true), listingId: z.number(), save: saveResponse }),
+    async handler(ctx, args): Promise<{ ok: true; listingId: number; save: z.infer<typeof saveResponse> }> {
+      const account = await requireAccount(ctx, args.token);
+      if (args.buyoutPrice != null && args.buyoutPrice <= args.startPrice) {
+        throw new Error("一口价要高于起拍价");
+      }
+      const data = await readSaveData(ctx, account.id);
+      if (!data) throw new Error("存档读取失败，请重新登录");
+      const piece = normalizeClothes(data).find((c) => c.uid === args.uid);
+      if (!piece) throw new Error("这件衣服不在你的衣柜里（可能已经上架或卖掉了）");
+      // Escrow FIRST, atomically: removing the piece from the
+      // wardrobe is the gate — two concurrent creates for the same
+      // uid, only the one that actually removes it proceeds, so a
+      // piece can never be listed twice （拍卖并发修复）.
+      const escrowed = await mutateSaveData(ctx, account, (fresh) => {
+        if (!normalizeClothes(fresh).some((c) => c.uid === piece.uid)) return null;
+        return {
+          ...fresh,
+          clothes: normalizeClothes(fresh).filter((c) => c.uid !== piece.uid),
+          equippedClothes: normalizeEquippedClothes(fresh).map((uid) =>
+            uid === piece.uid ? null : uid,
+          ),
+        };
+      });
+      if (!escrowed) throw new Error("这件衣服不在你的衣柜里（可能已经上架或卖掉了）");
+      const db = ctx.db<typeof schema>();
+      let row: AuctionListingRow | undefined;
+      try {
+        [row] = await db
+          .insert(schema.auctionListings)
+          .values({
+            sellerId: account.id,
+            sellerName: account.username,
+            itemUid: piece.uid,
+            slot: piece.slot,
+            level: piece.level,
+            startPrice: args.startPrice,
+            buyoutPrice: args.buyoutPrice ?? null,
+            currentBid: 0,
+            bidderId: null,
+            bidderName: null,
+            endsAt: new Date(Date.now() + AUCTION_DURATION_MS),
+          })
+          .returning();
+      } catch {
+        row = undefined;
+      }
+      if (!row) {
+        await givePiece(ctx, account.id, piece);
+        throw new Error("上架失败，请重试");
+      }
+      ctx.invalidateQueries();
+      return { ok: true, listingId: row.id, save: await loadSave(ctx, account) };
+    },
+  }),
+
+  auctionBid: defineAction({
+    description: "Bids coins on a 拍卖行 listing; the bid is escrowed, the previous bidder is refunded, and bidding at or above the buyout price settles instantly.",
+    request: z.object({
+      token: z.string().min(1).max(128),
+      listingId: z.number().int().min(1),
+      amount: z.number().int().min(10).max(9999999),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      boughtOut: z.boolean(),
+      save: saveResponse,
+    }),
+    async handler(ctx, args): Promise<{ ok: true; boughtOut: boolean; save: z.infer<typeof saveResponse> }> {
+      const account = await requireAccount(ctx, args.token);
+      await settleExpiredListings(ctx);
+      const db = ctx.db<typeof schema>();
+      const [listing] = await db
+        .select()
+        .from(schema.auctionListings)
+        .where(eq(schema.auctionListings.id, args.listingId));
+      if (!listing) throw new Error("这件衣服已经拍完了或下架了");
+      if (listing.sellerId === account.id) throw new Error("不能竞拍自己上架的衣服");
+      const minNext = listing.currentBid > 0 ? listing.currentBid + 1 : listing.startPrice;
+      if (args.amount < minNext) throw new Error(`出价至少要 ${minNext} 金币`);
+      // Bidding at/above the buyout price is a buyout at that price.
+      if (listing.buyoutPrice != null && args.amount >= listing.buyoutPrice) {
+        return { ok: true, boughtOut: true, save: await buyoutListing(ctx, account, listing) };
+      }
+      const data = await readSaveData(ctx, account.id);
+      if (!data) throw new Error("存档读取失败，请重新登录");
+      // Raising my own bid only escrows the difference.
+      const alreadyEscrowed = listing.bidderId === account.id ? listing.currentBid : 0;
+      if (!isAdmin(account.username) && data.coins + alreadyEscrowed < args.amount) {
+        throw new Error(`金币不足：出价 ${args.amount}，你有 ${data.coins}`);
+      }
+      // Escrow my bid first, then claim the lead with a conditional
+      // update on the exact state I read (currentBid + bidder). Two
+      // concurrent bids: only one conditional update lands; the
+      // loser is refunded in full and the previous bidder is
+      // refunded exactly once, by the winner （拍卖并发修复）.
+      const paid = await adjustCoins(ctx, account.id, -args.amount);
+      if (!paid) throw new Error("金币不足，出价失败");
+      const bidderCondition =
+        listing.bidderId == null
+          ? isNull(schema.auctionListings.bidderId)
+          : eq(schema.auctionListings.bidderId, listing.bidderId);
+      const claimed = await db
+        .update(schema.auctionListings)
+        .set({ currentBid: args.amount, bidderId: account.id, bidderName: account.username })
+        .where(
+          and(
+            eq(schema.auctionListings.id, listing.id),
+            eq(schema.auctionListings.currentBid, listing.currentBid),
+            bidderCondition,
+          ),
+        )
+        .returning({ id: schema.auctionListings.id });
+      if (claimed.length === 0) {
+        await adjustCoins(ctx, account.id, args.amount);
+        throw new Error("出价已被别人超过，刷新后再出价");
+      }
+      if (listing.bidderId && listing.currentBid > 0) {
+        await adjustCoins(ctx, listing.bidderId, listing.currentBid);
+      }
+      ctx.invalidateQueries();
+      return { ok: true, boughtOut: false, save: await loadSave(ctx, account) };
+    },
+  }),
+
+  auctionBuyout: defineAction({
+    description: "Buys a 拍卖行 listing instantly at its buyout price; the current bidder is refunded and the seller receives the coins.",
+    request: z.object({
+      token: z.string().min(1).max(128),
+      listingId: z.number().int().min(1),
+    }),
+    response: z.object({ ok: z.literal(true), save: saveResponse }),
+    async handler(ctx, args): Promise<{ ok: true; save: z.infer<typeof saveResponse> }> {
+      const account = await requireAccount(ctx, args.token);
+      await settleExpiredListings(ctx);
+      const db = ctx.db<typeof schema>();
+      const [listing] = await db
+        .select()
+        .from(schema.auctionListings)
+        .where(eq(schema.auctionListings.id, args.listingId));
+      if (!listing) throw new Error("这件衣服已经拍完了或下架了");
+      if (listing.sellerId === account.id) throw new Error("不能买自己上架的衣服");
+      if (listing.buyoutPrice == null) throw new Error("这件衣服没有一口价，只能竞拍");
+      return { ok: true, save: await buyoutListing(ctx, account, listing) };
+    },
+  }),
+
+  auctionCancel: defineAction({
+    description: "Cancels the caller's own 拍卖行 listing that has no bids yet and returns the piece to the wardrobe.",
+    request: z.object({
+      token: z.string().min(1).max(128),
+      listingId: z.number().int().min(1),
+    }),
+    response: z.object({ ok: z.literal(true), save: saveResponse }),
+    async handler(ctx, args): Promise<{ ok: true; save: z.infer<typeof saveResponse> }> {
+      const account = await requireAccount(ctx, args.token);
+      await settleExpiredListings(ctx);
+      const db = ctx.db<typeof schema>();
+      const [listing] = await db
+        .select()
+        .from(schema.auctionListings)
+        .where(eq(schema.auctionListings.id, args.listingId));
+      if (!listing) throw new Error("这件衣服已经拍完了或下架了");
+      if (listing.sellerId !== account.id) throw new Error("只能下架自己上架的衣服");
+      if (listing.currentBid > 0) throw new Error("已经有人出价了，不能下架");
+      // Claim only while still bid-free: a bid landing in between
+      // makes the claim fail instead of cancelling under the bidder.
+      const settled = await settleListing(ctx, listing, true);
+      if (!settled) throw new Error("已经有人出价了，不能下架");
+      ctx.invalidateQueries();
+      return { ok: true, save: await loadSave(ctx, account) };
     },
   }),
 

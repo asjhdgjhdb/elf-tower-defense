@@ -39,11 +39,14 @@ waveIntervalSeconds,
 monsterBuffs,
 normalById,
 normalRankMult,
+normalRankOf,
+normalRankRangeMult,
 skillById,
 skillRankMults,
 weaponById,
 lotteryStats,
 gemStats,
+clothingStats,
 REACTION_ELEMENT_META,
 ELEMENT_ORDER,
 petSkillDesc,
@@ -54,6 +57,7 @@ type ElementKey,
 type PetInstance,
 type LotteryStats,
 type GemStats,
+type ClothingStats,
 type ReactionElement,
 type Weapon,
 } from "./gameData";
@@ -980,6 +984,9 @@ export interface BattleState {
   // 武器核心宝石 aggregated multipliers for this battle (gameData
   // gemStats from the 15 socketed gems); always on, training too.
   gems: GemStats;
+  // 衣服 aggregated multipliers for this battle (gameData
+  // clothingStats from the six worn pieces); always on, training too.
+  clothing: ClothingStats;
   // Seconds since the elf last began an attack (auto-attack or card cast);
   // draw.ts plays her staff wind-up / thrust pose from this clock.
   elfAttackT: number;
@@ -1085,8 +1092,10 @@ export function createBattle(
   lotteryLevels?: number[],
   formation?: FormationPet[],
   gems?: GemStats,
+  clothing?: ClothingStats,
 ): BattleState {
   const lottery = lotteryStats(lotteryLevels);
+  const clothes = clothing ?? clothingStats(undefined, undefined);
   const randomNormalId = () => NORMAL_CARDS[Math.floor(Math.random() * NORMAL_CARDS.length)]!.id;
   const hand: HandCard[] = [
     { uid: nextUid(), id: randomNormalId(), star: 1 },
@@ -1099,7 +1108,7 @@ export function createBattle(
   const particles: Record<ElementKey, number> = { metal: 0, wood: 0, water: 0, fire: 0, earth: 0, wind: 0 };
   for (const h of hand) {
     const el = NORMAL_ELEMENT[h.id];
-    if (el) particles[el] += PARTICLES_PER_CARD_GAIN * (1 + lottery.elementGain);
+    if (el) particles[el] += PARTICLES_PER_CARD_GAIN * (1 + lottery.elementGain + clothes.elementGain);
   }
   // 开局颗粒 (lottery): every element starts with bonus particles.
   if (lottery.openingParticles > 0) {
@@ -1164,9 +1173,10 @@ export function createBattle(
     phoenixRevivePct: 0,
     deck: [...deck],
     skillRanks: ranks?.skill ?? Array.from({ length: 16 }, () => 1),
-    normalRanks: ranks?.normal ?? Array.from({ length: 6 }, () => 1),
+    normalRanks: ranks?.normal ?? Array.from({ length: 24 }, () => 1),
     lottery,
     gems: gems ?? gemStats(undefined, undefined),
+    clothing: clothes,
     castingSkill: null,
     castingNormalUid: null,
     hand,
@@ -1213,8 +1223,9 @@ export function createTraining(
   lotteryLevels?: number[],
   formation?: FormationPet[],
   gems?: GemStats,
+  clothing?: ClothingStats,
 ): BattleState {
-  const s = createBattle(1, [], deck, weaponId, 999999, { hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }, ranks, lotteryLevels, formation, gems);
+  const s = createBattle(1, [], deck, weaponId, 999999, { hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }, ranks, lotteryLevels, formation, gems, clothing);
   s.training = true;
   s.totalWaves = 0;
   // Training camp: pet charges start full so the formation skills
@@ -1520,8 +1531,8 @@ function addEffect(s: BattleState, kind: string, x: number, y: number, x2 = 0, y
 // whole element (overflow kept). Conversions announce themselves with
 // a floating note at the top of the field.
 function gainParticles(s: BattleState, el: ElementKey, points: number) {
-  // 元素获取 (lottery, red): every particle source pays out more.
-  s.particles[el] += points * (1 + s.lottery.elementGain);
+  // 元素获取 (lottery red + 斗篷）: every particle source pays out more.
+  s.particles[el] += points * (1 + s.lottery.elementGain + s.clothing.elementGain);
   while (s.particles[el] >= PARTICLES_PER_ELEMENT) {
     s.particles[el] -= PARTICLES_PER_ELEMENT;
     s.elements[el]++;
@@ -1848,10 +1859,11 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
   // Vulnerability （月蚀领域 / 疾风波 3★) multiplies CARD damage only.
   const L = s.lottery;
   const G = s.gems;
+  const C = s.clothing;
   let rest =
     source === "aa"
       ? (rawDmg + L.flatAa) * (1 + L.aaDmg) * s.aaScale * (1 - m.aaResist / 100)
-      : rawDmg * (1 + L.cardDmg + G.cardDmg) * s.powerScale * (1 + (s.wave - 1) * 0.035) * (m.vulnT > 0 ? 1 + m.vulnPct : 1);
+      : rawDmg * (1 + L.cardDmg + G.cardDmg + C.cardDmg) * s.powerScale * (1 + (s.wave - 1) * 0.035) * (m.vulnT > 0 ? 1 + m.vulnPct : 1);
   if (opts?.pctMaxHp) rest += m.maxHp * opts.pctMaxHp * (source === "aa" ? 1 : s.powerScale * 0.6);
   if (opts?.eliteMul && (m.tier === "精英" || m.tier === "Boss")) rest *= opts.eliteMul;
   // Lottery tier bonuses: 精英增伤 / Boss增伤 stack on every source.
@@ -1861,13 +1873,13 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
   if (opts?.ctrl) rest *= 1 + L.controlDmg;
   // 麒麟易伤 amplifies every source, ticks included.
   if (m.petVulnT > 0) rest *= 1 + m.petVulnPct;
-  // 暴击率 / 暴击伤害 (lottery + gems): direct hits only, base
-  // crit 150%. Reaction damage never crits.
+  // 暴击率 / 暴击伤害 (lottery + gems + 饰品/王冠）: direct hits
+  // only, base crit 150%. Reaction damage never crits.
   let crit = false;
-  const critRate = L.critRate + G.critRate;
+  const critRate = L.critRate + G.critRate + C.critRate;
   if (!opts?.dot && !opts?.ctrl && !opts?.reaction && critRate > 0 && rest > 0 && Math.random() < critRate) {
     crit = true;
-    rest *= 1.5 + L.critDmg + G.critDmg;
+    rest *= 1.5 + L.critDmg + G.critDmg + C.critDmg;
   }
   if (m.shield > 0) {
     const shieldMul = (opts?.shieldMul ?? 1) * (1 + L.shieldBreak);
@@ -2652,9 +2664,10 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
 function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
   const card = normalById(item.id);
   const star = item.star;
-  // Permanent rank is the base growth; the in-battle star level multiplies
-  // on top of it (rank always wins as the persistent foundation).
-  const rk = s.normalRanks[item.id - 1] ?? 1;
+  // Permanent rank is the base growth, read from this card's own
+  // star-level track （不同星数分别升阶）; the in-battle star form
+  // multiplies on top of it.
+  const rk = normalRankOf(s.normalRanks, item.id, star);
   const RM = normalRankMult(rk);
   // Ground-only rule, same as skill cards: area (position) normal
   // cards always land on the road surface, never in the air.
@@ -2733,7 +2746,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
         break;
       }
       // 3★ cones freeze a wider patch each （范围加大）.
-      const coneR = (star === 3 ? 98 : 78) * (1 + 0.05 * (rk - 1));
+      const coneR = (star === 3 ? 98 : 78) * normalRankRangeMult(rk);
       const offsets =
         star === 1 ? [0] : star === 2 ? [-coneR * 0.85, coneR * 0.85] : [-coneR * 1.45, 0, coneR * 1.45];
       const coneGroup = nextUid();
@@ -3409,7 +3422,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
   s.attackCool -= dt;
   if (s.attackCool <= 0) {
     fireWeapon(s);
-    s.attackCool = s.weapon.rate / (1 + s.lottery.attackSpeed);
+    s.attackCool = s.weapon.rate / (1 + s.lottery.attackSpeed + s.clothing.attackSpeed);
   }
 
   // Zones

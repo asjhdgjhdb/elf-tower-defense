@@ -3,19 +3,32 @@
 // score leaderboard), pre-battle deck building (choose 8 of 16 skill
 // cards), the battle screen, and results.
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { LandscapeStage } from "./stage";
+import { GameTextField, useGameKeyboard, type GameFieldConfig } from "./gameKeyboard";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
+import {
+ballsBoughtToday,
+challengeRunsUsedToday,
+clampSave,
+dungeonRunsUsedToday,
+stripSave,
+todayKey,
+type SaveData,
+type SavePayload,
+} from "./saveUtil";
+import { ClothingPanel } from "./ClothingPanel";
 import {
 ACTIVITIES,
 DIFFICULTIES,
 LEVELS,
 MONSTER_TYPES,
 NORMAL_CARDS,
+NORMAL_RANK_MAX,
 RANK_MAX,
 RANK_NAMES,
 SKILL_CARDS,
@@ -30,7 +43,7 @@ difficultyForLevel,
 formatPower,
 formatPowerShort,
 fragmentReward,
-isUnlocked, levelScaling, monsterBuffs, normalCardPower, normalRankUpCost, normalStatLine,
+isUnlocked, levelScaling, monsterBuffs, normalCardPower, normalRankIndex, normalRankLabel, normalRankOf, normalRankUpCost, normalStatLine, normalizeNormalRankTracks, NORMAL_STAR_MAX,
 claimableMilestones,
 coinReward,
 CRYSTAL_BALL_DAILY_LIMIT,
@@ -87,6 +100,10 @@ petSkillDesc,
 petSpeciesById,
 PET_COIN_BOSS_KILL,
 PET_DUNGEON_REWARD,
+PET_DUNGEON_RUNS_PER_DAY,
+PET_DUNGEON_DROPS_PER_RUN,
+petDungeonDropCount,
+rollPetDungeonDrops,
 PET_IDLE_CAP,
 idlePetCoins,
 petDecomposeValue,
@@ -112,9 +129,22 @@ gemSocketCategory,
 gemStats,
 rollGem,
 socketedGems,
-swallowGem,
-type GemCategory,
+swallowGem, CLOTHING_LEVEL_COLORS, CLOTHING_INVENTORY_MAX,
+clothingDecomposeValue,
+clothingEffectText,
+clothingPieceName, clothingPower, clothingSlotById,
+clothingStats,
+equippedClothes,
+CHALLENGE_RUNS_PER_DAY,
+CHALLENGE_DROP_WEIGHTS,
+CHALLENGE_LOSS_MIN_WAVES,
+CHALLENGE_HP_MUL,
+CHALLENGE_DMG_MUL,
+CHALLENGE_COIN_MUL,
+challengeLevelFor,
+rollChallengeDrop, type GemCategory,
 type GemInstance,
+type ClothingInstance,
 type PetInstance,
 type PetQuality,
 type Difficulty,
@@ -159,8 +189,6 @@ function MonsterPortrait(props: { type: string; seen: boolean }) {
 
 const FIELDS = actionFields<typeof Actions>();
 
-type SaveData = ApiResponse<typeof api, "getSave">["save"];
-type SavePayload = Omit<SaveData, "updatedAt">;
 
 interface Session {
   token: string;
@@ -185,45 +213,12 @@ function loadSession(): Session | null {
   }
 }
 
-function stripSave(save: SaveData): SavePayload {
-  return {
-    coins: save.coins,
-    progress: save.progress.map((p) => ({ level: p.level, waves: p.waves })),
-    weapons: save.weapons,
-    equippedWeapon: save.equippedWeapon,
-    towerLevel: save.towerLevel,
-    activitiesClaimed: save.activitiesClaimed,
-    seenMonsters: save.seenMonsters,
-    fragments: save.fragments,
-    normalRanks: [...save.normalRanks],
-    skillRanks: [...save.skillRanks],
-    powerMilestonesClaimed: [...save.powerMilestonesClaimed],
-    powerPeak: save.powerPeak,
-    lotteryLevels: [...save.lotteryLevels],
-    lotteryPity: save.lotteryPity,
-    lotteryDraws: save.lotteryDraws,
-    crystalBalls: save.crystalBalls,
-    ballBuyDate: save.ballBuyDate,
-    ballBoughtToday: save.ballBoughtToday,
-    petCoins: save.petCoins,
-    pets: save.pets.map((pet) => ({ ...pet })),
-    equippedPetUid: save.formationPetUids[0] ?? null,
-    formationPetUids: [0, 1, 2].map((slot) => save.formationPetUids[slot] ?? null),
-    petDungeonDate: save.petDungeonDate,
-    petIdleAt: save.petIdleAt,
-    gems: save.gems.map((gem) => ({ ...gem })),
-    gemSockets: Array.from({ length: GEM_SOCKET_COUNT }, (_, i) => save.gemSockets[i] ?? null),
-    gemPity: save.gemPity,
-    gemDraws: save.gemDraws,
-  };
-}
-
 // 管理员测验号 (server-enforced in actions.ts): 玩家001 has every
 // currency topped up and never appears on the leaderboard.
 const ADMIN_USERNAME = "玩家001";
 
-type Screen = "hall" | "deck" | "battle" | "result" | "training" | "dungeon";
-type HomeView = "home" | "levels" | "shop" | "codex" | "activity" | "rank" | "deck" | "profile" | "lottery" | "pets" | "gems";
+type Screen = "hall" | "deck" | "battle" | "result" | "training" | "dungeon" | "challenge";
+type HomeView = "home" | "levels" | "shop" | "codex" | "activity" | "rank" | "deck" | "profile" | "lottery" | "pets" | "gems" | "clothes";
 
 interface ResultInfo extends BattleResult {
   level: LevelDef;
@@ -233,19 +228,19 @@ interface ResultInfo extends BattleResult {
   fragmentsGained: number;
   ballsGained: number;
   petCoinsGained: number;
-  // 每日副本 result: pet coins only, no level progress.
+  // 每日副本 result: pet coins + dropped high-realm pets, no level
+  // progress. dungeonDrops are the pets that entered the inventory;
+  // overflow past the 300 cap auto-decomposes into dungeonOverflowCoins.
   dungeon?: boolean;
-}
-
-// Today's date key (local) for the crystal-ball daily purchase limit.
-function todayKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-// Balls already bought today (0 once the stored date rolls over).
-function ballsBoughtToday(save: SaveData): number {
-  return save.ballBuyDate === todayKey() ? save.ballBoughtToday : 0;
+  dungeonDrops?: PetInstance[];
+  dungeonOverflowCoins?: number;
+  dungeonRunsLeft?: number;
+  // 世界挑战 result: the dropped clothing piece (null = no drop,
+  // or the wardrobe was full and it decomposed into coins).
+  challenge?: boolean;
+  challengeDrop?: ClothingInstance | null;
+  challengeOverflowCoins?: number;
+  challengeRunsLeft?: number;
 }
 
 const LEVEL_RANGES: { label: string; from: number; to: number }[] = [
@@ -272,12 +267,60 @@ export function App() {
     try {
       const raw = localStorage.getItem(DECK_KEY);
       const parsed = raw ? (JSON.parse(raw) as number[]) : null;
-      if (Array.isArray(parsed) && parsed.length === 8) return parsed;
+      if (Array.isArray(parsed)) {
+        // A deck the player left partially filled (deselected a card,
+        // has not picked the replacement yet) is kept as-is instead
+        // of snapping back to the default eight.
+        const valid = [...new Set(parsed.filter((id) => Number.isInteger(id) && id >= 1 && id <= 16))];
+        if (valid.length <= 8) return valid;
+      }
     } catch {
       /* fall through */
     }
     return [1, 5, 6, 8, 9, 13, 14, 16];
   });
+  useEffect(() => {
+    try {
+      localStorage.setItem(DECK_KEY, JSON.stringify(deck));
+    } catch {
+      /* storage unavailable; deck still works for this session */
+    }
+  }, [deck]);
+  // 存档串行 + 卡组云端 refs (2026-12-18): deckRef/saveRef/sessionRef
+  // let stable callbacks read the freshest values; saveVersionRef is
+  // the last server-acknowledged save version (sent as baseVersion);
+  // persistInFlightRef/pendingPayloadRef serialize save writes so a
+  // slow older request can never land after a newer one.
+  const deckRef = useRef(deck);
+  deckRef.current = deck;
+  const saveRef = useRef<SaveData | null>(null);
+  const sessionRef = useRef<Session | null>(session);
+  const saveVersionRef = useRef<number | null>(null);
+  const persistInFlightRef = useRef(false);
+  const pendingPayloadRef = useRef<SavePayload | null>(null);
+  const deferredAdoptRef = useRef<SaveData | null>(null);
+  const persistRef = useRef<((next: SavePayload) => void) | null>(null);
+  // Functional toggle (bug fix 2026-12-18: 取消自动选后不能选别的
+  // 高级卡）. Card faces are memoized and their onClick closures can
+  // be one deck-state old; a toggle that reads the captured deck
+  // sees the old full 8/8 and refuses every other card. This toggle
+  // reads only the previous state, so any closure age is correct.
+  const toggleDeckCard = useCallback((id: number) => {
+    const prev = deckRef.current;
+    const next = prev.includes(id)
+      ? prev.filter((d) => d !== id)
+      : prev.length < 8
+        ? [...prev, id]
+        : prev;
+    if (next === prev) return;
+    deckRef.current = next;
+    setDeck(next);
+    // 卡组云端： the deck lives in the cloud save now (localStorage
+    // is only a cache), so it follows the account across devices.
+    if (saveRef.current) {
+      persistRef.current?.({ ...stripSave(saveRef.current), deck: next });
+    }
+  }, []);
   const [result, setResult] = useState<ResultInfo | null>(null);
   const [settings, setSettings] = useState<{ sound: boolean; music: boolean }>(() => {
     try {
@@ -291,44 +334,26 @@ export function App() {
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  // Deck prep preload (2026-12-14, user; reworked 2026-12-15 for
-  // the loading slowdown): as soon as a deck is chosen, background-
-  // fetch + decode its effect frames/paintings through the global
-  // load queue (imgQueue.ts — capped parallel, core art first)
-  // while the player is still in the hall / deck screen, so battle
-  // entry rarely waits. Only the current 8-card deck — never the
-  // whole roster; frames of cards swapped OUT are released so
-  // decoded art does not accumulate. Debounced so flipping cards in
-  // the deck builder does not start a preload storm per tap, and
-  // the effect modules themselves load dynamically so the login
-  // entry carries none of this code.
+  // Battle warm-up (2026-12-18 加载/卡顿优化): the B 卡通夸张风
+  // battle draws everything in code — background, tower, elf,
+  // monsters and all 22 card effects — so there is no effect art
+  // to preload any more. The old deck prep still background-
+  // fetched + decoded the retired sequence frames / paintings
+  // (tens of MB per deck) that nothing draws since the restyle;
+  // that decode storm in the hall was a main cause of the slow
+  // entry and the slight stutter. Only the battle JS chunk is
+  // warmed on idle now, so entering a fight never waits on code.
   useEffect(() => {
     if (!session) return;
     if (screen === "battle" || screen === "training") return;
-    let cancelled = false;
-    const start = () => {
-      // Warm the battle chunk in the background too, so entering a
-      // fight never waits on JS either.
-      void import("./Battle");
-      void Promise.all([import("./seqFx"), import("./geminiFx")]).then(
-        ([seq, gem]) => {
-          if (cancelled) return;
-          // ImageBitmap trial: time-stasis frames live as closeable
-          // bitmaps; out of the deck they are released immediately
-          // instead of holding ~59 MB decoded (releaseSeqNotInDeck
-          // covers it along with every other non-deck card).
-          seq.releaseSeqNotInDeck(deck);
-          seq.preloadSeqForSkills(deck);
-          gem.preloadGeminiForSkills(deck);
-        },
-      );
-    };
     const idle = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
       cancelIdleCallback?: (id: number) => void;
     };
-    // 700 ms debounce first (deck edits), then idle time.
     let idleId: number | undefined;
+    const start = () => {
+      void import("./Battle");
+    };
     const timer = window.setTimeout(() => {
       if (idle.requestIdleCallback) {
         idleId = idle.requestIdleCallback(start, { timeout: 1500 });
@@ -337,17 +362,38 @@ export function App() {
       }
     }, 700);
     return () => {
-      cancelled = true;
       window.clearTimeout(timer);
       if (idleId !== undefined) idle.cancelIdleCallback?.(idleId);
     };
-  }, [deck, session, screen]);
+  }, [session, screen]);
 
   useEffect(() => {
     audio.setSound(settings.sound);
     audio.setMusic(settings.music);
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   }, [settings]);
+
+  // Adopts a server save as the working copy: records its version
+  // for the next baseVersion, syncs the deck from the cloud, and
+  // migrates a legacy local deck up once (server deck null). While
+  // a persist is in flight/queued the adopt is deferred until the
+  // queue drains — adopting mid-flight would let the queued stale
+  // payload overwrite the fresher server state it never saw.
+  const adoptServerSave = (serverSave: SaveData) => {
+    if (persistInFlightRef.current || pendingPayloadRef.current) {
+      deferredAdoptRef.current = serverSave;
+      return;
+    }
+    saveVersionRef.current = serverSave.version;
+    setSave(serverSave);
+    setSaveError("");
+    if (serverSave.deck != null) {
+      deckRef.current = serverSave.deck;
+      setDeck(serverSave.deck);
+    } else {
+      persistRef.current?.({ ...stripSave(serverSave), deck: [...deckRef.current] });
+    }
+  };
 
   // Auto-login (user-fixed 2026-12-18): the stored session restores
   // on open and the save loads by itself — no re-login. A failed
@@ -359,16 +405,27 @@ export function App() {
     queryKey: ["save", session?.token],
     queryFn: () => api.getSave({ token: session!.token }),
     enabled: !!session,
+    // The local save is the working copy (every change persists
+    // through saveProgress); a focus/reconnect refetch must never
+    // overwrite it with an older server snapshot and make progress
+    // vanish on screen.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: 3,
     retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 8000),
     refetchInterval: (query) =>
       query.state.status === "error" && !query.state.data ? 5000 : false,
   });
   useEffect(() => {
-    if (saveQuery.data) {
-      setSave(saveQuery.data.save);
-      setSaveError("");
+    if (!saveQuery.data) return;
+    const serverSave = saveQuery.data.save;
+    // Only adopt a snapshot newer than what we already acked (or the
+    // first load): a same-version refetch must not clobber local
+    // edits that have not persisted yet.
+    if (!saveRef.current || serverSave.version > (saveVersionRef.current ?? -1)) {
+      adoptServerSave(serverSave);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saveQuery.data]);
   useEffect(() => {
     if (!saveQuery.error || !session) return;
@@ -383,20 +440,80 @@ export function App() {
   }, [saveQuery.error, session, save]);
 
   const saveProgress = useMutation({
-    mutationFn: async (payload: SavePayload) => {
-      if (!session) throw new Error("未登录");
-      return await api.saveProgress({ token: session.token, save: payload });
+    mutationFn: async (args: { token: string; payload: SavePayload; baseVersion?: number }) => {
+      if (!args.token) throw new Error("未登录");
+      return await api.saveProgress({
+        token: args.token,
+        save: args.payload,
+        baseVersion: args.baseVersion,
+      });
     },
-    onError: (error) => setSaveError(`存档同步失败：${error.message}`),
-    onSuccess: () => {
+    // A version conflict will never succeed on retry — resync instead.
+    retry: (count, error) => count < 2 && !error.message.includes("存档冲突"),
+    retryDelay: (attempt) => 1000 * 2 ** attempt,
+    onError: (error) => {
+      if (error.message.includes("存档冲突")) {
+        // 存档防覆盖： our payload was based on a stale version and
+        // the server refused it rather than冲掉 newer progress.
+        // Drop anything queued on the same stale base and adopt the
+        // freshest server save.
+        pendingPayloadRef.current = null;
+        deferredAdoptRef.current = null;
+        const token = sessionRef.current?.token;
+        if (token) {
+          void api
+            .getSave({ token })
+            .then((fresh) => {
+              persistInFlightRef.current = false;
+              adoptServerSave(fresh.save);
+              setSaveError("存档已在别处更新，已同步最新存档，刚才那一步请重做一次");
+            })
+            .catch(() => setSaveError(`存档同步失败：${error.message}`));
+        }
+        return;
+      }
+      setSaveError(`存档同步失败：${error.message}`);
+    },
+    onSuccess: (data) => {
+      saveVersionRef.current = data.version;
       setSaveError("");
       void queryClient.invalidateQueries({ queryKey: ["leaderboard"] });
+    },
+    onSettled: () => {
+      persistInFlightRef.current = false;
+      const pending = pendingPayloadRef.current;
+      pendingPayloadRef.current = null;
+      if (pending) {
+        sendPersist(pending);
+        return;
+      }
+      const deferred = deferredAdoptRef.current;
+      deferredAdoptRef.current = null;
+      if (deferred && deferred.version > (saveVersionRef.current ?? -1)) {
+        adoptServerSave(deferred);
+      }
     },
   });
   const saveProgressRef = useRef(saveProgress.mutate);
   saveProgressRef.current = saveProgress.mutate;
+  // Serialized persist queue （存档串行）: one saveProgress in flight
+  // at a time; changes made meanwhile coalesce into the newest
+  // pending payload, sent with the freshly acked baseVersion. An
+  // older request can therefore never land after a newer one.
+  const sendPersist = (payload: SavePayload) => {
+    persistInFlightRef.current = true;
+    saveProgressRef.current({
+      token: sessionRef.current?.token ?? "",
+      payload,
+      baseVersion: saveVersionRef.current ?? undefined,
+    });
+  };
 
   const persist = (next: SavePayload) => {
+    // 钳制 first (user-fixed 2026-12-18): anything over its cap is
+    // cut back to the cap, only the overflow is lost — the rest of
+    // the progress saves as usual, locally and on the server.
+    const clamped = clampSave(next);
     // 历史最高战力 only ever rises: every save write folds the new
     // total into the peak, so equipping a weaker weapon later never
     // lowers the recorded best.
@@ -404,15 +521,29 @@ export function App() {
     // (the server enforces the same), so spending never sticks.
     const topped: SavePayload =
       session?.username === ADMIN_USERNAME
-        ? { ...next, coins: 99999999, fragments: 999999, crystalBalls: 999999, petCoins: 99999999 }
-        : next;
+        ? { ...clamped, coins: 99999999, fragments: 999999, crystalBalls: 999999, petCoins: 99999999, normalRanks: Array.from({ length: 24 }, () => 100) }
+        : clamped;
     const withPeak: SavePayload = {
       ...topped,
-      powerPeak: Math.max(topped.powerPeak, computePower(topped).total),
+      powerPeak: Math.min(
+        99999999,
+        Math.max(topped.powerPeak, computePower(topped).total),
+      ),
     };
-    setSave({ ...withPeak, updatedAt: new Date().toISOString() });
-    saveProgressRef.current(withPeak);
+    setSave({
+      ...withPeak,
+      version: saveVersionRef.current ?? saveRef.current?.version ?? 0,
+      updatedAt: new Date().toISOString(),
+    });
+    if (persistInFlightRef.current) {
+      pendingPayloadRef.current = withPeak;
+    } else {
+      sendPersist(withPeak);
+    }
   };
+  persistRef.current = persist;
+  saveRef.current = save;
+  sessionRef.current = session;
 
   // Bumped on every fresh login / registration: the home hero plays
   // her magic-circle summon entrance for the new nonce (a restored
@@ -423,8 +554,9 @@ export function App() {
     const sess = { token, username };
     localStorage.setItem(SESSION_KEY, JSON.stringify(sess));
     localStorage.setItem(USERNAME_KEY, username);
+    sessionRef.current = sess;
     setSession(sess);
-    setSave(serverSave);
+    adoptServerSave(serverSave);
     setScreen("hall");
     setSummonNonce((n) => n + 1);
     audio.unlock();
@@ -439,6 +571,10 @@ export function App() {
     onError: () => {},
     onSettled: () => {
       localStorage.removeItem(SESSION_KEY);
+      sessionRef.current = null;
+      saveVersionRef.current = null;
+      pendingPayloadRef.current = null;
+      deferredAdoptRef.current = null;
       setSession(null);
       setSave(null);
       setScreen("hall");
@@ -459,6 +595,7 @@ export function App() {
         TOWER_BASE_HP + (save.towerLevel - 1) * TOWER_HP_PER_LEVEL,
         save.lotteryLevels,
         gemStats(save.gems, save.gemSockets).towerHpPct,
+        clothingStats(save.clothes, save.equippedClothes).towerHpPct,
       )
     : TOWER_BASE_HP;
 
@@ -468,16 +605,19 @@ export function App() {
   };
 
   // Spend fragments to raise one card's permanent rank (persisted to the
-  // cloud save). Returns false when maxed or fragments are short.
-  const rankUp = (kind: "skill" | "normal", id: number): boolean => {
+  // cloud save). Normal cards rank per star level (star 1-4, each
+  // its own 1-100阶 track). Returns false when maxed or short.
+  const rankUp = (kind: "skill" | "normal", id: number, star = 1): boolean => {
     if (!save) return false;
-    const ranks = kind === "skill" ? save.skillRanks : save.normalRanks;
-    const cur = ranks[id - 1] ?? 1;
-    if (cur >= RANK_MAX) return false;
+    const ranks =
+      kind === "skill" ? save.skillRanks : normalizeNormalRankTracks(save.normalRanks);
+    const idx = kind === "skill" ? id - 1 : normalRankIndex(id, star);
+    const cur = ranks[idx] ?? 1;
+    if (cur >= (kind === "skill" ? RANK_MAX : NORMAL_RANK_MAX)) return false;
     const cost =
       kind === "skill" ? skillRankUpCost(skillById(id), cur) : normalRankUpCost(cur);
     if (save.fragments < cost) return false;
-    const nextRanks = ranks.map((r, i) => (i === id - 1 ? cur + 1 : r));
+    const nextRanks = ranks.map((r, i) => (i === idx ? cur + 1 : r));
     persist({
       ...stripSave(save),
       fragments: save.fragments - cost,
@@ -492,14 +632,16 @@ export function App() {
     setScreen("battle");
   };
 
-  // 每日副本： once a day, a 30-wave fight scaled near the player's
-  // progress (highest cleared + 5, clamped 5..65), paying 宠物币
-  // only — full clear PET_DUNGEON_REWARD, a loss the wave share,
-  // plus the usual Boss-kill bonus. The date is stamped on finish,
-  // so backing out mid-fight does not consume the day.
+  // 每日副本 (user-fixed 2026-12-18): 3 runs a day, a 30-wave fight
+  // scaled near the player's progress (highest cleared + 5, clamped
+  // 5..65). Each run pays 宠物币 (full clear PET_DUNGEON_REWARD, a
+  // loss the wave share, plus the Boss-kill bonus) and drops 8 pets
+  // at high realms directly (魔将/魔王/魔尊/魔皇， gameData drop
+  // table; a loss drops the wave share of 8). The run is counted on
+  // finish, so backing out mid-fight does not consume one.
   const [dungeonLevel, setDungeonLevel] = useState(5);
   const startDungeon = () => {
-    if (!save || save.petDungeonDate === todayKey()) return;
+    if (!save || dungeonRunsUsedToday(save) >= PET_DUNGEON_RUNS_PER_DAY) return;
     const highestCleared = save.progress.reduce(
       (max, entry) => (entry.waves >= WAVES_PER_LEVEL && entry.level > max ? entry.level : max),
       0,
@@ -516,11 +658,48 @@ export function App() {
       const petCoinsGained =
         Math.floor((PET_DUNGEON_REWARD * r.wavesCleared) / WAVES_PER_LEVEL) +
         r.bossKills * PET_COIN_BOSS_KILL;
+      // High-realm pet drops: 8 on a full clear, the wave share on a
+      // loss. Drops past the 300 inventory cap auto-decompose into
+      // pet coins so a full bag never eats the reward.
+      const rolled = rollPetDungeonDrops(petDungeonDropCount(r.won, r.wavesCleared));
+      const room = Math.max(0, PET_INVENTORY_MAX - save.pets.length);
+      const stamp = Date.now().toString(36);
+      const dungeonDrops: PetInstance[] = rolled.slice(0, room).map((drop, i) => ({
+        uid: `pet-${stamp}-${i}-${Math.floor(Math.random() * 1e9).toString(36)}`,
+        speciesId: drop.speciesId,
+        realm: drop.realm,
+        points: 0,
+      }));
+      const dungeonOverflowCoins = rolled
+        .slice(room)
+        .reduce((sum, drop) => sum + petDecomposeValue({ ...drop, points: 0 }), 0);
+      const pets = [...save.pets, ...dungeonDrops];
+      // Auto-fill empty formation slots with the best drops, same as
+      // buying in the shop.
+      const formationPetUids = [0, 1, 2].map((slot) => save.formationPetUids[slot] ?? null);
+      const bestFirst = [...dungeonDrops].sort(
+        (a, b) =>
+          b.realm - a.realm ||
+          petSpeciesById(b.speciesId).powerMax - petSpeciesById(a.speciesId).powerMax,
+      );
+      for (const pet of bestFirst) {
+        const empty = formationPetUids.indexOf(null);
+        if (empty < 0) break;
+        formationPetUids[empty] = pet.uid;
+      }
+      const runsUsed = Math.min(
+        PET_DUNGEON_RUNS_PER_DAY,
+        dungeonRunsUsedToday(save) + 1,
+      );
       persist({
         ...stripSave(save),
         coins: save.coins + r.coinsEarned,
-        petCoins: save.petCoins + petCoinsGained,
+        petCoins: save.petCoins + petCoinsGained + dungeonOverflowCoins,
+        pets,
+        formationPetUids,
+        equippedPetUid: formationPetUids[0] ?? null,
         petDungeonDate: todayKey(),
+        petDungeonCount: runsUsed,
         seenMonsters: Array.from(new Set([...save.seenMonsters, ...r.seenTypes])),
       });
       setResult({
@@ -533,6 +712,86 @@ export function App() {
         ballsGained: 0,
         petCoinsGained,
         dungeon: true,
+        dungeonDrops,
+        dungeonOverflowCoins,
+        dungeonRunsLeft: PET_DUNGEON_RUNS_PER_DAY - runsUsed,
+      });
+    }
+    setScreen("result");
+    if (settingsRef.current.music) audio.startMusic("menu");
+  };
+
+  // 世界挑战 (user-fixed 2026-12-18): a daily challenge battle
+  // rewarding clothing — 3 runs a day, strength scaled off progress
+  // (highest cleared + 15, clamped 10..100, monsters HP x1.5 /
+  // damage x1.3 on top of the level scaling). A clear drops one
+  // piece (random slot, level weighted 35/30/20/10/5); a loss
+  // holding 20+ waves drops a Lv1-2 piece. Counted on finish like
+  // the pet dungeon, so backing out mid-fight costs nothing.
+  const [challengeLevel, setChallengeLevel] = useState(10);
+  const startChallenge = () => {
+    if (!save || challengeRunsUsedToday(save) >= CHALLENGE_RUNS_PER_DAY) return;
+    const highestCleared = save.progress.reduce(
+      (max, entry) => (entry.waves >= WAVES_PER_LEVEL && entry.level > max ? entry.level : max),
+      0,
+    );
+    const lv = challengeLevelFor(highestCleared);
+    setChallengeLevel(lv);
+    setBattleWaves(buildWaves(lv));
+    audio.unlock();
+    setScreen("challenge");
+  };
+  const handleChallengeFinish = (r: BattleResult) => {
+    const lv = LEVELS[challengeLevel - 1]!;
+    if (save) {
+      const rolled = rollChallengeDrop(r.won, r.wavesCleared);
+      let clothes = save.clothes.map((piece) => ({ ...piece }));
+      const equipped = Array.from({ length: 6 }, (_, i) => save.equippedClothes[i] ?? null);
+      let challengeDrop: ClothingInstance | null = null;
+      let challengeOverflowCoins = 0;
+      if (rolled) {
+        const piece: ClothingInstance = {
+          uid: `cloth-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`,
+          slot: rolled.slot,
+          level: rolled.level,
+        };
+        if (clothes.length >= CLOTHING_INVENTORY_MAX) {
+          challengeOverflowCoins = clothingDecomposeValue(piece);
+        } else {
+          challengeDrop = piece;
+          clothes = [...clothes, piece];
+          // Auto-wear into an empty slot, or replace a weaker piece.
+          const wornUid = equipped[piece.slot - 1];
+          const worn = wornUid ? clothes.find((c) => c.uid === wornUid) : undefined;
+          if (!worn || piece.level > worn.level) equipped[piece.slot - 1] = piece.uid;
+        }
+      }
+      const runsUsed = Math.min(
+        CHALLENGE_RUNS_PER_DAY,
+        challengeRunsUsedToday(save) + 1,
+      );
+      persist({
+        ...stripSave(save),
+        coins: save.coins + r.coinsEarned + challengeOverflowCoins,
+        clothes,
+        equippedClothes: equipped,
+        challengeDate: todayKey(),
+        challengeCount: runsUsed,
+        seenMonsters: Array.from(new Set([...save.seenMonsters, ...r.seenTypes])),
+      });
+      setResult({
+        ...r,
+        level: lv,
+        difficulty: difficultyForLevel(lv.id),
+        reward: 0,
+        scoreGained: 0,
+        fragmentsGained: 0,
+        ballsGained: 0,
+        petCoinsGained: 0,
+        challenge: true,
+        challengeDrop,
+        challengeOverflowCoins,
+        challengeRunsLeft: CHALLENGE_RUNS_PER_DAY - runsUsed,
       });
     }
     setScreen("result");
@@ -614,9 +873,10 @@ export function App() {
             weaponId={save?.equippedWeapon ?? 0}
             towerMax={towerMax}
             skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
-            normalRanks={save?.normalRanks ?? Array.from({ length: 6 }, () => 1)}
+            normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
             lotteryLevels={save?.lotteryLevels}
             gemStats={save ? gemStats(save.gems, save.gemSockets) : undefined}
+            clothingStats={save ? clothingStats(save.clothes, save.equippedClothes) : undefined}
             formation={save ? formationPets(save.pets, save.formationPetUids).map((e) => ({ pet: e.pet, scale: e.scale })) : []}
             onFinish={handleFinish}
             onExit={() => {
@@ -650,11 +910,49 @@ export function App() {
             weaponId={save?.equippedWeapon ?? 0}
             towerMax={towerMax}
             skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
-            normalRanks={save?.normalRanks ?? Array.from({ length: 6 }, () => 1)}
+            normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
             lotteryLevels={save?.lotteryLevels}
             gemStats={save ? gemStats(save.gems, save.gemSockets) : undefined}
+            clothingStats={save ? clothingStats(save.clothes, save.equippedClothes) : undefined}
             formation={save ? formationPets(save.pets, save.formationPetUids).map((e) => ({ pet: e.pet, scale: e.scale })) : []}
             onFinish={handleDungeonFinish}
+            onExit={() => {
+              setScreen("hall");
+              if (settingsRef.current.music) audio.startMusic("menu");
+            }}
+          />
+          </Suspense>
+        </div>
+      </LandscapeStage>
+    );
+  }
+
+  if (screen === "challenge") {
+    const scaling = levelScaling(challengeLevel);
+    return (
+      <LandscapeStage>
+        <div className="h-full w-full">
+          <Suspense fallback={<BattleLoading />}>
+          <BattleScreen
+            level={LEVELS[challengeLevel - 1]!}
+            difficultyLabel="世界挑战"
+            waves={battleWaves}
+            mods={{
+              hpMul: scaling.hpMul * CHALLENGE_HP_MUL,
+              dmgMul: scaling.dmgMul * CHALLENGE_DMG_MUL,
+              coinMul: scaling.coinMul * CHALLENGE_COIN_MUL,
+              spawnInterval: scaling.spawnInterval,
+            }}
+            deck={deck}
+            weaponId={save?.equippedWeapon ?? 0}
+            towerMax={towerMax}
+            skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
+            normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
+            lotteryLevels={save?.lotteryLevels}
+            gemStats={save ? gemStats(save.gems, save.gemSockets) : undefined}
+            clothingStats={save ? clothingStats(save.clothes, save.equippedClothes) : undefined}
+            formation={save ? formationPets(save.pets, save.formationPetUids).map((e) => ({ pet: e.pet, scale: e.scale })) : []}
+            onFinish={handleChallengeFinish}
             onExit={() => {
               setScreen("hall");
               if (settingsRef.current.music) audio.startMusic("menu");
@@ -684,9 +982,10 @@ export function App() {
             weaponId={save?.equippedWeapon ?? 0}
             towerMax={999999}
             skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
-            normalRanks={save?.normalRanks ?? Array.from({ length: 6 }, () => 1)}
+            normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
             lotteryLevels={save?.lotteryLevels}
             gemStats={save ? gemStats(save.gems, save.gemSockets) : undefined}
+            clothingStats={save ? clothingStats(save.clothes, save.equippedClothes) : undefined}
             formation={save ? formationPets(save.pets, save.formationPetUids).map((e) => ({ pet: e.pet, scale: e.scale })) : []}
             onFinish={() => {}}
             onExit={() => {
@@ -708,6 +1007,8 @@ export function App() {
         <ResultScreen
           result={result}
           onReplay={() => setScreen("deck")}
+          onDungeonAgain={result.dungeon ? startDungeon : null}
+          onChallengeAgain={result.challenge ? startChallenge : null}
           onNextLevel={
             !result.dungeon && result.won && result.level.id < 200 && save && anyCleared(save.progress, result.level.id)
               ? () => {
@@ -723,10 +1024,7 @@ export function App() {
           level={level}
           progress={save?.progress ?? []}
           deck={deck}
-          setDeck={(d) => {
-            setDeck(d);
-            localStorage.setItem(DECK_KEY, JSON.stringify(d));
-          }}
+          onToggleDeck={toggleDeckCard}
           weapon={weaponById(save?.equippedWeapon ?? 0)}
           towerMax={towerMax}
           skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
@@ -740,12 +1038,15 @@ export function App() {
       ) : (
         <HomeScreen
           username={session.username}
+          token={session.token}
           summonNonce={summonNonce}
           save={save}
           totalWaves={totalWaves}
           totalScore={totalScore}
           onTraining={() => setScreen("training")}
           onStartDungeon={startDungeon}
+          onStartChallenge={startChallenge}
+          onReplaceSave={adoptServerSave}
           towerMax={towerMax}
           settings={settings}
           onToggleMusic={() => setSettings((v) => ({ ...v, music: !v.music }))}
@@ -759,10 +1060,7 @@ export function App() {
           onOpenLevel={openLevel}
           onPersist={persist}
           deck={deck}
-          setDeck={(d) => {
-            setDeck(d);
-            localStorage.setItem(DECK_KEY, JSON.stringify(d));
-          }}
+          onToggleDeck={toggleDeckCard}
           onRankUp={rankUp}
         />
       )}
@@ -775,8 +1073,9 @@ export function App() {
 // Landscape home (the stage guarantees a landscape area): 个人信息
 // top-left is a small rectangle (176px column width, fixed h-9
 // height, one compact row, avatar + name only) and is itself a
-// button opening the 个人信息 panel; 消息 is a small rectangle of
-// the same h-9 single-row style pinned to the bottom-left. Between
+// button opening the 个人信息 panel; 世界频道 (world chat) is a
+// small rectangle of the same h-9 single-row style pinned to the
+// bottom-left, opening a chat panel above it. Between
 // those two bars, tight against the screen's left edge, sits a
 // vertical stack of three small square buttons — 排行榜 (opens
 // the full leaderboard panel; the board is no longer rendered
@@ -789,12 +1088,6 @@ export function App() {
 
 type LeaderboardData = ApiResponse<typeof api, "leaderboard">;
 
-interface HomeMessage {
-  icon: string;
-  text: string;
-  view: HomeView;
-}
-
 function nextLevelOf(save: SaveData): LevelDef {
   for (const lv of LEVELS) {
     if (isUnlocked(save.progress, lv.id) && !anyCleared(save.progress, lv.id)) return lv;
@@ -802,116 +1095,11 @@ function nextLevelOf(save: SaveData): LevelDef {
   return LEVELS[LEVELS.length - 1]!;
 }
 
-function buildMessages(save: SaveData, myRank: number | null): HomeMessage[] {
-  const msgs: HomeMessage[] = [];
-  const claimable = ACTIVITIES.filter(
-    (a) => anyCleared(save.progress, a.level) && !save.activitiesClaimed.includes(a.level),
-  );
-  if (claimable.length > 0) {
-    msgs.push({ icon: "🎁", text: `有 ${claimable.length} 个活动奖励可以领取`, view: "activity" });
-  }
-  const milestoneClaimable = claimableMilestones(computePower(save).total, save.powerMilestonesClaimed);
-  if (milestoneClaimable.length > 0) {
-    msgs.push({
-      icon: "🏅",
-      text: `总战力 ${formatPower(computePower(save).total)}，有 ${milestoneClaimable.length} 个战力里程碑奖励可以领取`,
-      view: "profile",
-    });
-  }
-  if (save.crystalBalls > 0 && lotteryRemaining(save.lotteryLevels) > 0) {
-    msgs.push({
-      icon: "🔮",
-      text: `魔法水晶球 ${save.crystalBalls} 个，可以去抽奖加成（1 球抽 1 次，抽奖战力 ${formatPower(lotteryPower(save.lotteryLevels))} / ${formatPower(POWER_CAPS.lottery)}）`,
-      view: "lottery",
-    });
-  } else if (
-    save.coins >= CRYSTAL_BALL_PRICE &&
-    ballsBoughtToday(save) < CRYSTAL_BALL_DAILY_LIMIT &&
-    lotteryRemaining(save.lotteryLevels) > 0
-  ) {
-    msgs.push({
-      icon: "🔮",
-      text: `金币 ${save.coins}，可以限量购买魔法水晶球抽奖（${CRYSTAL_BALL_PRICE} 金币/个，每天限购 ${CRYSTAL_BALL_DAILY_LIMIT} 个，通关也奖励水晶球）`,
-      view: "lottery",
-    });
-  }
-  if (save.petDungeonDate !== todayKey()) {
-    msgs.push({
-      icon: "🗝️",
-      text: `每日副本还没打，通关得 ${PET_DUNGEON_REWARD} 宠物币（每天约 8 只星尘宠物靠它）`,
-      view: "pets",
-    });
-  }
-  const idleReady = idlePetCoins(save.petIdleAt, Date.now());
-  if (idleReady >= PET_IDLE_CAP) {
-    msgs.push({ icon: "💤", text: `挂机宠物币攒满 ${idleReady} 个了，去宠物页领取`, view: "pets" });
-  }
-  if (save.pets.length === 0 && save.petCoins >= 10) {
-    msgs.push({
-      icon: "🐾",
-      text: `宠物币 ${save.petCoins} 个，可以去宠物商店买第一只宠物上阵（星尘宠物 10 币）`,
-      view: "pets",
-    });
-  } else if (save.pets.length > 0 && formationPets(save.pets, save.formationPetUids).length < 3) {
-    msgs.push({
-      icon: "🐾",
-      text: `阵法还没上满（${formationPets(save.pets, save.formationPetUids).length}/3 只），去宠物页把三只宠物上阵到阵法，战力 100%/70%/40%`,
-      view: "pets",
-    });
-  }
-  if (save.gems.length === 0 && save.coins >= GEM_DRAW_PRICE) {
-    msgs.push({
-      icon: "💎",
-      text: `武器核心还没镶宝石：${GEM_DRAW_PRICE} 金币抽 1 颗，攻击/控制/生存各 5 孔共 15 孔，冷却缩减、控制时长、吸血都在宝石里`,
-      view: "gems",
-    });
-  } else if (socketedGems(save.gems, save.gemSockets).length < GEM_SOCKET_COUNT && save.gems.length > socketedGems(save.gems, save.gemSockets).length) {
-    msgs.push({
-      icon: "💎",
-      text: `武器核心镶了 ${socketedGems(save.gems, save.gemSockets).length}/15 颗宝石，背包里还有没镶上的，去武器核心镶满`,
-      view: "gems",
-    });
-  }
-  const next = nextLevelOf(save);
-  const clearedCount = LEVELS.filter((lv) => anyCleared(save.progress, lv.id)).length;
-  if (clearedCount < 200) {
-    msgs.push({ icon: "⚔️", text: `下一关：第 ${next.id} 关 · ${next.chapter} 等你挑战`, view: "levels" });
-  } else {
-    msgs.push({ icon: "👑", text: "200 关已全部通关，可以重刷任意关卡，或去训练营试卡牌特效", view: "levels" });
-  }
-  if (save.towerLevel < 10 && save.coins >= TOWER_UPGRADE_COST(save.towerLevel)) {
-    msgs.push({
-      icon: "🏰",
-      text: `金币足够升级高塔（${TOWER_UPGRADE_COST(save.towerLevel)} 金币）`,
-      view: "shop",
-    });
-  }
-  const affordableSkill = SKILL_CARDS.find((c) => {
-    const r = save.skillRanks[c.id - 1] ?? 1;
-    return r < RANK_MAX && save.fragments >= skillRankUpCost(c, r);
-  });
-  const affordableNormal = NORMAL_CARDS.find((c) => {
-    const r = save.normalRanks[c.id - 1] ?? 1;
-    return r < RANK_MAX && save.fragments >= normalRankUpCost(r);
-  });
-  const affordable = affordableSkill ?? affordableNormal;
-  if (affordable) {
-    msgs.push({ icon: "🧩", text: `卡牌碎片足够给「${affordable.name}」升阶`, view: "deck" });
-  }
-  if (myRank) {
-    msgs.push({ icon: "🏆", text: `你现在是排行榜第 ${myRank} 名`, view: "rank" });
-  }
-  msgs.push({
-    icon: "📖",
-    text: `怪物图鉴已收集 ${save.seenMonsters.length} / ${Object.keys(MONSTER_TYPES).length}`,
-    view: "codex",
-  });
-  return msgs.slice(0, 5);
-}
-
 function RankUpButton(props: {
   name: string;
   rank: number;
+  // Rank cap for this card kind: skill cards 5阶， normal cards 100阶.
+  maxRank?: number;
   cost: number | null;
   fragments: number;
   // 战力 this rank-up adds to the total (every card counts, deck or not).
@@ -930,7 +1118,7 @@ function RankUpButton(props: {
     const t = setTimeout(() => setGain(null), 1450);
     return () => clearTimeout(t);
   }, [gain]);
-  if (props.rank >= RANK_MAX || props.cost === null) {
+  if (props.rank >= (props.maxRank ?? RANK_MAX) || props.cost === null) {
     return (
       <div className="relative py-0.5 text-center text-[10px] font-bold text-amber-300">
         ✦ 已满阶
@@ -995,21 +1183,178 @@ function ActivityIcon(props: { className?: string }) {
 }
 
 function CodexIcon() {
-  return <CartoonIcon name="codex" className="h-7 w-7" />;
+  return <CartoonIcon name="codex" className="h-6 w-6" />;
 }
 
 function DeckIcon() {
-  return <CartoonIcon name="cards" className="h-7 w-7" />;
+  return <CartoonIcon name="cards" className="h-6 w-6" />;
+}
+
+// ---------- 世界频道 (world channel, bottom-left of home) ----------
+// Replaced the old system-tips 消息 bar (user-fixed 2026-12-18):
+// the bottom-left bar shows the latest world message; tapping it
+// opens the channel panel above the bar — read the latest 50
+// messages from all players and post your own (1-120 chars, one
+// per 2 seconds server-side). Polls every 4s while open, 15s for
+// the bar preview while closed.
+function WorldChat(props: { token: string; username: string }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [error, setError] = useState("");
+  const listRef = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
+  const chat = useQuery({
+    queryKey: ["worldChat", props.token],
+    queryFn: () => api.worldChatList({ token: props.token }),
+    refetchInterval: open ? 4000 : 15000,
+  });
+  const messages = chat.data?.messages ?? [];
+  const latest = messages[messages.length - 1];
+  const post = useMutation({
+    mutationFn: (body: string) => api.worldChatPost({ token: props.token, body }),
+    onSuccess: () => {
+      setDraft("");
+      setError("");
+      void queryClient.invalidateQueries({ queryKey: ["worldChat", props.token] });
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : "发送失败，请重试"),
+  });
+  // Keep the newest message in view while the panel is open.
+  useEffect(() => {
+    if (open && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
+  }, [open, messages.length]);
+  const send = (raw?: string) => {
+    const body = (raw ?? draft).trim();
+    if (!body) {
+      setError("先写点什么再发送");
+      return;
+    }
+    if (!post.isPending) post.mutate(body);
+  };
+  const timeLabel = (iso: string) => {
+    const d = new Date(iso);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  };
+  return (
+    <div className="relative">
+      {open && (
+        <section
+          aria-label="世界频道"
+          // The panel stays horizontal with the landscape game; typing
+          // happens on the in-game landscape keyboard (gameKeyboard.tsx),
+          // never the portrait system keyboard.
+          className="gothic-panel absolute bottom-[calc(100%+8px)] left-0 z-40 flex h-[min(340px,88cqh)] w-[min(420px,92cqw)] flex-col p-3"
+        >
+          <div className="flex items-center gap-2">
+            <h3 className="font-display text-sm font-bold">🌍 世界频道</h3>
+            <span className="text-[11px] text-[var(--dim)]">全服玩家都能看到</span>
+            <button
+              type="button"
+              aria-label="关闭世界频道"
+              onClick={() => setOpen(false)}
+              className="ml-auto rounded-md bg-[var(--surface-2)] px-2 py-1 text-xs font-bold text-[var(--dim)] transition hover:text-white"
+            >
+              ✕ 关闭
+            </button>
+          </div>
+          <div
+            ref={listRef}
+            aria-label="世界频道消息列表"
+            className="slim-scroll mt-2 min-h-0 flex-1 overflow-y-auto rounded-lg bg-black/25 px-2.5 py-2"
+          >
+            {chat.isPending ? (
+              <p className="text-xs text-[var(--dim)]">正在读取世界频道…</p>
+            ) : messages.length === 0 ? (
+              <p className="text-xs text-[var(--dim)]">世界频道还没有消息，发第一条吧。</p>
+            ) : (
+              <ul className="flex flex-col gap-1.5">
+                {messages.map((m) => (
+                  <li key={m.id} className="text-xs leading-snug">
+                    <span className="mr-1 text-[10px] text-[var(--dim)]">{timeLabel(m.createdAt)}</span>
+                    <span
+                      className={`font-bold ${m.isMe ? "text-[var(--accent-2)]" : "text-sky-200"}`}
+                    >
+                      {m.username}
+                      {m.username === ADMIN_USERNAME && (
+                        <span className="ml-1 rounded bg-[var(--accent)] px-1 py-px text-[9px] font-bold text-white">
+                          管理员
+                        </span>
+                      )}
+                      ：
+                    </span>
+                    <span className="break-words">{m.body}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {error && (
+            <p role="alert" className="mt-1.5 text-[11px] text-red-300">
+              {error}
+            </p>
+          )}
+          <div className="mt-2 flex items-center gap-1.5">
+            <GameTextField
+              config={{
+                id: "world-chat",
+                label: "世界频道消息输入框",
+                value: draft,
+                placeholder: `以 ${props.username} 的身份说点什么…`,
+                maxLength: FIELDS.worldChatPost.body.maxLength,
+                mode: "zh",
+                submitLabel: "发送",
+                onChange: setDraft,
+                onSubmit: (value) => send(value),
+              }}
+              className="min-w-0 flex-1 rounded-lg border-[3px] border-[#241133] bg-[var(--surface-2)] px-2.5 py-1.5 text-sm text-white"
+            />
+            <button
+              type="button"
+              aria-label="发送世界频道消息"
+              disabled={post.isPending}
+              onClick={() => send()}
+              className="shrink-0 rounded-lg bg-[var(--accent)] px-3 py-2 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-60"
+            >
+              {post.isPending ? "发送中…" : "发送"}
+            </button>
+          </div>
+        </section>
+      )}
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={
+          latest
+            ? `打开世界频道，最新消息 ${latest.username}：${latest.body}`
+            : "打开世界频道，暂无消息"
+        }
+        onClick={() => setOpen((v) => !v)}
+        className="gothic-panel flex h-10 w-full items-center gap-2 px-2.5 text-left transition hover:border-[var(--accent)]"
+      >
+        <span className="flex shrink-0 items-center gap-1 font-display text-xs font-bold">
+          🌍 世界频道
+        </span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--dim)]">
+          {latest ? `${latest.username}：${latest.body}` : "暂无消息，来聊聊"}
+        </span>
+      </button>
+    </div>
+  );
 }
 
 function HomeScreen(props: {
   username: string;
+  token: string;
   summonNonce: number;
   save: SaveData | null;
   totalWaves: number;
   totalScore: number;
   onTraining: () => void;
   onStartDungeon: () => void;
+  onStartChallenge: () => void;
+  onReplaceSave: (next: SaveData) => void;
   towerMax: number;
   settings: { sound: boolean; music: boolean };
   onToggleMusic: () => void;
@@ -1023,16 +1368,19 @@ function HomeScreen(props: {
   onOpenLevel: (lv: LevelDef) => void;
   onPersist: (next: SavePayload) => void;
   deck: number[];
-  setDeck: (d: number[]) => void;
-  onRankUp: (kind: "skill" | "normal", id: number) => boolean;
+  onToggleDeck: (id: number) => void;
+  onRankUp: (kind: "skill" | "normal", id: number, star?: number) => boolean;
 }) {
   const [view, setView] = useState<HomeView>("home");
+  // 宠物币说明弹窗（user-fixed 2026-12-18): the explanation block
+  // that used to sit at the top of the pet page now opens only
+  // when the 宠物币 chip in the pet-page header is tapped.
+  const [showPetCoinInfo, setShowPetCoinInfo] = useState(false);
   const save = props.save;
   const next = save ? nextLevelOf(save) : LEVELS[0]!;
   const claimableCount = save
     ? ACTIVITIES.filter((a) => anyCleared(save.progress, a.level) && !save.activitiesClaimed.includes(a.level)).length
     : 0;
-  const messages = save ? buildMessages(save, props.leaderboard.data?.myRank ?? null) : [];
   const clearedCount = save ? LEVELS.filter((lv) => anyCleared(save.progress, lv.id)).length : 0;
   const power = save ? computePower(save) : null;
 
@@ -1047,6 +1395,7 @@ function HomeScreen(props: {
     lottery: "🎰 抽奖加成（30 项）",
     pets: "🐾 宠物 · 宠物商店",
     gems: "💎 武器核心 · 宝石",
+    clothes: "👗 衣服 · 世界挑战 · 拍卖行",
   };
 
   if (view !== "home") {
@@ -1069,11 +1418,23 @@ function HomeScreen(props: {
             </span>
           )}
           {view === "pets" && save && (
-            <span className="ml-auto rounded-lg bg-black/30 px-2.5 py-1.5 text-xs">
-              🐾 宠物币 <b className="text-[var(--accent-2)]">{save.petCoins}</b>
+            <span className="ml-auto flex items-center rounded-lg bg-black/30 px-2.5 py-1.5 text-xs">
+              <button
+                type="button"
+                aria-haspopup="dialog"
+                aria-label={`宠物币 ${save.petCoins} 个，点击查看宠物币说明`}
+                title="点击查看宠物币说明"
+                onClick={() => setShowPetCoinInfo(true)}
+                className="min-h-0 rounded px-0.5 transition hover:bg-white/10"
+              >
+                🐾 宠物币 <b className="text-[var(--accent-2)]">{save.petCoins}</b>{" "}
+                <span aria-hidden className="text-[var(--dim)]">ⓘ</span>
+              </button>
               <span className="mx-1.5 text-[var(--dim)]">·</span>
-              宠物战力 <b className="text-[var(--accent-2)]">{formatPower(petPower(save.pets, save.formationPetUids))}</b>
-              <span className="text-[var(--dim)]"> / {formatPower(POWER_CAPS.pet)}</span>
+              <span>
+                宠物战力 <b className="text-[var(--accent-2)]">{formatPower(petPower(save.pets, save.formationPetUids))}</b>
+                <span className="text-[var(--dim)]"> / {formatPower(POWER_CAPS.pet)}</span>
+              </span>
             </span>
           )}
           {view === "deck" && save && (
@@ -1087,6 +1448,14 @@ function HomeScreen(props: {
               <span className="mx-1.5 text-[var(--dim)]">·</span>
               宝石战力 <b className="text-[var(--accent-2)]">{formatPower(gemPower(save.gems, save.gemSockets))}</b>
               <span className="text-[var(--dim)]"> / {formatPower(POWER_CAPS.gems)}</span>
+            </span>
+          )}
+          {view === "clothes" && save && (
+            <span className="ml-auto rounded-lg bg-black/30 px-2.5 py-1.5 text-xs">
+              🪙 金币 <b className="text-[var(--accent-2)]">{save.coins}</b>
+              <span className="mx-1.5 text-[var(--dim)]">·</span>
+              衣服战力 <b className="text-[var(--accent-2)]">{formatPower(clothingPower(save.clothes, save.equippedClothes))}</b>
+              <span className="text-[var(--dim)]"> / {formatPower(POWER_CAPS.clothing)}</span>
             </span>
           )}
         </div>
@@ -1117,12 +1486,24 @@ function HomeScreen(props: {
             <PetPanel save={save} onChange={props.onPersist} onStartDungeon={props.onStartDungeon} />
           )}
           {view === "gems" && save && <GemPanel save={save} onChange={props.onPersist} />}
+          {view === "clothes" && save && (
+            <ClothingPanel
+              token={props.token}
+              save={save}
+              onChange={props.onPersist}
+              onReplaceSave={props.onReplaceSave}
+              onStartChallenge={props.onStartChallenge}
+            />
+          )}
           {view === "rank" && <RankPanel leaderboard={props.leaderboard} />}
           {view === "deck" && save && (
-            <DeckPanel save={save} deck={props.deck} setDeck={props.setDeck} onRankUp={props.onRankUp} />
+            <DeckPanel save={save} deck={props.deck} onToggleDeck={props.onToggleDeck} onRankUp={props.onRankUp} />
           )}
           {!save && <p className="mt-4 text-sm text-[var(--dim)]">正在读取云端存档…</p>}
         </div>
+        {view === "pets" && save && showPetCoinInfo && (
+          <PetCoinInfoModal save={save} onClose={() => setShowPetCoinInfo(false)} />
+        )}
       </div>
     );
   }
@@ -1130,8 +1511,8 @@ function HomeScreen(props: {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       <CartoonSky className="absolute inset-0 h-full w-full" />
-      <div className="slim-scroll relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 [&>*]:shrink-0 @min-[640px]:grid @min-[640px]:grid-cols-[176px_minmax(0,1fr)_268px] @min-[640px]:grid-rows-[minmax(0,1fr)] @min-[640px]:overflow-hidden @min-[640px]:p-2">
-                <div className="flex min-h-0 flex-col gap-2 @min-[640px]:col-start-1">
+      <div className="slim-scroll relative flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 [&>*]:shrink-0 @min-[640px]:grid @min-[640px]:grid-cols-[160px_minmax(0,1fr)_268px] @min-[640px]:grid-rows-[minmax(0,1fr)_auto] @min-[640px]:overflow-hidden @min-[640px]:p-2">
+                <div className="flex min-h-0 flex-col gap-2 @min-[640px]:col-start-1 @min-[640px]:row-span-2">
 {/* 个人信息 — top-left: small rectangle (176px column width),
             avatar + name + 总战力. The whole bar is a button: tapping
             it opens the 个人信息 panel (战力分项， 闯关波数， 卡牌图鉴）. */}
@@ -1141,9 +1522,9 @@ function HomeScreen(props: {
             aria-label={`打开个人信息：${props.username}，总战力 ${power ? formatPower(power.total) : "读取中"}，查看战力分项与闯关波数`}
             title="个人信息：总战力 · 战力分项 · 闯关波数 · 设置"
             onClick={() => setView("profile")}
-            className="gothic-panel flex h-[52px] w-full items-center gap-2 px-2.5 text-left transition hover:border-[var(--accent)]"
+            className="gothic-panel flex h-11 w-full items-center gap-1.5 px-2 text-left transition hover:border-[var(--accent)]"
           >
-            <CartoonIcon name="profile" className="h-9 w-9 shrink-0" />
+            <CartoonIcon name="profile" className="h-7 w-7 shrink-0" />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate font-display text-xs font-bold leading-tight">
                 {props.username}
@@ -1155,7 +1536,7 @@ function HomeScreen(props: {
                 ⚔ 总战力{" "}
                 {power ? (
                   <span key={power.total} className="power-pop">
-                    {formatPower(power.total)}
+                    {formatPowerShort(power.total)}
                   </span>
                 ) : (
                   "…"
@@ -1173,11 +1554,11 @@ function HomeScreen(props: {
 
         {/* 左侧竖排小按钮 — 排行榜 / 商城 / 活动： three small square
             icon buttons (h-14 w-14) stacked vertically in the left
-            column, between 个人信息 (top) and 消息 (bottom), flush
+            column, between 个人信息 (top) and 世界频道 (bottom), flush
             against the screen's left edge (items-start). The
             leaderboard is no longer shown inline on the home
             screen; its button opens the full 排行榜 panel. */}
-        <div className="flex flex-col items-start gap-2 py-1">
+        <div className="flex min-h-0 flex-1 flex-col items-start gap-1.5 py-0.5">
           <button
             type="button"
             aria-label={
@@ -1187,9 +1568,9 @@ function HomeScreen(props: {
             }
             title="排行榜：守塔分数排名"
             onClick={() => setView("rank")}
-            className="gothic-panel relative flex h-14 w-14 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
+            className="gothic-panel relative flex min-h-0 w-14 max-h-14 flex-1 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
           >
-            <CartoonIcon name="rank" className="h-8 w-8" />
+            <CartoonIcon name="rank" className="h-7 w-7 shrink-0" />
             <span className="font-display text-[10px] font-bold leading-tight">排行榜</span>
             {props.leaderboard.data?.myRank ? (
               <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[9px] font-bold text-white">
@@ -1202,9 +1583,9 @@ function HomeScreen(props: {
             aria-label="打开商城：武器商店与高塔升级"
             title="商城：武器商店 · 高塔升级"
             onClick={() => setView("shop")}
-            className="gothic-panel flex h-14 w-14 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
+            className="gothic-panel flex min-h-0 w-14 max-h-14 flex-1 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
           >
-            <ShopIcon className="h-8 w-8" />
+            <ShopIcon className="h-7 w-7 shrink-0" />
             <span className="font-display text-[10px] font-bold leading-tight">商城</span>
           </button>
           <button
@@ -1212,9 +1593,9 @@ function HomeScreen(props: {
             aria-label={claimableCount > 0 ? `打开活动：活动奖励，${claimableCount} 个可领取` : "打开活动：活动奖励"}
             title="活动：通关指定关卡领武器与金币"
             onClick={() => setView("activity")}
-            className="gothic-panel relative flex h-14 w-14 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
+            className="gothic-panel relative flex min-h-0 w-14 max-h-14 flex-1 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
           >
-            <ActivityIcon className="h-8 w-8" />
+            <ActivityIcon className="h-7 w-7 shrink-0" />
             <span className="font-display text-[10px] font-bold leading-tight">活动</span>
             {claimableCount > 0 && (
               <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
@@ -1222,134 +1603,42 @@ function HomeScreen(props: {
               </span>
             )}
           </button>
-          <button
-            type="button"
-            aria-label={
-              save
-                ? `打开宠物：宠物商店与我的宠物，宠物币 ${save.petCoins} 个，已有宠物 ${save.pets.length} 只，宠物战力 ${formatPower(petPower(save.pets, save.formationPetUids))}`
-                : "打开宠物"
-            }
-            title="宠物：宠物商店 · 吞噬升境界 · 阵法上阵"
-            onClick={() => setView("pets")}
-            className="gothic-panel relative flex h-14 w-14 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
-          >
-            <CartoonIcon name="pet" className="h-8 w-8" />
-            <span className="font-display text-[10px] font-bold leading-tight">宠物</span>
-            {save && save.pets.length === 0 && save.petCoins >= 10 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
-                !
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            aria-label={
-              save
-                ? `打开抽奖加成：30项永久加成，抽奖战力 ${formatPower(lotteryPower(save.lotteryLevels))}，上限 ${formatPower(POWER_CAPS.lottery)}，魔法水晶球 ${save.crystalBalls} 个，1 球抽 1 次`
-                : "打开抽奖加成"
-            }
-            title="抽奖加成：30项加成（红5金7紫8蓝6白4），战斗全生效，计入战力"
-            onClick={() => setView("lottery")}
-            className="gothic-panel relative flex h-14 w-14 flex-col items-center justify-center gap-0 transition hover:border-[var(--accent)]"
-          >
-            <CartoonIcon name="lottery" className="h-8 w-8" />
-            <span className="font-display text-[10px] font-bold leading-tight">抽奖</span>
-            {save && save.crystalBalls > 0 && lotteryRemaining(save.lotteryLevels) > 0 && (
-              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
-                {Math.min(save.crystalBalls, lotteryRemaining(save.lotteryLevels))}
-              </span>
-            )}
-          </button>
         </div>
 
-        {/* Spacer: keeps 消息 pinned to the bottom-left, below
-            the 排行榜 / 商城 / 活动 button stack. */}
-        <div className="flex-1" />
-
-        {/* 消息 — bottom-left: small rectangle at the very bottom of
-            the left column, below 个人信息，靠左对齐；fixed 176px width
-            (same as the 个人信息 bar) and fixed h-9 height, one
-            compact single row, one-line summary */}
-        <section aria-label="消息" className="gothic-panel flex h-9 w-[176px] items-center gap-2 px-2.5">
-          <h3 className="flex shrink-0 items-center gap-1 font-display text-xs font-bold">
-            <CartoonIcon name="messages" className="h-6 w-6" />
-            消息
-          </h3>
-          {messages.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setView(messages[0]!.view)}
-              className="flex min-h-0 min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0 text-left text-[11px] transition hover:bg-white/5"
-            >
-              <span aria-hidden>{messages[0]!.icon}</span>
-              <span className="min-w-0 flex-1 truncate">{messages[0]!.text}</span>
-              {messages.length > 1 && <span className="shrink-0 text-[var(--dim)]">等 {messages.length} 条</span>}
-              <span className="shrink-0 text-[var(--dim)]">→</span>
-            </button>
-          ) : (
-            <span className="truncate text-[11px] text-[var(--dim)]">暂无消息</span>
-          )}
-        </section>
+        {/* 世界频道 — bottom-left (replaced the old 消息 tips bar,
+            user-fixed 2026-12-18): latest world message preview,
+            tap to open the channel panel and chat. */}
+        <WorldChat token={props.token} username={props.username} />
         </div>
 
 {/* Center: hero portrait (主角 月光精灵法师） as the visual center + bottom entries */}
         <div className="flex min-h-0 flex-col items-center justify-between gap-2 py-1 @min-[640px]:col-start-2">
           <div className="flex w-full min-h-0 flex-col items-center justify-center @min-[640px]:flex-1">
             {/* Frameless hero: no border / backdrop / nameplate — just
-                the portrait and its idle animation. Deliberately
-                SMALLER than before (max-h 29vh, was 38vh) and shifted
-                clearly left and down in the center column, so the full
-                figure — rounded hair crown, whole staff, both feet —
-                sits well inside the stage with slack on every side,
-                even mid-breath/sway (kept clear of the left 个人信息 /
-                消息 column). */}
-            <div className="relative min-h-0 -translate-x-8 translate-y-2 overflow-visible @min-[640px]:h-full @min-[640px]:max-h-[29vh] @min-[640px]:-translate-x-20 @min-[640px]:translate-y-5">
+                the portrait and its idle animation. Height is capped
+                in cqh (stage height), never vh: inside the rotated
+                stage vh sees the portrait phone height and oversizes
+                her into the bottom buttons (2026-12-18 首页做坏
+                report). Shifted left in the center column so the
+                full figure — hair crown, staff, both feet — sits
+                inside the stage with slack on every side. */}
+            <div className="relative min-h-0 -translate-x-8 translate-y-2 overflow-visible @min-[640px]:h-full @min-[640px]:max-h-[min(68cqh,340px)] @min-[640px]:-translate-x-14 @min-[640px]:translate-y-2">
               <HeroElf
                 summonNonce={props.summonNonce}
                 className="mx-auto h-40 drop-shadow-[0_6px_18px_rgba(56,189,248,0.35)] @min-[640px]:h-full"
               />
             </div>
           </div>
-          {/* 图鉴 / 卡牌选择 — two short icon bars, just a bit taller
-              than the h-9 消息 bar (h-12), icon + label in one row:
-              gothic tome for 图鉴， fanned cards for 卡牌选择 */}
-          <div className="flex justify-center gap-3">
-            <button
-              type="button"
-              aria-label="打开图鉴：怪物与卡牌图鉴"
-              title="图鉴：怪物与卡牌图鉴"
-              onClick={() => setView("codex")}
-              className="gothic-panel flex h-12 items-center justify-center gap-1.5 px-4 transition hover:border-[var(--accent)]"
-            >
-              <CodexIcon />
-              <span className="font-display text-xs font-bold">图鉴</span>
-            </button>
-            <button
-              type="button"
-              aria-label="打开卡牌选择：选择卡组与升阶"
-              title="卡牌选择：选择卡组 · 升阶"
-              onClick={() => setView("deck")}
-              className="gothic-panel flex h-12 items-center justify-center gap-1.5 px-4 transition hover:border-[var(--accent)]"
-            >
-              <DeckIcon />
-              <span className="font-display text-xs font-bold">卡牌选择</span>
-            </button>
-            <button
-              type="button"
-              aria-label="进入训练营：练习战场看全部卡牌特效"
-              title="训练营：木桩练习场，高级/传说 16 张 + 普通卡 6 张 × 1-4 星全星级随便试，不计存档"
-              onClick={() => props.onTraining()}
-              className="gothic-panel flex h-12 items-center justify-center gap-1.5 px-4 transition hover:border-[var(--accent)]"
-            >
-              <CartoonIcon name="training" className="h-7 w-7" />
-              <span className="font-display text-xs font-bold">训练营</span>
-            </button>
-          </div>
+          {/* Bottom entry bar: 图鉴 / 卡牌选择 / 训练营 / 宠物 / 抽奖
+              in one row under the center+right columns only. The
+              left column spans both rows, so 世界频道 stays flush
+              at the bottom-left level with this row instead of
+              being pushed up by it (user report 2026-12-18). */}
         </div>
 
                 <div className="flex min-h-0 flex-col gap-2 @min-[640px]:col-start-3">
 {/* 关卡入口 — top-right */}
-        <section aria-label="关卡入口" className="gothic-panel p-3">
+        <section aria-label="关卡入口" className="gothic-panel shrink-0 p-2.5">
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-1.5 font-display text-sm font-bold">
               <CartoonIcon name="levels" className="h-7 w-7" />
@@ -1358,17 +1647,16 @@ function HomeScreen(props: {
             <span className="text-[11px] text-[var(--dim)]">已通关 {clearedCount}/200</span>
           </div>
           <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
-            每关只有一个固定难度：第 1–30 关普通、31–65 关困难、66–200 关噩梦；怪物强度逐关递增，越往后奖励和分数权重越高。
+            1–30 关普通、31–65 关困难、66–200 关噩梦，越往后奖励和分数权重越高。
           </p>
           {power && (
-            <p className="mt-1.5 text-xs leading-snug">
+            <p className="mt-1.5 truncate text-xs leading-snug">
               第 {next.id} 关推荐战力{" "}
-              <b className="text-[var(--accent-2)]">{formatPower(recommendedPower(next.id))}</b>
-              <span className="text-[var(--dim)]"> · 我的战力 {formatPower(power.total)}</span>
+              <b className="text-[var(--accent-2)]">{formatPowerShort(recommendedPower(next.id))}</b>
+              <span className="text-[var(--dim)]"> · 我的战力 {formatPowerShort(power.total)}</span>
               {power.total < recommendedPower(next.id) && (
-                <span className="mt-0.5 block font-bold text-orange-300" role="status">
-                  ⚠️ 战力不足，还差 {formatPower(recommendedPower(next.id) - power.total)}
-                  ，建议先升阶卡牌或换更强武器，也可以直接硬闯
+                <span className="mt-0.5 block truncate font-bold text-orange-300" role="status">
+                  ⚠️ 战力不足，还差 {formatPowerShort(recommendedPower(next.id) - power.total)}，建议先升阶/换武器
                 </span>
               )}
             </p>
@@ -1377,14 +1665,14 @@ function HomeScreen(props: {
             <button
               type="button"
               onClick={() => props.onOpenLevel(next)}
-              className="flex-1 rounded-lg bg-[var(--accent)] py-2 text-sm font-bold text-white transition hover:brightness-110"
+              className="min-w-0 flex-1 whitespace-nowrap rounded-lg bg-[var(--accent)] py-2 text-sm font-bold text-white transition hover:brightness-110"
             >
               进入第 {next.id} 关
             </button>
             <button
               type="button"
               onClick={() => setView("levels")}
-              className="flex-1 rounded-lg bg-[var(--surface-2)] py-2 text-sm font-bold transition hover:text-[var(--accent-2)]"
+              className="min-w-0 flex-1 whitespace-nowrap rounded-lg bg-[var(--surface-2)] py-2 text-sm font-bold transition hover:text-[var(--accent-2)]"
             >
               全部关卡
             </button>
@@ -1403,27 +1691,24 @@ function HomeScreen(props: {
           }
           title="武器核心：抽宝石镶嵌，8 品质白绿蓝紫橙金红彩虹，冷却缩减/控制时长/吸血都在宝石里"
           onClick={() => setView("gems")}
-          className="gothic-panel flex items-center gap-2.5 p-3 text-left transition hover:border-[var(--accent)]"
+          className="gothic-panel flex h-12 shrink-0 items-center gap-2 px-2 py-1 text-left transition hover:border-[var(--accent)]"
         >
-          <span aria-hidden className="flex h-11 w-11 shrink-0 items-center justify-center text-3xl">💎</span>
+          <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center text-lg">💎</span>
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-2">
-              <span className="font-display text-sm font-bold">武器核心</span>
-              <span className="text-[11px] text-[var(--dim)]">
-                🪙 {save ? save.coins : "…"} · {GEM_DRAW_PRICE} 金币 1 抽
+              <span className="shrink-0 whitespace-nowrap font-display text-[13px] font-bold leading-tight">武器核心</span>
+              <span className="min-w-0 truncate text-right text-[10px] leading-tight text-[var(--dim)]">
+                🪙{save ? save.coins : "…"}·{GEM_DRAW_PRICE}/抽
               </span>
             </span>
-            <span className="mt-0.5 block truncate text-[11px] leading-snug text-[var(--dim)]">
-              15 孔宝石 · 攻击/控制/生存各 5 · 冷却·控制·吸血
-            </span>
-            <span className="mt-1 block text-[11px]">
+            <span className="block truncate text-[10px] leading-tight">
               💎 宝石战力{" "}
               <b className="text-[var(--accent-2)]">
-                {save ? formatPower(gemPower(save.gems, save.gemSockets)) : "…"}
+                {save ? formatPowerShort(gemPower(save.gems, save.gemSockets)) : "…"}
               </b>
-              <span className="text-[var(--dim)]"> / {formatPower(POWER_CAPS.gems)}</span>
+              <span className="text-[var(--dim)]"> / {formatPowerShort(POWER_CAPS.gems)}</span>
               {save && socketedGems(save.gems, save.gemSockets).length < GEM_SOCKET_COUNT && (
-                <span className="ml-1.5 rounded bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                <span className="ml-1 rounded bg-red-500 px-1 py-px text-[9px] font-bold text-white">
                   已镶 {socketedGems(save.gems, save.gemSockets).length}/15
                 </span>
               )}
@@ -1432,7 +1717,117 @@ function HomeScreen(props: {
           <span aria-hidden className="shrink-0 text-xs text-[var(--dim)]">›</span>
         </button>
 
+        {/* 衣服入口 — right column under 武器核心 (2026-12-18):
+            6 部位（王冠/上衣/裤子/鞋子/斗篷/饰品）不按套装、不分
+            品质只分 1-5 级，金币购买 + 世界挑战掉落 + 拍卖行交易，
+            计入战力衣服分项（上限 150 万）。 */}
+        <button
+          type="button"
+          aria-label={
+            save
+              ? `打开衣服：王冠上衣裤子鞋子斗篷饰品6个部位，已穿 ${equippedClothes(save.clothes, save.equippedClothes).length} 件，衣服战力 ${formatPower(clothingPower(save.clothes, save.equippedClothes))}，上限 ${formatPower(POWER_CAPS.clothing)}，金币 ${save.coins}，世界挑战今日还剩 ${CHALLENGE_RUNS_PER_DAY - challengeRunsUsedToday(save)} 次`
+              : "打开衣服"
+          }
+          title="衣服：6 部位 1-5 级，金币买、世界挑战掉、拍卖行拍，穿上战斗全生效"
+          onClick={() => setView("clothes")}
+          className="gothic-panel flex h-12 shrink-0 items-center gap-2 px-2 py-1 text-left transition hover:border-[var(--accent)]"
+        >
+          <span aria-hidden className="flex h-7 w-7 shrink-0 items-center justify-center text-lg">👗</span>
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className="shrink-0 whitespace-nowrap font-display text-[13px] font-bold leading-tight">衣服</span>
+              <span className="min-w-0 truncate text-right text-[10px] leading-tight text-[var(--dim)]">
+                🪙{save ? save.coins : "…"} · 挑战剩
+                {save ? CHALLENGE_RUNS_PER_DAY - challengeRunsUsedToday(save) : "…"}次
+              </span>
+            </span>
+            <span className="block truncate text-[10px] leading-tight">
+              👗 衣服战力{" "}
+              <b className="text-[var(--accent-2)]">
+                {save ? formatPowerShort(clothingPower(save.clothes, save.equippedClothes)) : "…"}
+              </b>
+              <span className="text-[var(--dim)]"> / {formatPowerShort(POWER_CAPS.clothing)}</span>
+              {save && equippedClothes(save.clothes, save.equippedClothes).length < 6 && (
+                <span className="ml-1 rounded bg-red-500 px-1 py-px text-[9px] font-bold text-white">
+                  已穿 {equippedClothes(save.clothes, save.equippedClothes).length}/6
+                </span>
+              )}
+            </span>
+          </span>
+          <span aria-hidden className="shrink-0 text-xs text-[var(--dim)]">›</span>
+        </button>
+
                 </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-center gap-1.5 @min-[640px]:col-start-2 @min-[640px]:col-span-2 @min-[640px]:flex-nowrap">
+            <button
+              type="button"
+              aria-label="打开图鉴：怪物与卡牌图鉴"
+              title="图鉴：怪物与卡牌图鉴"
+              onClick={() => setView("codex")}
+              className="gothic-panel flex h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 transition hover:border-[var(--accent)]"
+            >
+              <CodexIcon />
+              <span className="whitespace-nowrap font-display text-xs font-bold">图鉴</span>
+            </button>
+            <button
+              type="button"
+              aria-label="打开卡牌选择：选择卡组与升阶"
+              title="卡牌选择：选择卡组 · 升阶"
+              onClick={() => setView("deck")}
+              className="gothic-panel flex h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 transition hover:border-[var(--accent)]"
+            >
+              <DeckIcon />
+              <span className="whitespace-nowrap font-display text-xs font-bold">卡牌选择</span>
+            </button>
+            <button
+              type="button"
+              aria-label="进入训练营：练习战场看全部卡牌特效"
+              title="训练营：木桩练习场，高级/传说 16 张 + 普通卡 6 张 × 1-4 星全星级随便试，不计存档"
+              onClick={() => props.onTraining()}
+              className="gothic-panel flex h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 transition hover:border-[var(--accent)]"
+            >
+              <CartoonIcon name="training" className="h-6 w-6" />
+              <span className="whitespace-nowrap font-display text-xs font-bold">训练营</span>
+            </button>
+                    <button
+            type="button"
+            aria-label={
+              save
+                ? `打开宠物：宠物商店与我的宠物，宠物币 ${save.petCoins} 个，已有宠物 ${save.pets.length} 只，宠物战力 ${formatPower(petPower(save.pets, save.formationPetUids))}`
+                : "打开宠物"
+            }
+            title="宠物：宠物商店 · 吞噬升境界 · 阵法上阵"
+            onClick={() => setView("pets")}
+            className="gothic-panel relative flex h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 transition hover:border-[var(--accent)]"
+          >
+            <CartoonIcon name="pet" className="h-6 w-6 shrink-0" />
+            <span className="whitespace-nowrap font-display text-xs font-bold">宠物</span>
+            {save && save.pets.length === 0 && save.petCoins >= 10 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+                !
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            aria-label={
+              save
+                ? `打开抽奖加成：30项永久加成，抽奖战力 ${formatPower(lotteryPower(save.lotteryLevels))}，上限 ${formatPower(POWER_CAPS.lottery)}，魔法水晶球 ${save.crystalBalls} 个，1 球抽 1 次`
+                : "打开抽奖加成"
+            }
+            title="抽奖加成：30项加成（红5金7紫8蓝6白4），战斗全生效，计入战力"
+            onClick={() => setView("lottery")}
+            className="gothic-panel relative flex h-10 shrink-0 items-center justify-center gap-1.5 px-2.5 transition hover:border-[var(--accent)]"
+          >
+            <CartoonIcon name="lottery" className="h-6 w-6 shrink-0" />
+            <span className="whitespace-nowrap font-display text-xs font-bold">抽奖</span>
+            {save && save.crystalBalls > 0 && lotteryRemaining(save.lotteryLevels) > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[9px] font-bold text-white">
+                {Math.min(save.crystalBalls, lotteryRemaining(save.lotteryLevels))}
+              </span>
+            )}
+          </button>
+          </div>
       </div>
     </div>
   );
@@ -1473,7 +1868,12 @@ function ProfilePanel(props: {
     { label: "✨ 高级卡", note: "8 张全算，不管带不带", value: power.advancedCards, cap: POWER_CAPS.advancedCards },
     { label: "👑 传说卡", note: "8 张全算，不管带不带", value: power.legendaryCards, cap: POWER_CAPS.legendaryCards },
     { label: "🪄 武器", note: `当前装备 ${weapon.name}`, value: power.weapon, cap: POWER_CAPS.weapon },
-    { label: "👗 衣服", note: "未开放", value: power.clothing, cap: POWER_CAPS.clothing, locked: true },
+    {
+      label: "👗 衣服",
+      note: `6 部位已穿 ${equippedClothes(save.clothes, save.equippedClothes).length} 件 · 1-5 级`,
+      value: power.clothing,
+      cap: POWER_CAPS.clothing,
+    },
     { label: "🎰 抽奖加成", note: `30 项加成 · 已抽 ${save.lotteryDraws} 次`, value: power.lottery, cap: POWER_CAPS.lottery },
     {
       label: "🐾 宠物（含阵法）",
@@ -1539,7 +1939,7 @@ function ProfilePanel(props: {
           </span>
         </div>
         <p className="mt-0.5 text-xs text-[var(--dim)]">
-          16 张高级 / 传说卡 + 6 张普通卡的阶位全部计入，不管本局带不带；武器按当前装备计，抽奖加成按 30 项等级计，宠物按阵法三只计（100%/70%/40%，合计上限 270 万），武器核心宝石按镶嵌的 15 颗品质计（上限 50 万）。衣服开放后也会加进来。
+          16 张高级 / 传说卡 + 6 张普通卡的阶位全部计入，不管本局带不带；武器按当前装备计，抽奖加成按 30 项等级计，宠物按阵法三只计（100%/70%/40%，合计上限 270 万），武器核心宝石按镶嵌的 15 颗品质计（上限 50 万），衣服按穿上的 6 件等级计（上限 150 万，6 件 5 级正好满）。
         </p>
         {(() => {
           const peak = Math.max(save.powerPeak, power.total);
@@ -1657,8 +2057,17 @@ function ProfilePanel(props: {
                 {
                   title: `🃏 普通卡（6 张全算）· 小计 ${formatPower(power.normalCards)}`,
                   rows: NORMAL_CARDS.map((c) => {
-                    const rank = save.normalRanks[c.id - 1] ?? 1;
-                    return { key: `n${c.id}`, name: `${c.icon} ${c.name}`, rank, value: normalCardPower(rank), max: normalCardPower(RANK_MAX) };
+                    const tracks = Array.from({ length: NORMAL_STAR_MAX }, (_, i) =>
+                      normalRankOf(save.normalRanks, c.id, i + 1),
+                    );
+                    return {
+                      key: `n${c.id}`,
+                      name: `${c.icon} ${c.name}`,
+                      rank: Math.max(...tracks),
+                      rankLabel: `四星 ${tracks.map((t) => `${t}阶`).join("/")}`,
+                      value: tracks.reduce((sum, t) => sum + normalCardPower(t), 0),
+                      max: normalCardPower(NORMAL_RANK_MAX) * NORMAL_STAR_MAX,
+                    };
                   }),
                 },
                 {
@@ -1707,7 +2116,11 @@ function ProfilePanel(props: {
                   {group.rows.map((r) => (
                     <li key={r.key} className="flex items-baseline gap-2 py-1 text-xs">
                       <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                      {r.rank !== null && <span className="shrink-0 text-[var(--dim)]">{RANK_NAMES[r.rank - 1]}</span>}
+                      {r.rank !== null && (
+                        <span className="shrink-0 text-[var(--dim)]">
+                          {"rankLabel" in r && r.rankLabel ? r.rankLabel : RANK_NAMES[r.rank - 1]}
+                        </span>
+                      )}
                       {"realmLabel" in r && r.realmLabel && (
                         <span className="shrink-0 text-[var(--dim)]">{r.realmLabel}境界</span>
                       )}
@@ -1725,8 +2138,10 @@ function ProfilePanel(props: {
             抽奖加成小计 {formatPower(power.lottery)} / {formatPower(POWER_CAPS.lottery)}
             （已获得 {save.lotteryLevels.filter((lv) => lv > 0).length} / 30 项，去首页左侧抽奖里逐项看等级与效果）；
             武器核心宝石小计 {formatPower(power.gems)} / {formatPower(POWER_CAPS.gems)}
-            （已镶 {socketedGems(save.gems, save.gemSockets).length}/15 颗，去首页右侧武器核心抽宝石镶嵌）。
-            衣服（上限 {formatPower(POWER_CAPS.clothing)}）尚未开放，当前为 0；宠物含阵法上限{" "}
+            （已镶 {socketedGems(save.gems, save.gemSockets).length}/15 颗，去首页右侧武器核心抽宝石镶嵌）；
+            衣服小计 {formatPower(power.clothing)} / {formatPower(POWER_CAPS.clothing)}
+            （已穿 {equippedClothes(save.clothes, save.equippedClothes).length}/6 件，去首页右侧衣服里金币买、打世界挑战或上拍卖行拍）。
+            宠物含阵法上限{" "}
             {formatPower(POWER_CAPS.pet)}，阵法三只按 100% / 70% / 40% 计入，合计封顶。
           </p>
         </details>
@@ -1827,7 +2242,7 @@ function ProfilePanel(props: {
           <div className="gothic-panel px-3 py-2.5">
             <div className="text-[11px] text-[var(--dim)]">普通卡</div>
             <div className="mt-0.5 font-display text-base font-bold">{NORMAL_CARDS.length} 张</div>
-            <div className="text-[11px] text-[var(--dim)]">其中五阶 {normalAtRank(5)} 张 · 三阶以上 {normalAtRank(3)} 张</div>
+            <div className="text-[11px] text-[var(--dim)]">四星阶位共 24 条 · 100阶满阶 {normalAtRank(NORMAL_RANK_MAX)} 条 · 50阶以上 {normalAtRank(50)} 条</div>
           </div>
           <div className="gothic-panel px-3 py-2.5">
             <div className="text-[11px] text-[var(--dim)]">怪物图鉴</div>
@@ -1880,6 +2295,83 @@ function ProfilePanel(props: {
 // pet button; the one formation fields three pets at 100%/70%/40%
 // power + skill scale, capped at the 2,700,000 slot. Battle shows
 // only the first pet; slots 2/3 trigger together with it.
+// 「我的宠物」three columns (user-fixed 2026-12-18): owned pets in a
+// scrolling list on the left, the selected pet's model in the
+// middle with realm + progress above it, info intro (stats, skill,
+// formation, swallow, decompose) on the right.
+
+// 宠物币说明弹窗： the explanation block that used to head the pet
+// page (宠物币来源 / 阵法 / 境界吞噬 rules), now shown only when the
+// 宠物币 chip in the pet-page header is tapped (user-fixed
+// 2026-12-18). Backdrop tap, ✕, 知道了 and Esc all close it.
+function PetCoinInfoModal(props: { save: SaveData; onClose: () => void }) {
+  const { save } = props;
+  const power = petPower(save.pets, save.formationPetUids);
+  const formation = formationPets(save.pets, save.formationPetUids);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") props.onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [props]);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3"
+      onClick={props.onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="宠物币说明"
+        className="gothic-panel slim-scroll max-h-full w-full max-w-2xl overflow-y-auto p-4"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-3">
+          <CartoonIcon name="pet" className="h-14 w-14 shrink-0" />
+          <div className="min-w-0 flex-1">
+            <div className="font-display text-base font-bold">
+              🐾 宠物币 <span className="text-[var(--accent-2)]">{save.petCoins}</span>
+            </div>
+            <div className="mt-0.5 text-xs text-[var(--dim)]">
+              宠物战力 {formatPower(power)} / {formatPower(POWER_CAPS.pet)}
+              （阵法上三只，战力 100% / 70% / 40% 递减，三只合计上限 {formatPower(POWER_CAPS.pet)}）
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label="关闭宠物币说明"
+            onClick={props.onClose}
+            className="shrink-0 rounded-lg bg-black/30 px-2.5 py-1.5 text-sm text-[var(--dim)] transition hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+        <p className="mt-3 text-[13px] leading-relaxed text-[var(--dim)]">
+          宠物币是宠物商店的特殊货币，来源：通关结算（普通 +20 / 困难 +30 / 噩梦 +50，失败按波数比例）、击杀
+          Boss 每只 +{PET_COIN_BOSS_KILL}、活动奖励、每日副本、挂机、分解宠物。每天打满约{" "}
+          {PET_DUNGEON_REWARD * PET_DUNGEON_RUNS_PER_DAY + PET_IDLE_CAP + 20} 币：每日副本{" "}
+          {PET_DUNGEON_REWARD}×{PET_DUNGEON_RUNS_PER_DAY} + 挂机 {PET_IDLE_CAP} + 通关 1 关 20。
+          每日副本每天 {PET_DUNGEON_RUNS_PER_DAY} 次，每把通关直接掉 {PET_DUNGEON_DROPS_PER_RUN}{" "}
+          只高境界宠物（魔将 55% / 魔王 32% / 魔尊 11% / 魔皇 2%，种类随机，失败按守住波数比例掉），是升境界的主要来源。
+          {formation.length > 0
+            ? `阵法已上阵 ${formation.length}/3 只：${formation.map((e) => `${FORMATION_SLOT_NAMES[e.slot]} ${PET_REALMS[e.pet.realm]}·${petSpeciesById(e.pet.speciesId).name}（${Math.round(e.scale * 100)}%）`).join("、")}。战斗只显示一号位那只，二三号位只给战力和技能效果，随一号位一起触发：点右下宠物按钮三只技能一起放（平A命中攒充能，100 次命中攒 1 次，最多攒 4 次）。`
+            : "阵法还没有宠物，买宠物后自动上阵到空位，战斗里能放宠物技能。"}
+        </p>
+        <p className="mt-2 text-[13px] leading-relaxed text-[var(--dim)]">
+          境界：恶魔 → 魔将 → 魔王 → 魔尊 → 魔皇 → 魔神。升境界靠吞噬同境界宠物（品质不同也可以吞，只看境界）：满 10 点升一境，吞 1 只 +1 点再加上被吞宠物已有的点数，10% 概率暴击额外 +5 点，1% 概率直接升境界。境界越高技能越强、战力越高。
+        </p>
+        <button
+          type="button"
+          onClick={props.onClose}
+          className="mt-4 w-full rounded-lg bg-[var(--accent)] px-3 py-2 text-sm font-bold text-white transition hover:brightness-110"
+        >
+          知道了
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function PetPanel(props: {
   save: SaveData;
@@ -1907,7 +2399,8 @@ function PetPanel(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const idleCoins = idlePetCoins(save.petIdleAt, nowMs);
-  const dungeonDoneToday = save.petDungeonDate === todayKey();
+  const dungeonRunsUsed = dungeonRunsUsedToday(save);
+  const dungeonRunsLeft = PET_DUNGEON_RUNS_PER_DAY - dungeonRunsUsed;
 
   const claimIdle = () => {
     if (idleCoins <= 0) return;
@@ -1942,7 +2435,6 @@ function PetPanel(props: {
   const power = petPower(save.pets, save.formationPetUids);
   const formation = formationPets(save.pets, save.formationPetUids);
   const slotOf = (uid: string) => save.formationPetUids.indexOf(uid);
-  const selected = save.pets.find((pet) => pet.uid === selectedUid) ?? null;
 
   const newUid = () =>
     `pet-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`;
@@ -2119,9 +2611,13 @@ function PetPanel(props: {
   const visiblePets = sortedPets.filter(
     (pet) => filter === "全部" || petSpeciesById(pet.speciesId).quality === filter,
   );
-  const foodList = selected
+  // 三栏布局当前展示的宠物：选中的那只（须在当前筛选里），
+  // 否则列表第一只；中间建模与右侧信息都读它。
+  const shown = visiblePets.find((pet) => pet.uid === selectedUid) ?? visiblePets[0] ?? null;
+  const shownSpecies = shown ? petSpeciesById(shown.speciesId) : null;
+  const foodList = shown
     ? save.pets
-        .filter((pet) => pet.uid !== selected.uid && pet.realm === selected.realm)
+        .filter((pet) => pet.uid !== shown.uid && pet.realm === shown.realm)
         .sort((a, b) => a.points - b.points)
     : [];
 
@@ -2137,51 +2633,39 @@ function PetPanel(props: {
 
   return (
     <section aria-label="宠物" className="mt-3 flex flex-col gap-3">
-      <div className="gothic-panel flex items-center gap-3 p-3">
-        <CartoonIcon name="pet" className="h-14 w-14 shrink-0" />
-        <div className="min-w-0 flex-1">
-          <div className="font-display text-base font-bold">
-            🐾 宠物币 <span className="text-[var(--accent-2)]">{save.petCoins}</span>
-            <span className="ml-2 text-xs font-normal text-[var(--dim)]">
-              宠物战力 {formatPower(power)} / {formatPower(POWER_CAPS.pet)}
-              （阵法上三只，战力 100% / 70% / 40% 递减，三只合计上限 {formatPower(POWER_CAPS.pet)}）
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
-            宠物币是宠物商店的特殊货币，来源：通关结算（普通 +20 / 困难 +30 / 噩梦 +50，失败按波数比例）、击杀
-            Boss 每只 +{PET_COIN_BOSS_KILL}、活动奖励、每日副本、挂机、分解宠物。每天打满约 84 币 ≈ 8 只星尘宠物：
-            每日副本 {PET_DUNGEON_REWARD} + 挂机 {PET_IDLE_CAP} + 通关 1 关 20。
-            {formation.length > 0
-              ? `阵法已上阵 ${formation.length}/3 只：${formation.map((e) => `${FORMATION_SLOT_NAMES[e.slot]} ${PET_REALMS[e.pet.realm]}·${petSpeciesById(e.pet.speciesId).name}（${Math.round(e.scale * 100)}%）`).join("、")}。战斗只显示一号位那只，二三号位只给战力和技能效果，随一号位一起触发：点右下宠物按钮三只技能一起放（平A命中攒充能，100 次命中攒 1 次，最多攒 4 次）。`
-              : "阵法还没有宠物，买宠物后自动上阵到空位，战斗里能放宠物技能。"}
-          </p>
-          <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
-            境界：恶魔 → 魔将 → 魔王 → 魔尊 → 魔皇 → 魔神。升境界靠吞噬同境界宠物（品质不同也可以吞，只看境界）：满 10 点升一境，吞 1 只 +1 点再加上被吞宠物已有的点数，10% 概率暴击额外 +5 点，1% 概率直接升境界。境界越高技能越强、战力越高。
-          </p>
-        </div>
-      </div>
-
+      {/* 宠物币说明不在页面常驻：点页眉的宠物币查看（PetCoinInfoModal）。 */}
       <div className="grid grid-cols-1 gap-2 @min-[640px]:grid-cols-2">
         <div className="gothic-panel flex items-center gap-2.5 p-3">
           <span className="text-3xl" aria-hidden>🗝️</span>
           <div className="min-w-0 flex-1">
-            <div className="font-display text-sm font-bold">每日副本</div>
+            <div className="font-display text-sm font-bold">
+              每日副本{" "}
+              <span className="text-[var(--accent-2)]">
+                今日 {dungeonRunsUsed}/{PET_DUNGEON_RUNS_PER_DAY} 次
+              </span>
+            </div>
             <div className="text-[11px] leading-snug text-[var(--dim)]">
-              每天 1 次，30 波按你的进度定强度。通关 +{PET_DUNGEON_REWARD} 宠物币，失败按守住波数比例给，击杀 Boss 另加。
+              每天 {PET_DUNGEON_RUNS_PER_DAY} 次，30 波按你的进度定强度。每把通关掉 {PET_DUNGEON_DROPS_PER_RUN}{" "}
+              只高境界宠物（魔将 55% / 魔王 32% / 魔尊 11% / 魔皇 2%，种类随机）+{PET_DUNGEON_REWARD}{" "}
+              宠物币；失败按守住波数比例掉，击杀 Boss 另加宠物币。
             </div>
           </div>
           <button
             type="button"
-            disabled={dungeonDoneToday}
-            aria-label={dungeonDoneToday ? "每日副本今天已完成，明天再来" : `进入每日副本，通关得 ${PET_DUNGEON_REWARD} 宠物币`}
+            disabled={dungeonRunsLeft <= 0}
+            aria-label={
+              dungeonRunsLeft <= 0
+                ? `每日副本今天 ${PET_DUNGEON_RUNS_PER_DAY} 次已打完，明天再来`
+                : `进入每日副本，今天还剩 ${dungeonRunsLeft} 次，通关掉 ${PET_DUNGEON_DROPS_PER_RUN} 只高境界宠物和 ${PET_DUNGEON_REWARD} 宠物币`
+            }
             onClick={() => props.onStartDungeon()}
             className={`shrink-0 rounded-lg px-3 py-2 text-xs font-bold transition ${
-              dungeonDoneToday
+              dungeonRunsLeft <= 0
                 ? "bg-[var(--surface-2)] text-[var(--dim)]"
                 : "bg-[var(--accent)] text-white hover:brightness-110"
             }`}
           >
-            {dungeonDoneToday ? "今日已完成" : "进入副本"}
+            {dungeonRunsLeft <= 0 ? "今日已打完" : `进入副本（剩 ${dungeonRunsLeft} 次）`}
           </button>
         </div>
         <div className="gothic-panel flex items-center gap-2.5 p-3">
@@ -2391,42 +2875,54 @@ function PetPanel(props: {
               还没有宠物。去「宠物商店」用宠物币买第一只（星尘宠物 10 币，你有 {save.petCoins} 币），买下自动上阵到阵法。
             </div>
           ) : (
-            <>
-              <div className="flex flex-wrap gap-1.5" aria-label="按品质筛选宠物">
-                {(["全部", ...PET_QUALITY_ORDER] as const).map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    aria-pressed={filter === q}
-                    onClick={() => setFilter(q)}
-                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                      filter === q
-                        ? "bg-[var(--accent)] text-white"
-                        : "bg-[var(--surface)] text-[var(--dim)] hover:text-white"
-                    }`}
-                  >
-                    {q}
-                    {q !== "全部" &&
-                      `（${save.pets.filter((pet) => petSpeciesById(pet.speciesId).quality === q).length}）`}
-                  </button>
-                ))}
-                <span className="ml-auto self-center text-[11px] text-[var(--dim)]">
-                  点一只宠物选中它，可上阵到阵法一/二/三号位，或在下方吞噬同境界宠物升境界
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-2 @min-[640px]:grid-cols-3 @min-[900px]:grid-cols-4">
-                {visiblePets.map((pet) => {
-                  const species = petSpeciesById(pet.speciesId);
-                  const petSlot = slotOf(pet.uid);
-                  const isEquipped = petSlot >= 0;
-                  const isSelected = pet.uid === selectedUid;
-                  return (
-                    <div
-                      key={pet.uid}
-                      className={`gothic-panel p-2.5 ${isSelected ? "outline outline-2 outline-[var(--accent-2)]" : ""}`}
-                      style={{ background: PET_QUALITY_META[species.quality].bg }}
+            /* 三栏（用户定版 2026-12-18）：左 = 我拥有的宠物滑动列表，
+               中 = 宠物建模（上方境界 + 进度），右 = 宠物信息介绍。
+               窄屏竖排：建模在上、列表横向滑动、信息在下。 */
+            <div className="grid grid-cols-1 gap-2 @min-[760px]:h-[560px] @min-[760px]:grid-cols-[224px_minmax(0,1fr)_308px]">
+              {/* 左：拥有的宠物，上下滑动查看 */}
+              <div className="gothic-panel order-2 flex min-h-0 flex-col p-2.5 @min-[760px]:order-1">
+                <div className="font-display text-sm font-bold">
+                  🐾 我的宠物（{save.pets.length}）
+                  <span className="ml-1.5 text-[10px] font-normal text-[var(--dim)]">
+                    滑动选一只
+                  </span>
+                </div>
+                <div className="mt-1.5 flex flex-wrap gap-1" aria-label="按品质筛选宠物">
+                  {(["全部", ...PET_QUALITY_ORDER] as const).map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      aria-pressed={filter === q}
+                      onClick={() => setFilter(q)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-bold transition ${
+                        filter === q
+                          ? "bg-[var(--accent)] text-white"
+                          : "bg-[var(--surface-2)] text-[var(--dim)] hover:text-white"
+                      }`}
                     >
+                      {q}
+                      {q !== "全部" &&
+                        `（${save.pets.filter((pet) => petSpeciesById(pet.speciesId).quality === q).length}）`}
+                    </button>
+                  ))}
+                </div>
+                <div
+                  aria-label="拥有的宠物列表，滑动查看"
+                  className="slim-scroll mt-2 flex min-h-0 flex-1 gap-1.5 overflow-x-auto pb-1 @min-[760px]:flex-col @min-[760px]:overflow-x-hidden @min-[760px]:overflow-y-auto @min-[760px]:pb-0 @min-[760px]:pr-1"
+                >
+                  {visiblePets.length === 0 && (
+                    <p className="p-2 text-xs text-[var(--dim)]">
+                      这个品质还没有宠物，换个筛选看看，或去宠物商店买。
+                    </p>
+                  )}
+                  {visiblePets.map((pet) => {
+                    const species = petSpeciesById(pet.speciesId);
+                    const petSlot = slotOf(pet.uid);
+                    const isEquipped = petSlot >= 0;
+                    const isSelected = shown?.uid === pet.uid;
+                    return (
                       <button
+                        key={pet.uid}
                         type="button"
                         aria-label={`选中${PET_REALMS[pet.realm]}境界${species.name}${pet.realm < PET_REALM_MAX ? `，${pet.points}/${PET_POINTS_PER_REALM} 点` : ""}${isEquipped ? `，阵法${FORMATION_SLOT_NAMES[petSlot]}中` : ""}`}
                         aria-pressed={isSelected}
@@ -2436,260 +2932,379 @@ function PetPanel(props: {
                           setConfirmBatch(false);
                           setConfirmDecompose(false);
                         }}
-                        className="flex w-full flex-col items-center gap-1 text-center"
+                        className={`flex w-36 shrink-0 items-center gap-2 rounded-xl border-[3px] p-1.5 text-left transition @min-[760px]:w-full ${
+                          isSelected
+                            ? "border-[var(--accent-2)]"
+                            : "border-[#241133] hover:brightness-125"
+                        }`}
+                        style={{ background: PET_QUALITY_META[species.quality].bg }}
                       >
-                        <span className="relative flex h-16 w-16 items-center justify-center rounded-xl border-[3px] border-[#241133] bg-[#4a3aa8]">
-                          <PetPortrait speciesId={species.id} className="h-14 w-14" />
+                        <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border-2 border-[#241133] bg-[#4a3aa8]">
+                          <PetPortrait speciesId={species.id} className="h-9 w-9" />
                           {isEquipped && (
-                            <span className="absolute -right-2 -top-2 rounded-full bg-red-500 px-1.5 py-0.5 text-[9px] font-bold text-white">
-                              {FORMATION_SLOT_NAMES[petSlot]}
+                            <span className="absolute -right-1.5 -top-1.5 rounded-full bg-red-500 px-1 py-px text-[8px] font-bold leading-none text-white">
+                              {petSlot + 1}号位
                             </span>
                           )}
                         </span>
-                        <span className="font-display text-sm font-bold leading-tight">
-                          {species.name}
-                          <span className="ml-1 text-[10px]" style={{ color: PET_QUALITY_META[species.quality].color }}>
-                            {species.quality}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-display text-xs font-bold leading-tight">
+                            {species.name}
+                            <span
+                              className="ml-1 text-[9px]"
+                              style={{ color: PET_QUALITY_META[species.quality].color }}
+                            >
+                              {species.quality}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 block">{realmBadge(pet)}</span>
+                          <span className="mt-0.5 block truncate text-[9px] leading-tight text-[var(--dim)]">
+                            {isEquipped
+                              ? `战力计 ${formatPower(Math.round(petInstancePower(pet) * (FORMATION_SLOT_SCALES[petSlot] ?? 0)))}`
+                              : `本体战力 ${formatPower(petInstancePower(pet))}`}
                           </span>
                         </span>
-                        {realmBadge(pet)}
-                        <span className="h-1.5 w-full overflow-hidden rounded-full bg-black/40">
-                          <span
-                            className="block h-full rounded-full"
-                            style={{
-                              width: `${pet.realm >= PET_REALM_MAX ? 100 : (pet.points / PET_POINTS_PER_REALM) * 100}%`,
-                              background: PET_REALM_COLORS[pet.realm],
-                            }}
-                          />
-                        </span>
-                        <span className="text-[10px] leading-tight text-[var(--dim)]">
-                          {isEquipped
-                            ? `战力计 ${formatPower(Math.round(petInstancePower(pet) * (FORMATION_SLOT_SCALES[petSlot] ?? 0)))}（${Math.round((FORMATION_SLOT_SCALES[petSlot] ?? 0) * 100)}%）`
-                            : `本体战力 ${formatPower(petInstancePower(pet))}`}
-                        </span>
                       </button>
-                      <div className="mt-1.5 flex gap-1">
-                        {[0, 1, 2].map((slot) => {
-                          const active = petSlot === slot;
-                          return (
-                            <button
-                              key={slot}
-                              type="button"
-                              disabled={active}
-                              aria-label={
-                                active
-                                  ? `${species.name}已在阵法${FORMATION_SLOT_NAMES[slot]}`
-                                  : `让${PET_REALMS[pet.realm]}境界${species.name}上阵阵法${FORMATION_SLOT_NAMES[slot]}，战力与技能 ${Math.round((FORMATION_SLOT_SCALES[slot] ?? 0) * 100)}%`
-                              }
-                              onClick={() => setSlot(pet, slot)}
-                              className={`flex-1 rounded-md py-1 text-[10px] font-bold transition ${
-                                active
-                                  ? "bg-emerald-800 text-emerald-100"
-                                  : "bg-[var(--accent)] text-white hover:brightness-110"
-                              }`}
-                            >
-                              {active ? `✔ ${slot + 1}号位` : `上${slot + 1}号位`}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
 
-              {selected && (
-                <div className="gothic-panel p-3">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-xl border-[3px] border-[#241133] bg-[#4a3aa8]">
-                      <PetPortrait speciesId={selected.speciesId} className="h-10 w-10" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="font-display text-sm font-bold">
-                        {PET_REALMS[selected.realm]}·{petSpeciesById(selected.speciesId).name}
-                        <span className="ml-1.5">{realmBadge(selected)}</span>
+              {/* 中：境界 + 进度在上，宠物建模在下 */}
+              <div
+                className="gothic-panel order-1 flex min-h-0 flex-col p-3 @min-[760px]:order-2"
+                style={
+                  shownSpecies
+                    ? { background: PET_QUALITY_META[shownSpecies.quality].bg }
+                    : undefined
+                }
+              >
+                {shown && shownSpecies ? (
+                  <>
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-center">
+                      <span
+                        className="rounded-lg px-2.5 py-1 font-display text-base font-bold text-[#241133]"
+                        style={{ background: PET_REALM_COLORS[shown.realm] }}
+                      >
+                        {PET_REALMS[shown.realm]}境界
+                      </span>
+                      <span className="text-xs font-bold text-[var(--dim)]">
+                        {shown.realm >= PET_REALM_MAX
+                          ? "👑 已达魔神满境界"
+                          : `进度 ${shown.points}/${PET_POINTS_PER_REALM} 点 · 距${PET_REALMS[shown.realm + 1]}还差 ${PET_POINTS_PER_REALM - shown.points} 点`}
+                      </span>
+                    </div>
+                    <div
+                      className="mx-auto mt-2 h-3 w-full max-w-sm overflow-hidden rounded-full border-2 border-[#241133] bg-black/40"
+                      role="progressbar"
+                      aria-label={`境界进度 ${shown.realm >= PET_REALM_MAX ? "已满" : `${shown.points}/${PET_POINTS_PER_REALM} 点`}`}
+                      aria-valuemin={0}
+                      aria-valuemax={PET_POINTS_PER_REALM}
+                      aria-valuenow={shown.realm >= PET_REALM_MAX ? PET_POINTS_PER_REALM : shown.points}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${shown.realm >= PET_REALM_MAX ? 100 : (shown.points / PET_POINTS_PER_REALM) * 100}%`,
+                          background: PET_REALM_COLORS[shown.realm],
+                        }}
+                      />
+                    </div>
+                    <div
+                      className="mt-1.5 flex flex-wrap items-center justify-center gap-1 text-[10px] font-bold"
+                      aria-label="境界阶梯：恶魔、魔将、魔王、魔尊、魔皇、魔神"
+                    >
+                      {PET_REALMS.map((realmName, i) => (
+                        <span key={realmName} className="flex items-center gap-1">
+                          {i > 0 && <span className="text-[var(--dim)]">→</span>}
+                          <span
+                            className={
+                              i === shown.realm
+                                ? "rounded px-1.5 py-0.5 text-[#241133]"
+                                : i < shown.realm
+                                  ? "text-[var(--text)]"
+                                  : "text-[var(--dim)] opacity-60"
+                            }
+                            style={
+                              i === shown.realm
+                                ? { background: PET_REALM_COLORS[i] }
+                                : undefined
+                            }
+                          >
+                            {realmName}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center py-2">
+                      <div className="hero-breathe">
+                        <PetPortrait
+                          speciesId={shownSpecies.id}
+                          className="h-52 w-52 @min-[900px]:h-72 @min-[900px]:w-72"
+                        />
                       </div>
-                      <div className="text-[11px] leading-snug text-[var(--dim)]">
-                        技能「{petSpeciesById(selected.speciesId).skillName}」：
-                        {petSkillDesc(
-                          petSpeciesById(selected.speciesId),
-                          selected.realm,
-                          slotOf(selected.uid) >= 0
-                            ? (FORMATION_SLOT_SCALES[slotOf(selected.uid)] ?? 1)
-                            : 1,
-                        )}
-                        {slotOf(selected.uid) >= 0
-                          ? `（阵法${FORMATION_SLOT_NAMES[slotOf(selected.uid)]}，${Math.round((FORMATION_SLOT_SCALES[slotOf(selected.uid)] ?? 0) * 100)}% 效果）`
-                          : "（未上阵，上阵后按位置比例生效）"}
+                      <div
+                        aria-hidden
+                        className="mt-1 h-4 w-44 rounded-[50%] bg-black/35 @min-[900px]:w-60"
+                      />
+                    </div>
+                    <div className="text-center">
+                      <div className="font-display text-xl font-bold leading-tight">
+                        {shownSpecies.icon} {shownSpecies.name}
+                        <span
+                          className="ml-2 rounded px-1.5 py-0.5 align-middle text-[10px] font-bold text-[#241133]"
+                          style={{ background: PET_QUALITY_META[shownSpecies.quality].color }}
+                        >
+                          {shownSpecies.quality}品质
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--dim)]">
+                        {slotOf(shown.uid) >= 0
+                          ? `阵法${FORMATION_SLOT_NAMES[slotOf(shown.uid)]} · 战力与技能 ${Math.round((FORMATION_SLOT_SCALES[slotOf(shown.uid)] ?? 0) * 100)}%${slotOf(shown.uid) === 0 ? " · 战斗里站在主角旁边" : " · 随一号位一起触发"}`
+                          : "未上阵 · 在右侧信息栏选位置上阵"}
                       </div>
                     </div>
+                  </>
+                ) : (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 py-10 text-center text-sm text-[var(--dim)]">
+                    <span className="text-5xl" aria-hidden>🐾</span>
+                    左侧选一只宠物，这里显示它的建模和境界进度。
                   </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="阵法上阵位置">
-                    {[0, 1, 2].map((slot) => {
-                      const active = slotOf(selected.uid) === slot;
-                      return (
-                        <button
-                          key={slot}
-                          type="button"
-                          disabled={active}
-                          aria-label={
-                            active
-                              ? `已在阵法${FORMATION_SLOT_NAMES[slot]}`
-                              : `上阵到阵法${FORMATION_SLOT_NAMES[slot]}，战力与技能 ${Math.round((FORMATION_SLOT_SCALES[slot] ?? 0) * 100)}%`
-                          }
-                          onClick={() => setSlot(selected, slot)}
-                          className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                            active
-                              ? "bg-emerald-800 text-emerald-100"
-                              : "bg-[var(--accent)] text-white hover:brightness-110"
-                          }`}
-                        >
-                          {active
-                            ? `✔ ${FORMATION_SLOT_NAMES[slot]} ${Math.round((FORMATION_SLOT_SCALES[slot] ?? 0) * 100)}%`
-                            : `上${FORMATION_SLOT_NAMES[slot]} ${Math.round((FORMATION_SLOT_SCALES[slot] ?? 0) * 100)}%`}
-                        </button>
-                      );
-                    })}
-                    {slotOf(selected.uid) >= 0 && (
-                      <button
-                        type="button"
-                        aria-label="让这只宠物下阵"
-                        onClick={() => leaveFormation(selected)}
-                        className="rounded-lg bg-[var(--surface-2)] px-2.5 py-1.5 text-xs font-bold text-[var(--dim)] hover:text-white"
-                      >
-                        下阵
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      aria-label={
-                        confirmDecompose
-                          ? `确认分解${PET_REALMS[selected.realm]}境界${petSpeciesById(selected.speciesId).name}，返还 ${petDecomposeValue(selected)} 宠物币`
-                          : `分解这只宠物，返还 ${petDecomposeValue(selected)} 宠物币`
-                      }
-                      onClick={() =>
-                        confirmDecompose ? decompose(selected) : setConfirmDecompose(true)
-                      }
-                      className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                        confirmDecompose
-                          ? "bg-red-500 text-white"
-                          : "bg-[var(--surface-2)] text-[var(--dim)] hover:text-white"
-                      }`}
-                    >
-                      {confirmDecompose
-                        ? `确认分解？返还 🐾 ${petDecomposeValue(selected)}（宠物消失）`
-                        : `♻️ 分解返还 🐾 ${petDecomposeValue(selected)}`}
-                    </button>
-                    {confirmDecompose && (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDecompose(false)}
-                        className="rounded-lg bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold text-[var(--dim)]"
-                      >
-                        取消
-                      </button>
-                    )}
-                    <span className="text-[11px] text-[var(--dim)]">
-                      分解返还半价 + 境界/点数价值，不想要的宠物分解换币再买。
-                    </span>
-                  </div>
-                  {selected.realm >= PET_REALM_MAX ? (
-                    <p className="mt-2 text-xs text-[var(--accent-2)]">
-                      👑 已是魔神满境界，技能与战力都拉满了。
+                )}
+              </div>
+
+              {/* 右：宠物信息介绍 + 上阵 / 分解 / 吞噬 */}
+              <div className="gothic-panel slim-scroll order-3 min-h-0 overflow-y-auto p-3 @min-[760px]:max-h-full">
+                {shown && shownSpecies ? (
+                  <>
+                    <div className="font-display text-sm font-bold">
+                      📖 {shownSpecies.name} · 信息介绍
+                    </div>
+                    <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
+                      {shownSpecies.desc}。
                     </p>
-                  ) : (
-                    <>
-                      <p className="mt-2 text-xs leading-snug text-[var(--dim)]">
-                        吞噬同为{PET_REALMS[selected.realm]}境界的宠物升境界（品质不同也可以吞，只看境界）：满 {PET_POINTS_PER_REALM} 点升到
-                        {PET_REALMS[selected.realm + 1]}，现在 {selected.points}/{PET_POINTS_PER_REALM} 点，还差{" "}
-                        {PET_POINTS_PER_REALM - selected.points} 点。吞 1 只 +1 点再加上被吞宠物已有的点数，10% 暴击额外
-                        +5 点，1% 直接升境界。被吞的宠物会消失。
+                    <dl className="mt-2 grid grid-cols-2 gap-1.5 text-center">
+                      {[
+                        ["品质", `${shownSpecies.quality}品质`],
+                        [
+                          "境界",
+                          shown.realm >= PET_REALM_MAX
+                            ? `${PET_REALMS[shown.realm]}（满）`
+                            : `${PET_REALMS[shown.realm]} ${shown.points}/${PET_POINTS_PER_REALM} 点`,
+                        ],
+                        ["本体战力", formatPower(petInstancePower(shown))],
+                        [
+                          slotOf(shown.uid) >= 0 ? "战力计入" : "阵法位置",
+                          slotOf(shown.uid) >= 0
+                            ? `${formatPower(Math.round(petInstancePower(shown) * (FORMATION_SLOT_SCALES[slotOf(shown.uid)] ?? 0)))}（${Math.round((FORMATION_SLOT_SCALES[slotOf(shown.uid)] ?? 0) * 100)}%）`
+                            : "未上阵",
+                        ],
+                        ["魔神战力上限", formatPower(shownSpecies.powerMax)],
+                        ["商店价", `${petPrice(shownSpecies)} 宠物币/只`],
+                      ].map(([label, value]) => (
+                        <div key={label} className="rounded-lg bg-black/25 px-2 py-1.5">
+                          <dt className="text-[10px] text-[var(--dim)]">{label}</dt>
+                          <dd className="font-display text-xs font-bold leading-tight">{value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                    <div className="mt-2 rounded-lg bg-black/25 px-2.5 py-2">
+                      <div className="text-xs font-bold text-[var(--accent-2)]">
+                        技能「{shownSpecies.skillName}」
+                        <span className="ml-1.5 text-[10px] font-normal text-[var(--dim)]">
+                          {PET_REALMS[shown.realm]}境界
+                          {slotOf(shown.uid) >= 0
+                            ? ` · 阵法${FORMATION_SLOT_NAMES[slotOf(shown.uid)]} ${Math.round((FORMATION_SLOT_SCALES[slotOf(shown.uid)] ?? 0) * 100)}% 效果`
+                            : " · 未上阵，上阵后按位置比例生效"}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs leading-snug text-[var(--dim)]">
+                        {petSkillDesc(
+                          shownSpecies,
+                          shown.realm,
+                          slotOf(shown.uid) >= 0
+                            ? (FORMATION_SLOT_SCALES[slotOf(shown.uid)] ?? 1)
+                            : 1,
+                        )}
+                        （境界越高越强）
                       </p>
-                      {foodList.length === 0 ? (
-                        <p className="mt-2 text-xs text-[var(--dim)]">
-                          没有其他{PET_REALMS[selected.realm]}境界宠物可吞，去宠物商店再买几只（买来的都是恶魔境界；
-                          {selected.realm > 0 ? "高境界宠物要先把买来的宠物吞噬升到同境界才能当食物" : "正好同境界"}）。
+                    </div>
+
+                    <div className="mt-3 font-display text-xs font-bold">阵法上阵</div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5" aria-label="阵法上阵位置">
+                      {[0, 1, 2].map((slot) => {
+                        const active = slotOf(shown.uid) === slot;
+                        return (
+                          <button
+                            key={slot}
+                            type="button"
+                            disabled={active}
+                            aria-label={
+                              active
+                                ? `已在阵法${FORMATION_SLOT_NAMES[slot]}`
+                                : `上阵到阵法${FORMATION_SLOT_NAMES[slot]}，战力与技能 ${Math.round((FORMATION_SLOT_SCALES[slot] ?? 0) * 100)}%`
+                            }
+                            onClick={() => setSlot(shown, slot)}
+                            className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                              active
+                                ? "bg-emerald-800 text-emerald-100"
+                                : "bg-[var(--accent)] text-white hover:brightness-110"
+                            }`}
+                          >
+                            {active
+                              ? `✔ ${FORMATION_SLOT_NAMES[slot]} ${Math.round((FORMATION_SLOT_SCALES[slot] ?? 0) * 100)}%`
+                              : `上${FORMATION_SLOT_NAMES[slot]} ${Math.round((FORMATION_SLOT_SCALES[slot] ?? 0) * 100)}%`}
+                          </button>
+                        );
+                      })}
+                      {slotOf(shown.uid) >= 0 && (
+                        <button
+                          type="button"
+                          aria-label="让这只宠物下阵"
+                          onClick={() => leaveFormation(shown)}
+                          className="rounded-lg bg-[var(--surface-2)] px-2.5 py-1.5 text-xs font-bold text-[var(--dim)] hover:text-white"
+                        >
+                          下阵
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="mt-3 font-display text-xs font-bold">吞噬升境界</div>
+                    {shown.realm >= PET_REALM_MAX ? (
+                      <p className="mt-1 text-xs text-[var(--accent-2)]">
+                        👑 已是魔神满境界，技能与战力都拉满了。
+                      </p>
+                    ) : (
+                      <>
+                        <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
+                          吞噬同为{PET_REALMS[shown.realm]}境界的宠物升境界（品质不同也可以吞，只看境界）：满 {PET_POINTS_PER_REALM} 点升到
+                          {PET_REALMS[shown.realm + 1]}，现在 {shown.points}/{PET_POINTS_PER_REALM} 点，还差{" "}
+                          {PET_POINTS_PER_REALM - shown.points} 点。吞 1 只 +1 点再加上被吞宠物已有的点数，10% 暴击额外
+                          +5 点，1% 直接升境界。被吞的宠物会消失。
                         </p>
-                      ) : (
-                        <>
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {foodList.map((food) => {
-                              const foodSpecies = petSpeciesById(food.speciesId);
-                              const confirming = confirmFoodUid === food.uid;
-                              return (
-                                <button
-                                  key={food.uid}
-                                  type="button"
-                                  aria-label={
-                                    confirming
-                                      ? `确认吞掉${PET_REALMS[food.realm]}境界${foodSpecies.name}，预计加 ${1 + food.points} 点`
-                                      : `吞掉${PET_REALMS[food.realm]}境界${foodSpecies.name}（已有 ${food.points} 点），预计加 ${1 + food.points} 点`
-                                  }
-                                  onClick={() =>
-                                    confirming ? swallowOne(selected, food) : setConfirmFoodUid(food.uid)
-                                  }
-                                  className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold transition ${
-                                    confirming
-                                      ? "bg-red-500 text-white"
-                                      : "bg-[var(--surface-2)] text-white hover:brightness-125"
-                                  }`}
-                                >
-                                  <PetPortrait speciesId={food.speciesId} className="h-6 w-6" />
-                                  {confirming
-                                    ? `确认吞掉${foodSpecies.name}？+${1 + food.points} 点`
-                                    : `${foodSpecies.name} ${food.points}点 → +${1 + food.points}`}
-                                  {slotOf(food.uid) >= 0 && !confirming && (
-                                    <span className="rounded bg-red-500 px-1 text-[9px] text-white">
-                                      {FORMATION_SLOT_NAMES[slotOf(food.uid)]}
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          <div className="mt-2 flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              aria-label={
-                                confirmBatch
-                                  ? `确认批量吞噬，直到升到${PET_REALMS[selected.realm + 1]}境界或食物吃完`
-                                  : `批量吞噬同境界宠物，直到升到${PET_REALMS[selected.realm + 1]}境界`
-                              }
-                              onClick={() =>
-                                confirmBatch ? swallowBatch(selected) : setConfirmBatch(true)
-                              }
-                              className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
-                                confirmBatch
-                                  ? "bg-red-500 text-white"
-                                  : "bg-amber-400 text-amber-950 hover:brightness-110"
-                              }`}
-                            >
-                              {confirmBatch
-                                ? `确认批量吞噬？（一只只吞，升到${PET_REALMS[selected.realm + 1]}就停，阵法三只不吞）`
-                                : `⚡ 批量吞噬升${PET_REALMS[selected.realm + 1]}（可吞 ${foodList.filter((f) => slotOf(f.uid) < 0).length} 只）`}
-                            </button>
-                            {(confirmFoodUid || confirmBatch) && (
+                        {foodList.length === 0 ? (
+                          <p className="mt-1.5 text-xs text-[var(--dim)]">
+                            没有其他{PET_REALMS[shown.realm]}境界宠物可吞，去宠物商店再买几只（买来的都是恶魔境界；
+                            {shown.realm > 0 ? "高境界宠物要先把买来的宠物吞噬升到同境界才能当食物" : "正好同境界"}）。
+                          </p>
+                        ) : (
+                          <>
+                            <div className="slim-scroll mt-1.5 flex max-h-36 flex-wrap gap-1.5 overflow-y-auto pr-1">
+                              {foodList.map((food) => {
+                                const foodSpecies = petSpeciesById(food.speciesId);
+                                const confirming = confirmFoodUid === food.uid;
+                                return (
+                                  <button
+                                    key={food.uid}
+                                    type="button"
+                                    aria-label={
+                                      confirming
+                                        ? `确认吞掉${PET_REALMS[food.realm]}境界${foodSpecies.name}，预计加 ${1 + food.points} 点`
+                                        : `吞掉${PET_REALMS[food.realm]}境界${foodSpecies.name}（已有 ${food.points} 点），预计加 ${1 + food.points} 点`
+                                    }
+                                    onClick={() =>
+                                      confirming ? swallowOne(shown, food) : setConfirmFoodUid(food.uid)
+                                    }
+                                    className={`flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-bold transition ${
+                                      confirming
+                                        ? "bg-red-500 text-white"
+                                        : "bg-[var(--surface-2)] text-white hover:brightness-125"
+                                    }`}
+                                  >
+                                    <PetPortrait speciesId={food.speciesId} className="h-6 w-6" />
+                                    {confirming
+                                      ? `确认吞掉${foodSpecies.name}？+${1 + food.points} 点`
+                                      : `${foodSpecies.name} ${food.points}点 → +${1 + food.points}`}
+                                    {slotOf(food.uid) >= 0 && !confirming && (
+                                      <span className="rounded bg-red-500 px-1 text-[9px] text-white">
+                                        {FORMATION_SLOT_NAMES[slotOf(food.uid)]}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setConfirmFoodUid(null);
-                                  setConfirmBatch(false);
-                                }}
-                                className="rounded-lg bg-[var(--surface-2)] px-3 py-2 text-xs font-bold text-[var(--dim)]"
+                                aria-label={
+                                  confirmBatch
+                                    ? `确认批量吞噬，直到升到${PET_REALMS[shown.realm + 1]}境界或食物吃完`
+                                    : `批量吞噬同境界宠物，直到升到${PET_REALMS[shown.realm + 1]}境界`
+                                }
+                                onClick={() =>
+                                  confirmBatch ? swallowBatch(shown) : setConfirmBatch(true)
+                                }
+                                className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                                  confirmBatch
+                                    ? "bg-red-500 text-white"
+                                    : "bg-amber-400 text-amber-950 hover:brightness-110"
+                                }`}
                               >
-                                取消
+                                {confirmBatch
+                                  ? `确认批量吞噬？（一只只吞，升到${PET_REALMS[shown.realm + 1]}就停，阵法三只不吞）`
+                                  : `⚡ 批量吞噬升${PET_REALMS[shown.realm + 1]}（可吞 ${foodList.filter((f) => slotOf(f.uid) < 0).length} 只）`}
                               </button>
-                            )}
-                          </div>
-                        </>
+                              {(confirmFoodUid || confirmBatch) && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setConfirmFoodUid(null);
+                                    setConfirmBatch(false);
+                                  }}
+                                  className="rounded-lg bg-[var(--surface-2)] px-3 py-2 text-xs font-bold text-[var(--dim)]"
+                                >
+                                  取消
+                                </button>
+                              )}
+                            </div>
+                          </>
+                        )}
+                      </>
+                    )}
+
+                    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-black/30 pt-3">
+                      <button
+                        type="button"
+                        aria-label={
+                          confirmDecompose
+                            ? `确认分解${PET_REALMS[shown.realm]}境界${shownSpecies.name}，返还 ${petDecomposeValue(shown)} 宠物币`
+                            : `分解这只宠物，返还 ${petDecomposeValue(shown)} 宠物币`
+                        }
+                        onClick={() =>
+                          confirmDecompose ? decompose(shown) : setConfirmDecompose(true)
+                        }
+                        className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                          confirmDecompose
+                            ? "bg-red-500 text-white"
+                            : "bg-[var(--surface-2)] text-[var(--dim)] hover:text-white"
+                        }`}
+                      >
+                        {confirmDecompose
+                          ? `确认分解？返还 🐾 ${petDecomposeValue(shown)}（宠物消失）`
+                          : `♻️ 分解返还 🐾 ${petDecomposeValue(shown)}`}
+                      </button>
+                      {confirmDecompose && (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDecompose(false)}
+                          className="rounded-lg bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold text-[var(--dim)]"
+                        >
+                          取消
+                        </button>
                       )}
-                    </>
-                  )}
-                </div>
-              )}
-            </>
+                      <span className="text-[11px] text-[var(--dim)]">
+                        分解返还半价 + 境界/点数价值。
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <p className="py-6 text-center text-sm text-[var(--dim)]">
+                    左侧选一只宠物，这里显示它的信息介绍。
+                  </p>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -2704,7 +3319,8 @@ function PetPanel(props: {
 // 冷却缩减 / 控制时长 / 吸血 live here. Drawn gems auto-socket
 // into an empty matching socket when their kind is not socketed
 // yet, so the first draws work immediately. Quality rises by
-// swallowing same-quality gems (any kind; the food's effect is
+// swallowing same-category, same-quality gems (different
+// categories cannot swallow each other; the food's effect is
 // NOT inherited — the swallower keeps its own effect), same
 // numbers as pet swallowing: 10 points per quality, gain =
 // 1 + food's points, 10% crit +5, 1% direct quality-up.
@@ -2881,12 +3497,19 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
   };
 
   // 吞噬升品质： the target keeps its own kind/effect; the food
-  // (same quality, any kind) disappears and its effect is NOT
+  // must be the SAME category （攻击/控制/生存 — different
+  // categories cannot swallow each other, user-fixed 2026-12-18)
+  // and the same quality; it disappears and its effect is NOT
   // inherited. Mirrors the pet swallow handlers.
   const feedGem = feedUid ? gemByUid.get(feedUid) : undefined;
   const foodList = feedGem
     ? save.gems
-        .filter((g) => g.uid !== feedGem.uid && g.quality === feedGem.quality)
+        .filter(
+          (g) =>
+            g.uid !== feedGem.uid &&
+            g.quality === feedGem.quality &&
+            gemCategoryOfKind(g.kindId) === gemCategoryOfKind(feedGem.kindId),
+        )
         .sort((a, b) => a.points - b.points || a.kindId - b.kindId)
     : [];
 
@@ -2924,8 +3547,9 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
     );
   };
 
-  // Batch: keep swallowing same-quality gems (socketed ones
-  // protected) until the target rises a quality or food runs out.
+  // Batch: keep swallowing same-category, same-quality gems
+  // (socketed ones protected) until the target rises a quality
+  // or food runs out.
   const swallowBatch = (target: GemInstance) => {
     let cur: GemInstance = { ...target };
     let gems = [...save.gems];
@@ -2936,7 +3560,11 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
     while (cur.quality === startQuality && cur.quality < GEM_QUALITY_MAX) {
       const food = gems
         .filter(
-          (g) => g.uid !== cur.uid && g.quality === cur.quality && socketOf(g.uid) < 0,
+          (g) =>
+            g.uid !== cur.uid &&
+            g.quality === cur.quality &&
+            gemCategoryOfKind(g.kindId) === gemCategoryOfKind(cur.kindId) &&
+            socketOf(g.uid) < 0,
         )
         .sort((a, b) => a.points - b.points)[0];
       if (!food) break;
@@ -2951,7 +3579,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
     setConfirmSwallowBatch(false);
     if (eaten === 0) {
       setNotice(
-        `没有可吞的${GEM_QUALITIES[target.quality]!.label}宝石了（镶在孔里的不会被批量吞噬），抽更多宝石，或先把低品质宝石吞噬升到同品质当食物。`,
+        `没有可吞的${GEM_CATEGORY_META[gemCategoryOfKind(target.kindId)].label}类${GEM_QUALITIES[target.quality]!.label}宝石了（不同分类不能互吞，镶在孔里的不会被批量吞噬），抽更多${GEM_CATEGORY_META[gemCategoryOfKind(target.kindId)].label}类宝石，或先把同类低品质宝石吞噬升到同品质当食物。`,
       );
       return;
     }
@@ -2960,7 +3588,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
     props.onChange({ ...stripSave(save), gems });
     const kind = gemKindById(target.kindId);
     setNotice(
-      `批量吞噬 ${eaten} 颗${GEM_QUALITIES[startQuality]!.label}宝石` +
+      `批量吞噬 ${eaten} 颗${GEM_CATEGORY_META[gemCategoryOfKind(target.kindId)].label}类${GEM_QUALITIES[startQuality]!.label}宝石` +
         (crits > 0 ? `，暴击 ${crits} 次` : "") +
         (direct ? "，还触发了 1% 直接升品质" : "") +
         `：${kind.name}现在是${GEM_QUALITIES[cur.quality]!.label}（${gemEffectText(cur)}）` +
@@ -3036,9 +3664,9 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
           孔只能镶同类宝石，同种宝石只能镶一颗。宝石用金币抽，8 种品质
           <b> 白→绿→蓝→紫→橙→金→红→彩虹</b>，品质越高效果越强。冷却缩减、控制时长、吸血都在宝石里，
           镶上的宝石战斗全生效，并计入总战力宝石分项（上限 {formatPower(POWER_CAPS.gems)}，15 颗彩虹正好满）。
-          升品质靠<b>吞噬同品质宝石</b>（种类不限，被吞宝石的效果不继承，只保留吞噬者自己的效果升品质）：
+          升品质靠<b>吞噬同类同品质宝石</b>（攻击/控制/生存不同分类不能互吞；被吞宝石的效果不继承，只保留吞噬者自己的效果升品质）：
           满 {GEM_POINTS_PER_QUALITY} 点升一品质，吞 1 颗 +1 点再加上被吞宝石已有的点数，10% 暴击额外 +5 点，
-          1% 直接升品质。点一颗宝石的「吞噬升级」选中它，再喂同品质宝石。
+          1% 直接升品质。点一颗宝石的「吞噬升级」选中它，再喂同类同品质宝石。
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <span>
@@ -3210,7 +3838,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
                 setConfirmFoodUid(null);
                 setConfirmSwallowBatch(false);
               }}
-              aria-label={`选中${gemKindById(selectedGem.kindId).name}宝石吞噬升级，喂同品质宝石升品质`}
+              aria-label={`选中${gemKindById(selectedGem.kindId).name}宝石吞噬升级，喂同类同品质宝石升品质`}
               className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
             >
               🌀 吞噬升级这颗
@@ -3277,7 +3905,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
                 />
               </div>
               <p className="mt-1.5 text-xs leading-snug text-[var(--dim)]">
-                吞噬同为{GEM_QUALITIES[feedGem.quality]!.label}的宝石升品质（种类不限，被吞宝石的效果不继承，
+                吞噬同为{GEM_CATEGORY_META[gemCategoryOfKind(feedGem.kindId)].label}类{GEM_QUALITIES[feedGem.quality]!.label}的宝石升品质（不同分类不能互吞，被吞宝石的效果不继承，
                 只保留{gemKindById(feedGem.kindId).name}自己的效果）：满 {GEM_POINTS_PER_QUALITY} 点升到
                 {GEM_QUALITIES[feedGem.quality + 1]!.label}（{gemEffectText({ ...feedGem, quality: feedGem.quality + 1 })}），
                 现在 {feedGem.points}/{GEM_POINTS_PER_QUALITY} 点，还差 {GEM_POINTS_PER_QUALITY - feedGem.points} 点。
@@ -3285,10 +3913,10 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
               </p>
               {foodList.length === 0 ? (
                 <p className="mt-1.5 text-xs text-[var(--dim)]">
-                  没有其他{GEM_QUALITIES[feedGem.quality]!.label}宝石可吞。抽更多宝石，
+                  没有其他{GEM_CATEGORY_META[gemCategoryOfKind(feedGem.kindId)].label}类{GEM_QUALITIES[feedGem.quality]!.label}宝石可吞（不同分类不能互吞）。抽更多{GEM_CATEGORY_META[gemCategoryOfKind(feedGem.kindId)].label}类宝石，
                   {feedGem.quality > 0
-                    ? `或先把${GEM_QUALITIES[feedGem.quality - 1]!.label}宝石吞噬升到${GEM_QUALITIES[feedGem.quality]!.label}再当食物。`
-                    : "抽到的白色宝石正好同品质。"}
+                    ? `或先把同类${GEM_QUALITIES[feedGem.quality - 1]!.label}宝石吞噬升到${GEM_QUALITIES[feedGem.quality]!.label}再当食物。`
+                    : "抽到的同类白色宝石正好能吞。"}
                 </p>
               ) : (
                 <>
@@ -3331,7 +3959,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
                       aria-label={
                         confirmSwallowBatch
                           ? `确认批量吞噬，直到升到${GEM_QUALITIES[feedGem.quality + 1]!.label}或食物吃完`
-                          : `批量吞噬同品质宝石，直到升到${GEM_QUALITIES[feedGem.quality + 1]!.label}`
+                          : `批量吞噬同类同品质宝石，直到升到${GEM_QUALITIES[feedGem.quality + 1]!.label}`
                       }
                       onClick={() =>
                         confirmSwallowBatch ? swallowBatch(feedGem) : setConfirmSwallowBatch(true)
@@ -3468,7 +4096,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
                         aria-label={
                           feeding
                             ? `取消选中${kind.name}宝石吞噬升级`
-                            : `选中${quality.label}${kind.name}宝石吞噬升级，喂同品质宝石升品质，当前 ${gem.points}/${GEM_POINTS_PER_QUALITY} 点`
+                            : `选中${quality.label}${kind.name}宝石吞噬升级，喂同类同品质宝石升品质，当前 ${gem.points}/${GEM_POINTS_PER_QUALITY} 点`
                         }
                         aria-pressed={feeding}
                         className={`flex-1 rounded-md py-1 text-[11px] font-bold transition ${
@@ -4037,24 +4665,18 @@ function RankPanel(props: {
 function DeckPanel(props: {
   save: SaveData;
   deck: number[];
-  setDeck: (d: number[]) => void;
-  onRankUp: (kind: "skill" | "normal", id: number) => boolean;
+  onToggleDeck: (id: number) => void;
+  onRankUp: (kind: "skill" | "normal", id: number, star?: number) => boolean;
 }) {
   const { save } = props;
   const [notice, setNotice] = useState("");
-  const toggle = (id: number) => {
-    if (props.deck.includes(id)) {
-      props.setDeck(props.deck.filter((d) => d !== id));
-    } else if (props.deck.length < 8) {
-      props.setDeck([...props.deck, id]);
-    }
-  };
   return (
     <section aria-label="卡牌选择与升阶" className="mt-3">
       <p className="text-sm text-[var(--dim)]">
         卡牌碎片 <b className="text-[var(--accent-2)]">🧩 {save.fragments}</b>
-        （每局结算发放，胜利更多）。碎片给卡牌升阶：一阶 → 五阶，阶位永久保存到账号存档。
-        技能卡升阶提升伤害 / 控制时长 / 范围并缩短冷却；普通卡升阶提升基础效果，战斗内的星级是在永久阶位之上的临时合成。
+        （每局结算发放，胜利更多）。碎片给卡牌升阶，阶位永久保存到账号存档：高级 / 传说卡一阶 → 五阶，
+        普通卡每个星数（1/2/3/4 星）各自 1 阶 → 100 阶、分别升阶。技能卡升阶提升伤害 / 控制时长 / 范围并缩短冷却；普通卡升阶提升基础效果
+        （5 阶是原来的 1.8 倍，之后每阶再 +3.5%，100 阶约 5.13 倍），战斗内的星级是在永久阶位之上的临时合成。
         16 张高级 / 传说卡 + 6 张普通卡的阶位全部计入总战力，不管本局带不带，升任何一张都涨战力。
       </p>
       {notice && (
@@ -4063,7 +4685,8 @@ function DeckPanel(props: {
         </p>
       )}
       <h3 className="font-display mt-4 text-base font-bold">
-        高级卡卡组（已选 {props.deck.length} / 8，点卡面带入或取消）
+        高级卡卡组（已选 {props.deck.length} / 8，点卡面带入或取消
+        {props.deck.length >= 8 ? "；卡组已满，先点已选卡取消，再选别的" : ""}）
       </h3>
       <div className="mt-2 grid grid-cols-4 gap-1 @min-[640px]:grid-cols-6 @min-[1024px]:grid-cols-8">
         {SKILL_CARDS.map((card) => {
@@ -4077,7 +4700,7 @@ function DeckPanel(props: {
                 variant="compact"
                 selected={selected}
                 ariaLabel={`${selected ? "取消选择" : "选择"}技能卡 ${card.name}`}
-                onClick={() => toggle(card.id)}
+                onClick={() => props.onToggleDeck(card.id)}
               />
               <RankUpButton
                 name={card.name}
@@ -4092,28 +4715,31 @@ function DeckPanel(props: {
           );
         })}
       </div>
-      <h3 className="font-display mt-5 text-base font-bold">普通卡成长（永久阶位）</h3>
+      <h3 className="font-display mt-5 text-base font-bold">普通卡成长（每星单独升阶 · 最高 100 阶）</h3>
       <p className="text-xs text-[var(--dim)]">
-        普通卡在战斗中由右下角倒计时随机发放（手牌上限 10 张，满了等空位），3 张同名同星会自动合成升星，最高 4 星（1 星白、2 星蓝、3 星紫、4 星金，本局临时）；这里的阶位是永久成长，换设备登录也不会丢。
+        普通卡在战斗中由右下角倒计时随机发放（手牌上限 10 张，满了等空位），3 张同名同星会自动合成升星，最高 4 星（1 星白、2 星蓝、3 星紫、4 星金，本局临时）；这里的阶位是永久成长，不同星数各自一条 1 → 100 阶、分别升阶，战斗里按手牌当前星数读对应阶位，换设备登录也不会丢。升阶消耗 4 + 当前阶位÷5 个碎片（1→2 阶 4 个，99→100 阶 23 个，升满一条约 1,346 个）；战力每条 5 阶 30,000、100 阶 60,000，6 张四星全满共 1,440,000。
       </p>
-      <div className="mt-2 grid grid-cols-5 gap-1 @min-[640px]:grid-cols-8">
-        {NORMAL_CARDS.map((card) => {
-          const rank = save.normalRanks[card.id - 1] ?? 1;
-          return (
-            <div key={card.id} className="flex flex-col gap-1">
-              <NormalCardFace card={card} star={1} rank={rank} variant="compact" />
-              <RankUpButton
-                name={card.name}
-                rank={rank}
-                cost={rank < RANK_MAX ? normalRankUpCost(rank) : null}
-                fragments={save.fragments}
-                powerGain={normalCardPower(rank + 1) - normalCardPower(rank)}
-                onRankUp={() => props.onRankUp("normal", card.id)}
-                onDone={setNotice}
-              />
-            </div>
-          );
-        })}
+      <div className="mt-2 grid grid-cols-4 gap-1 @min-[640px]:grid-cols-6 @min-[1024px]:grid-cols-8">
+        {NORMAL_CARDS.flatMap((card) =>
+          Array.from({ length: NORMAL_STAR_MAX }, (_, i) => i + 1).map((star) => {
+            const rank = normalRankOf(save.normalRanks, card.id, star);
+            return (
+              <div key={`${card.id}-${star}`} className="flex flex-col gap-1">
+                <NormalCardFace card={card} star={star} rank={rank} variant="compact" />
+                <RankUpButton
+                  name={`${card.name}${star}星`}
+                  rank={rank}
+                  maxRank={NORMAL_RANK_MAX}
+                  cost={rank < NORMAL_RANK_MAX ? normalRankUpCost(rank) : null}
+                  fragments={save.fragments}
+                  powerGain={normalCardPower(rank + 1) - normalCardPower(rank)}
+                  onRankUp={() => props.onRankUp("normal", card.id, star)}
+                  onDone={setNotice}
+                />
+              </div>
+            );
+          }),
+        )}
       </div>
     </section>
   );
@@ -4124,6 +4750,7 @@ function DeckPanel(props: {
 function AuthScreen(props: {
   onAuthed: (token: string, username: string, save: SaveData) => void;
 }) {
+  const keyboard = useGameKeyboard();
   const [mode, setMode] = useState<"login" | "register">("login");
   // Prefill the last username: after a manual logout or a truly
   // expired token, only the password needs retyping.
@@ -4136,48 +4763,93 @@ function AuthScreen(props: {
   });
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  // Refs mirror the fields: the landscape keyboard stores field
+  // configs whose closures can predate typing, so submit reads the
+  // refs (and the value the keyboard hands it), never stale state.
+  const usernameRef = useRef(username);
+  const passwordRef = useRef(password);
+  const setUsernameBoth = (v: string) => {
+    usernameRef.current = v;
+    setUsername(v);
+  };
+  const setPasswordBoth = (v: string) => {
+    passwordRef.current = v;
+    setPassword(v);
+  };
 
   const auth = useMutation({
-    mutationFn: async () => {
-      if (mode === "register") return await api.register({ username: username.trim(), password });
-      return await api.login({ username: username.trim(), password });
+    mutationFn: async (vars: { username: string; password: string }) => {
+      if (mode === "register") return await api.register(vars);
+      return await api.login(vars);
     },
     onSuccess: (data) => props.onAuthed(data.token, data.username, data.save),
     onError: (e) => setError(e.message),
   });
 
-  const submit = () => {
+  const submit = (typedPassword?: string) => {
+    const name = usernameRef.current.trim();
+    const pw = typedPassword ?? passwordRef.current;
     setError("");
-    if (username.trim().length < 2) {
+    if (name.length < 2) {
       setError("用户名至少 2 个字符");
       return;
     }
-    if (password.length < 6) {
+    if (pw.length < 6) {
       setError("密码至少 6 位");
       return;
     }
     audio.unlock();
-    auth.mutate();
+    auth.mutate({ username: name, password: pw });
+  };
+
+  const passwordConfig: GameFieldConfig = {
+    id: "auth-password",
+    label: "密码",
+    value: password,
+    placeholder: "至少 6 位",
+    maxLength:
+      mode === "register" ? FIELDS.register.password.maxLength : FIELDS.login.password.maxLength,
+    mode: "en",
+    password: true,
+    submitLabel: mode === "login" ? "登录" : "注册",
+    onChange: setPasswordBoth,
+    onSubmit: (value) => submit(value),
+  };
+  const usernameConfig: GameFieldConfig = {
+    id: "auth-username",
+    label: "用户名",
+    value: username,
+    placeholder: "2–16 个字符，可用中文",
+    maxLength:
+      mode === "register" ? FIELDS.register.username.maxLength : FIELDS.login.username.maxLength,
+    mode: "zh",
+    filter: (ch) => /^[\p{L}\p{N}_]$/u.test(ch),
+    submitLabel: "下一步",
+    onChange: setUsernameBoth,
+    onSubmit: () => keyboard.open(passwordConfig),
   };
 
   return (
     <div className="slim-scroll relative h-full overflow-y-auto bg-[var(--bg)] text-[var(--text)]">
       <CartoonSky className="absolute inset-0 h-full w-full" />
-      <main className="relative mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-4 py-6 @min-[640px]:max-w-4xl @min-[640px]:flex-row @min-[640px]:items-center @min-[640px]:gap-10">
+      {/* The login panel stays horizontal with the landscape game;
+          typing happens on the in-game landscape keyboard
+          (gameKeyboard.tsx), never the portrait system keyboard. */}
+      <main className="relative mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-4 py-3 @min-[640px]:max-w-4xl @min-[640px]:flex-row @min-[640px]:items-center @min-[640px]:gap-6">
         <div className="@min-[640px]:flex-1">
-          <h1 className="font-display text-center text-3xl font-bold tracking-wide text-white drop-shadow-lg @min-[640px]:text-left @min-[640px]:text-5xl">
+          <h1 className="whitespace-nowrap text-center font-display text-3xl font-bold tracking-wide text-white drop-shadow-lg @min-[640px]:text-left @min-[640px]:text-4xl">
             恶魔童话镇
           </h1>
           <p className="mt-1 text-center text-sm text-white/80 @min-[640px]:text-left">
             卡通童话夜 · 200 关 · 每关固定难度 · 强度逐关递增
           </p>
-          <p className="mt-3 hidden max-w-sm text-sm leading-relaxed text-white/65 @min-[640px]:block">
+          <p className="mt-2 hidden max-w-sm text-[13px] leading-snug text-white/65 @min-[640px]:block">
             精灵法师立于童话镇高塔旁的石板路上，怪物分 30 波沿路压境。用 8 张高级卡与不断发放的普通卡守住高塔，守得越久分越高、登上排行榜。
           </p>
-          <HeroElf className="mx-auto mt-2 h-44 drop-shadow-[0_6px_18px_rgba(56,189,248,0.35)] @min-[640px]:mx-0 @min-[640px]:mt-4 @min-[640px]:h-60" />
+          <HeroElf className="mx-auto mt-2 h-44 drop-shadow-[0_6px_18px_rgba(56,189,248,0.35)] @min-[640px]:mx-0 @min-[640px]:mt-2 @min-[640px]:h-[min(15rem,42cqh)]" />
         </div>
-        <div className="gothic-panel mt-6 p-5 @min-[640px]:mt-0 @min-[640px]:w-[380px] @min-[640px]:shrink-0">
-          <div className="mb-4 grid grid-cols-2 gap-1 rounded-lg bg-black/30 p-1" role="tablist" aria-label="登录或注册">
+        <div className="gothic-panel mt-4 p-4 @min-[640px]:mt-0 @min-[640px]:w-[380px] @min-[640px]:shrink-0">
+          <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-black/30 p-1" role="tablist" aria-label="登录或注册">
             {(["login", "register"] as const).map((m) => (
               <button
                 key={m}
@@ -4201,73 +4873,24 @@ function AuthScreen(props: {
               e.preventDefault();
               submit();
             }}
-            className="flex flex-col gap-3"
+            className="flex flex-col gap-2.5"
           >
-            {mode === "register" ? (
-              <>
-                <div>
-                  <label htmlFor="auth-username" className="mb-1 block text-sm text-[var(--dim)]">
-                    用户名
-                  </label>
-                  <input
-                    id="auth-username"
-                    {...FIELDS.register.username}
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    autoComplete="username"
-                    placeholder="2–16 个字符，可用中文"
-                    className="w-full rounded-lg border border-[var(--border)] bg-black/30 px-3 py-2.5 text-white placeholder:text-white/35 focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="auth-password" className="mb-1 block text-sm text-[var(--dim)]">
-                    密码
-                  </label>
-                  <input
-                    id="auth-password"
-                    {...FIELDS.register.password}
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="new-password"
-                    placeholder="至少 6 位"
-                    className="w-full rounded-lg border border-[var(--border)] bg-black/30 px-3 py-2.5 text-white placeholder:text-white/35 focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-              </>
-            ) : (
-              <>
-                <div>
-                  <label htmlFor="auth-username" className="mb-1 block text-sm text-[var(--dim)]">
-                    用户名
-                  </label>
-                  <input
-                    id="auth-username"
-                    {...FIELDS.login.username}
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    autoComplete="username"
-                    placeholder="2–16 个字符，可用中文"
-                    className="w-full rounded-lg border border-[var(--border)] bg-black/30 px-3 py-2.5 text-white placeholder:text-white/35 focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="auth-password" className="mb-1 block text-sm text-[var(--dim)]">
-                    密码
-                  </label>
-                  <input
-                    id="auth-password"
-                    {...FIELDS.login.password}
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="current-password"
-                    placeholder="至少 6 位"
-                    className="w-full rounded-lg border border-[var(--border)] bg-black/30 px-3 py-2.5 text-white placeholder:text-white/35 focus:border-[var(--accent)] focus:outline-none"
-                  />
-                </div>
-              </>
-            )}
+            <div>
+              <span className="mb-1 block text-sm text-[var(--dim)]">用户名</span>
+              <GameTextField
+                config={usernameConfig}
+                className="w-full rounded-lg border border-[var(--border)] bg-black/30 px-3 py-2 text-white"
+                placeholderClassName="text-white/35"
+              />
+            </div>
+            <div>
+              <span className="mb-1 block text-sm text-[var(--dim)]">密码</span>
+              <GameTextField
+                config={passwordConfig}
+                className="w-full rounded-lg border border-[var(--border)] bg-black/30 px-3 py-2 text-white"
+                placeholderClassName="text-white/35"
+              />
+            </div>
             {error && (
               <p role="alert" className="rounded-lg bg-red-950/70 px-3 py-2 text-sm text-red-200">
                 {error}
@@ -4276,13 +4899,13 @@ function AuthScreen(props: {
             <button
               type="submit"
               disabled={auth.isPending}
-              className="mt-1 rounded-lg bg-[var(--accent)] py-3 font-display text-base font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+              className="mt-1 rounded-lg bg-[var(--accent)] py-2.5 font-display text-base font-bold text-white transition hover:brightness-110 disabled:opacity-50"
             >
               {auth.isPending ? "请稍候…" : mode === "login" ? "登录并读取云端存档" : "注册并开始守塔"}
             </button>
           </form>
-          <p className="mt-3 text-center text-xs leading-relaxed text-[var(--dim)]">
-            账号与存档保存在服务器上，换设备登录同一账号即可继续。密码经加盐哈希存储，不会明文保存。登录一次后本机会记住登录信息，下次点开自动登录，不用重登。
+          <p className="mt-2 text-center text-[11px] leading-snug text-[var(--dim)]">
+            账号与存档保存在服务器上，换设备登录同一账号即可继续；密码加盐哈希存储。登录一次后自动记住，不用重登。
           </p>
         </div>
       </main>
@@ -4296,7 +4919,7 @@ function DeckScreen(props: {
   level: LevelDef;
   progress: SaveData["progress"];
   deck: number[];
-  setDeck: (d: number[]) => void;
+  onToggleDeck: (id: number) => void;
   weapon: ReturnType<typeof weaponById>;
   towerMax: number;
   skillRanks: number[];
@@ -4317,13 +4940,7 @@ function DeckScreen(props: {
   const myWaves = wavesAt(props.progress, level.id);
   const myCleared = myWaves >= WAVES_PER_LEVEL;
 
-  const toggle = (id: number) => {
-    if (props.deck.includes(id)) {
-      props.setDeck(props.deck.filter((d) => d !== id));
-    } else if (props.deck.length < 8) {
-      props.setDeck([...props.deck, id]);
-    }
-  };
+
 
   return (
     <div className="flex min-h-0 flex-1 flex-col @min-[640px]:flex-row">
@@ -4453,7 +5070,7 @@ function DeckScreen(props: {
                   variant="compact"
                   selected={selected}
                   ariaLabel={`${selected ? "取消选择" : "选择"}技能卡 ${card.name}`}
-                  onClick={() => toggle(card.id)}
+                  onClick={() => props.onToggleDeck(card.id)}
                 />
                 <RankUpButton
                   name={card.name}
@@ -4666,7 +5283,7 @@ function CodexPanel(props: { save: SaveData }) {
         </p>
         <div className="mt-2 grid grid-cols-1 gap-2 @min-[640px]:grid-cols-2 @min-[1024px]:grid-cols-3">
           {NORMAL_CARDS.map((c) => {
-            const rank = save.normalRanks[c.id - 1] ?? 1;
+            const rank = normalRankOf(save.normalRanks, c.id, 1);
             return (
               <div key={c.id} className="gothic-panel p-3">
                 <div className="flex items-center gap-2">
@@ -4674,10 +5291,16 @@ function CodexPanel(props: { save: SaveData }) {
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                       <span className="font-bold">{c.icon} {c.name}</span>
-                      <RankPips rank={rank} />
+                      <RankPips rank={rank} max={NORMAL_RANK_MAX} />
                     </div>
                     <div className="text-[11px] text-[var(--dim)]">
-                      普通卡 · {TARGET_LABEL[c.target]} · 永久{RANK_NAMES[rank - 1]}
+                      普通卡 · {TARGET_LABEL[c.target]} · 每星单独升阶（最高 {NORMAL_RANK_MAX} 阶）
+                    </div>
+                    <div className="text-[11px] text-[var(--dim)]">
+                      永久阶位：
+                      {Array.from({ length: NORMAL_STAR_MAX }, (_, i) => i + 1)
+                        .map((star) => `${star}星${normalRankLabel(normalRankOf(save.normalRanks, c.id, star))}`)
+                        .join(" · ")}
                     </div>
                     <div className="text-[11px] text-sky-200/90">{normalStatLine(c.id, 1, rank)}</div>
                   </div>
@@ -4777,6 +5400,8 @@ function ResultScreen(props: {
   result: ResultInfo;
   onReplay: () => void;
   onNextLevel: (() => void) | null;
+  onDungeonAgain: (() => void) | null;
+  onChallengeAgain: (() => void) | null;
   onHall: () => void;
 }) {
   const r = props.result;
@@ -4787,18 +5412,26 @@ function ResultScreen(props: {
       <div className="flex w-full flex-col items-center @min-[640px]:w-1/2 @min-[640px]:items-start">
         <div className="text-5xl">{r.won ? "🏆" : r.timedOut ? "⏰" : "💀"}</div>
         <h2 className="font-display mt-3 text-3xl font-bold">
-          {r.dungeon
+          {r.challenge
             ? r.won
-              ? "每日副本 · 通关"
-              : "每日副本 · 结算"
-            : r.won
-              ? "守塔成功 · 通关"
-              : r.timedOut
-                ? "超时失败"
-                : "高塔陷落"}
+              ? "世界挑战 · 通关"
+              : "世界挑战 · 结算"
+            : r.dungeon
+              ? r.won
+                ? "每日副本 · 通关"
+                : "每日副本 · 结算"
+              : r.won
+                ? "守塔成功 · 通关"
+                : r.timedOut
+                  ? "超时失败"
+                  : "高塔陷落"}
         </h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          {r.dungeon ? `每日副本（按${r.level.name}强度）· 今天的副本已完成，明天再来` : `${r.level.name} · ${r.level.chapter} · ${diff.label}难度`}
+          {r.challenge
+            ? `世界挑战（按${r.level.name}强度，怪物更硬）· ${r.challengeRunsLeft && r.challengeRunsLeft > 0 ? `今天还剩 ${r.challengeRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
+            : r.dungeon
+              ? `每日副本（按${r.level.name}强度）· ${r.dungeonRunsLeft && r.dungeonRunsLeft > 0 ? `今天还剩 ${r.dungeonRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
+              : `${r.level.name} · ${r.level.chapter} · ${diff.label}难度`}
         </p>
         <div className="mt-3 text-xl font-bold text-sky-200" aria-label={`守住 ${r.wavesCleared} / ${r.totalWaves} 波`}>
           🌊 守住 {r.wavesCleared} / {r.totalWaves} 波
@@ -4808,7 +5441,7 @@ function ResultScreen(props: {
           <div>
             击杀金币：<b className="text-[var(--accent-2)]">🪙 +{r.coinsEarned}</b>
           </div>
-          {!r.dungeon && (
+          {!r.dungeon && !r.challenge && (
             <>
               <div>
                 {r.won ? "通关奖励" : `失败奖励（守住 ${r.wavesCleared}/${r.totalWaves} 波，按波数比例）`}：
@@ -4825,26 +5458,106 @@ function ResultScreen(props: {
               </div>
             </>
           )}
+          {!r.challenge && (
           <div>
             宠物币：<b className="text-[var(--accent-2)]">🐾 +{r.petCoinsGained}</b>
             <span className="text-[var(--dim)]">
               （{r.dungeon ? `每日副本奖励${r.bossKills > 0 ? ` + 击杀 Boss ${r.bossKills} 只` : ""}` : `通关结算${r.bossKills > 0 ? ` + 击杀 Boss ${r.bossKills} 只 ×${PET_COIN_BOSS_KILL}` : ""}`}，去宠物商店买宠物吞噬升境界）
             </span>
           </div>
-          {!r.won && !r.dungeon && (
+          )}
+          {r.challenge && (
+            <div>
+              <div>
+                挑战奖励衣服：
+                {r.challengeDrop ? (
+                  <b style={{ color: CLOTHING_LEVEL_COLORS[r.challengeDrop.level - 1] }}>
+                    {" "}
+                    {clothingSlotById(r.challengeDrop.slot).icon}{" "}
+                    {clothingPieceName(r.challengeDrop)}（{clothingSlotById(r.challengeDrop.slot).name} ·{" "}
+                    {r.challengeDrop.level} 级 · {clothingEffectText(r.challengeDrop)}）
+                  </b>
+                ) : (
+                  <b className="text-[var(--accent-2)]"> 本次没掉</b>
+                )}
+              </div>
+              <div className="text-[var(--dim)]">
+                通关必掉 1 件（等级概率 1级 {CHALLENGE_DROP_WEIGHTS[0]}% / 2级 {CHALLENGE_DROP_WEIGHTS[1]}% /
+                3级 {CHALLENGE_DROP_WEIGHTS[2]}% / 4级 {CHALLENGE_DROP_WEIGHTS[3]}% / 5级{" "}
+                {CHALLENGE_DROP_WEIGHTS[4]}%），失败守满 {CHALLENGE_LOSS_MIN_WAVES} 波掉 1 件 1-2
+                级。掉的衣服已进衣柜，空位或更强会自动穿上。
+              </div>
+              {(r.challengeOverflowCoins ?? 0) > 0 && (
+                <div className="text-[var(--dim)]">
+                  衣柜已满（上限 {CLOTHING_INVENTORY_MAX} 件），掉落已自动分解为 🪙 +
+                  {r.challengeOverflowCoins} 金币。
+                </div>
+              )}
+            </div>
+          )}
+          {r.dungeon && (
+            <div>
+              <div>
+                掉落宠物：<b className="text-[var(--accent-2)]">🐾 {r.dungeonDrops?.length ?? 0} 只</b>
+                <span className="text-[var(--dim)]">
+                  （通关掉 {PET_DUNGEON_DROPS_PER_RUN} 只高境界宠物，失败按守住波数比例；去宠物页吞噬同境界宠物升境界，满 10 点升一境）
+                </span>
+              </div>
+              {(r.dungeonDrops?.length ?? 0) > 0 && (
+                <ul
+                  className="mt-1.5 grid grid-cols-4 gap-1.5"
+                  aria-label={`本次副本掉落 ${r.dungeonDrops!.length} 只宠物`}
+                >
+                  {[...r.dungeonDrops!]
+                    .sort((a, b) => b.realm - a.realm)
+                    .map((pet) => {
+                      const species = petSpeciesById(pet.speciesId);
+                      return (
+                        <li
+                          key={pet.uid}
+                          className="flex flex-col items-center gap-0.5 rounded-lg bg-black/25 px-1 py-1.5 text-center"
+                        >
+                          <PetPortrait speciesId={species.id} className="h-10 w-10" />
+                          <span
+                            className="rounded px-1 py-px text-[10px] font-bold leading-tight text-[#241133]"
+                            style={{ background: PET_REALM_COLORS[pet.realm] }}
+                          >
+                            {PET_REALMS[pet.realm]}
+                          </span>
+                          <span className="text-[11px] leading-tight">
+                            {species.name}
+                            <span style={{ color: PET_QUALITY_META[species.quality].color }}>
+                              {" "}
+                              {species.quality}
+                            </span>
+                          </span>
+                        </li>
+                      );
+                    })}
+                </ul>
+              )}
+              {(r.dungeonOverflowCoins ?? 0) > 0 && (
+                <div className="text-[var(--dim)]">
+                  宠物栏已满（上限 {PET_INVENTORY_MAX} 只），装不下的掉落已自动分解为 🐾 +
+                  {r.dungeonOverflowCoins} 宠物币。
+                </div>
+              )}
+            </div>
+          )}
+          {!r.won && !r.dungeon && !r.challenge && (
             <div className="text-[var(--dim)]">
               通关全给：🪙 +{fullCoinReward(r.level.id)} · 🧩 +{fullFragmentReward(r.level.id)} · 🔮 +
               {fullCrystalBallReward(r.level.id)} · 🐾 +{fullPetCoinReward(r.level.id)}
               （不含抽奖加成）。记录波数以最早没打死的那波为准。
             </div>
           )}
-          {!r.dungeon && (
+          {!r.dungeon && !r.challenge && (
             <div>
               排行榜分数：<b className="text-[var(--accent-2)]">+{r.scoreGained}</b>
               {r.scoreGained === 0 && "（本关最佳波数没有超过历史记录）"}
             </div>
           )}
-          {!r.won && !r.dungeon && (
+          {!r.won && !r.dungeon && !r.challenge && (
             <div className="text-[var(--dim)]">
               {r.timedOut
                 ? "本关限时用完了。提高输出、少拖波次：波次倒计时结束下一波直接出发，堆怪只会更难清。"
@@ -4863,13 +5576,33 @@ function ResultScreen(props: {
             进入第 {r.level.id + 1} 关
           </button>
         )}
-        {!r.dungeon && (
+        {!r.dungeon && !r.challenge && (
           <button
             type="button"
             onClick={props.onReplay}
             className="w-full rounded-xl bg-[var(--surface-2)] py-3 font-display text-base font-bold text-white transition hover:brightness-110"
           >
             再来一局（调整卡组）
+          </button>
+        )}
+        {r.challenge && props.onChallengeAgain && (r.challengeRunsLeft ?? 0) > 0 && (
+          <button
+            type="button"
+            onClick={props.onChallengeAgain}
+            aria-label={`再进世界挑战，今天还剩 ${r.challengeRunsLeft} 次`}
+            className="w-full rounded-xl bg-[var(--accent)] py-3 font-display text-base font-bold text-white transition hover:brightness-110"
+          >
+            再战世界挑战（今日还剩 {r.challengeRunsLeft} 次）
+          </button>
+        )}
+        {r.dungeon && props.onDungeonAgain && (r.dungeonRunsLeft ?? 0) > 0 && (
+          <button
+            type="button"
+            onClick={props.onDungeonAgain}
+            aria-label={`再进每日副本，今天还剩 ${r.dungeonRunsLeft} 次`}
+            className="w-full rounded-xl bg-[var(--accent)] py-3 font-display text-base font-bold text-white transition hover:brightness-110"
+          >
+            再进副本（今日还剩 {r.dungeonRunsLeft} 次）
           </button>
         )}
         <button
