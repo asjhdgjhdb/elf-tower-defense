@@ -20,22 +20,22 @@
   --text-4xl--line-height: 40px;
   --text-5xl: 48px;
   --text-5xl--line-height: 52px;
-  --font-display: "Songti SC", "STSong", "Noto Serif SC", SimSun, serif;
+  --font-display: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 }
 
 :root {
   color-scheme: dark;
-  --bg: #0b0e1e;
-  --surface: #171b2e;
-  --surface-2: #1f2440;
-  --text: #eceaf6;
-  --dim: #a7a9c4;
-  --border: #343a5e;
-  --accent: #7c5cd6;
-  --accent-2: #e8c476;
-  --danger: #e0604f;
+  --bg: #2c2470;
+  --surface: #3b2d8f;
+  --surface-2: #4a3aa8;
+  --text: #fff8e6;
+  --dim: #cfc6f5;
+  --border: #241133;
+  --accent: #ff5d8f;
+  --accent-2: #ffd23f;
+  --danger: #fa5252;
   --on-accent: #ffffff;
-  --radius: 12px;
+  --radius: 16px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
   --space-muted: var(--dim);
@@ -46,15 +46,15 @@
 @media (prefers-color-scheme: light) {
   :root {
     color-scheme: dark;
-    --bg: #0b0e1e;
-    --surface: #171b2e;
-    --surface-2: #1f2440;
-    --text: #eceaf6;
-    --dim: #a7a9c4;
-    --border: #343a5e;
-    --accent: #7c5cd6;
-    --accent-2: #e8c476;
-    --danger: #e0604f;
+    --bg: #2c2470;
+    --surface: #3b2d8f;
+    --surface-2: #4a3aa8;
+    --text: #fff8e6;
+    --dim: #cfc6f5;
+    --border: #241133;
+    --accent: #ff5d8f;
+    --accent-2: #ffd23f;
+    --danger: #fa5252;
     --on-accent: #ffffff;
   }
 }
@@ -70,14 +70,50 @@
 
 .font-display {
   font-family: var(--font-display);
+  font-weight: 900;
+  letter-spacing: 0.01em;
 }
 
-/* Gothic panel: stone-like surface with a thin gold inner line. */
+/* ---- Moonlight-crystal HUD chrome (Battle.tsx) ----
+   Translucent deep-blue crystal: a bright top facet line, an
+   inner blue glow and gem-cut corners, so the battle HUD plaques,
+   the bottom card zones and the draw pile read as one cut-crystal
+   instrument panel. Defined in the components layer so Tailwind
+   utilities on the same element (e.g. the low-HP red plaque) still
+   win when they must. */
+@layer components {
+  /* B 卡通夸张风：平涂大色块 + 深紫黑粗描边 + 硬阴影（类名保留） */
+  .crystal-panel {
+    background: rgba(59, 45, 143, 0.92);
+    border: 3px solid #241133;
+    border-radius: 14px;
+    box-shadow: 0 4px 0 #241133;
+  }
+  .crystal-cut {
+    border-radius: 14px;
+  }
+  .crystal-btn {
+    background: #4a3aa8;
+    border: 3px solid #241133;
+    border-radius: 14px;
+    box-shadow: 0 3px 0 #241133;
+  }
+  .crystal-btn:active {
+    transform: translateY(2px);
+    box-shadow: 0 1px 0 #241133;
+  }
+}
+
+/* B 卡通夸张风面板：平涂紫 + 粗描边 + 硬阴影（类名保留作回退）。 */
 .gothic-panel {
-  background: linear-gradient(180deg, var(--surface-2), var(--surface));
-  border: 1px solid var(--border);
+  background: var(--surface);
+  border: 3px solid #241133;
   border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px rgba(232, 196, 118, 0.08), 0 6px 18px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 4px 0 #241133;
+}
+button.gothic-panel:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 #241133;
 }
 
 .card-tier-legendary {
@@ -95,6 +131,29 @@
 
 @media (prefers-reduced-motion: reduce) {
   .armed-glow { animation: none; }
+}
+
+/* 战力涨幅动画：升阶成功时「+X 战力」从升阶按钮上方飘起淡出；
+   首页总战力数字变化时跳一下（key 变化重播）。 */
+@keyframes power-gain-float {
+  0% { opacity: 0; transform: translate(-50%, 4px) scale(0.85); }
+  18% { opacity: 1; transform: translate(-50%, -4px) scale(1.12); }
+  100% { opacity: 0; transform: translate(-50%, -34px) scale(1); }
+}
+.power-gain-float {
+  animation: power-gain-float 1.4s ease-out forwards;
+}
+@keyframes power-pop {
+  0% { transform: scale(1.28); }
+  100% { transform: scale(1); }
+}
+.power-pop {
+  display: inline-block;
+  transform-origin: left center;
+  animation: power-pop 0.45s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .power-gain-float, .power-pop { animation: none; }
 }
 
 /* Low-HP warning pulse for the battle shield plaque (Battle.tsx). */
@@ -168,8 +227,8 @@
 /* Staff orb at ~20.5% x / ~10.5% y of the portrait (see HeroElf.tsx). */
 .hero-orb-halo {
   position: absolute;
-  left: 20.5%;
-  top: 10.5%;
+  left: 65%;
+  top: 14%;
   width: 38%;
   aspect-ratio: 1;
   border-radius: 9999px;
@@ -181,8 +240,8 @@
 }
 .hero-orb-core {
   position: absolute;
-  left: 20.5%;
-  top: 10.5%;
+  left: 65%;
+  top: 14%;
   width: 17%;
   aspect-ratio: 1;
   border-radius: 9999px;
@@ -309,4 +368,17 @@
   .hero-orb-core { opacity: 0.6; transform: translate(-50%, -50%); }
   .hero-twinkle { opacity: 0.5; }
   .hero-mote { opacity: 0.35; }
+}
+
+/* 抽奖结果逐张翻出：品质色边框 + 弹跳入场（App.tsx LotteryPanel）。 */
+@keyframes lottery-pop {
+  0% { opacity: 0; transform: translateY(10px) scale(0.8) rotate(-2deg); }
+  60% { opacity: 1; transform: translateY(-3px) scale(1.06) rotate(1deg); }
+  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+}
+.lottery-pop {
+  animation: lottery-pop 0.45s cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .lottery-pop { animation: none; }
 }

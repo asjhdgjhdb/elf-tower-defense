@@ -8,53 +8,134 @@
 // attacks by blending to a registered casting frame in which only
 // her staff arm moves — her body never leans or shifts.
 
-import { H, ROAD_Y, TOWER_X, W, type BattleState, type DemonGear, type Effect, type Monster } from "./engine";
+import {
+ARROWRAIN_DUR,
+FX_SCALE,
+BATTLE_VIEW_H,
+BATTLE_VIEW_W,
+BATTLE_VIEW_X,
+BATTLE_VIEW_Y,
+DRAGON_CIRCLE_PERIOD,
+DRAGON_CIRCLE_RX,
+DRAGON_CIRCLE_RY,
+DRAGON_CIRCLE_X,
+DRAGON_CIRCLE_Y,
+DRAGON_DUR,
+DRAGON_ENTRANCE_T,
+DRAGON_HEAD_X,
+DRAGON_HEAD_Y,
+DRAGON_IGNITE_T,
+DRAGON_PUSH_T,
+DRAGON_SWOOP_T,
+DRAGON_SWEEP_A0,
+DRAGON_SWEEP_A1,
+DRAGON_SWEEP_T,
+dragonFlameLength,
+ARROWRAIN_FIRST_LAUNCH_T,
+ARROWRAIN_FLIGHT_T,
+ARROWRAIN_INTERVAL_T,
+PIERCE_DRAW_T,
+PIERCE_NOCK_FWD,
+PIERCE_PULL,
+PIERCE_STAGGER_T,
+PIERCE_TRAVEL_T,
+pierceLaunchT,
+DOOM_CHARGE_T,
+DOOM_DUR,
+DOOM_TRAVEL_T,
+FIREBALL_FLY_T,
+FIREBALL_LAUNCH_T,
+METEOR_FALLS,
+METEOR_IMPACT_XS,
+ROAD_Y,
+TOWER_X,
+PET_X,
+PET_Y,
+W,
+type BattleState,
+type DemonGear,
+type Effect,
+type Monster,
+} from "./engine";
 import {
 BAT_DOWN_URL,
 ELF_SIDE_CAST_URL,
 ELF_SIDE_URL,
 SPRITE_URLS,
-TERRACE_URL,
 THROWER_THROW_URL,
 TOWER_TALL_URL,
-TOWER_TERRACE_URL,
 WALK_FRAME_B,
 } from "./sprites";
 import { FX_URLS } from "./fxSprites";
+import { drawDragonRig } from "./dragonRig";
+import { cachedImage } from "./imgQueue";
+import {
+drawGeminiEffect,
+drawGeminiZone,
+} from "./geminiFx";
+import { drawFlowingWaveSprite, drawLegendaryDimming, drawStretchedChain } from "./fxFlow";
+import {
+drawFlameEruption,
+drawFlameJet,
+drawFlamePlume,
+drawTrueFlameBall,
+drawTrueFlameBlast,
+drawTrueFlameWake,
+drawTrueMeteorFall,
+} from "./flameFx";
+import { drawNormalEffect, drawNormalTornadoes, drawNormalZone } from "./normalFx";
+import { REACTION_ELEMENT_META } from "./gameData";
+import {
+  drawCartoonBackground,
+  drawCartoonDemon,
+  drawCartoonDragon,
+  drawCartoonEffect,
+  drawCartoonElf,
+  drawCartoonMonster,
+  drawCartoonMonsterPortrait,
+  drawCartoonPet,
+  drawCartoonProjectile,
+  drawCartoonRoots,
+  drawCartoonTower,
+  drawCartoonVineFront,
+  drawCartoonZone,
+} from "./cartoon";
+// 改风格前旧绘制（路面/藤笼前层/根须/恶魔齿轮贴图版）保留作回退，
+// 当前由 cartoon.ts 接管，不再调用。
+void drawVineCageFront;
+void rr;
+void flameProfile;
+void drawMonsterRoots;
+void drawDemonGears;
 
-const imgCache = new Map<string, HTMLImageElement>();
 
+// All battle imagery shares the global load queue cache
+// (imgQueue.ts). Nothing loads at module import any more: the old
+// warm-everything-on-load loop fetched ~9 MB of monster/tower
+// sprites (including two terrace paintings nothing draws) on the
+// LOGIN screen, competing with the hero art — a main reason entry
+// kept getting slower and pieces went missing (2026-12-15).
 function spriteImage(url: string): HTMLImageElement {
-  let img = imgCache.get(url);
-  if (!img) {
-    img = new Image();
-    img.src = url;
-    imgCache.set(url, img);
-  }
-  return img;
+  return cachedImage(url);
 }
 
 function imgReady(img: HTMLImageElement): boolean {
   return img.complete && img.naturalWidth > 0;
 }
 
-// Warm the cache for every battle sprite as soon as this module loads
-// (the app bundle pulls it in with the first screen), so the elf, the
-// tower and the monsters never pop in mid-battle while their PNGs are
-// still downloading or decoding.
-for (const url of [
-  TERRACE_URL,
-  TOWER_TERRACE_URL,
-  TOWER_TALL_URL,
-  ELF_SIDE_URL,
-  ELF_SIDE_CAST_URL,
-  BAT_DOWN_URL,
-  THROWER_THROW_URL,
-  ...Object.values(SPRITE_URLS),
-  ...Object.values(WALK_FRAME_B),
-  ...Object.values(FX_URLS),
-]) {
-  spriteImage(url);
+/**
+ * Load the always-on battle sprites at core priority: tower, the
+ * elf pair, and ONLY the monster types this fight actually spawns
+ * (plus their walk/flap/throw frames). Battle.tsx calls this on
+ * entry and gates the fight on it together with the deck effects,
+ * so the field is complete when the fight starts without dragging
+ * the whole monster roster into every level.
+ */
+export function warmBattleSprites(monsterTypes: string[]): Promise<void> {
+  // B 卡通夸张风（2026-12-17）：高塔/主角/怪物全部代码绘制，
+  // 没有贴图需要预载，开战即完整。
+  void monsterTypes;
+  return Promise.resolve();
 }
 
 // ---------- card VFX sprites (see ./fxSprites.ts) ----------
@@ -86,6 +167,11 @@ function fxSprite(
   if (!url) return false;
   const img = spriteImage(url);
   if (!imgReady(img)) return false;
+  // FX_SCALE (engine.ts): card-effect subjects grow about their
+  // anchor to keep their tuned on-screen size at the widened
+  // camera. Span-derived widths (fxBolt) divide it back out.
+  w = w * FX_SCALE;
+  h = h * FX_SCALE;
   g.save();
   g.globalAlpha = Math.min(1, Math.max(0, alpha));
   if (comp) g.globalCompositeOperation = comp;
@@ -108,20 +194,23 @@ function fxSpriteB(
   alpha: number,
   rot = 0,
 ): boolean {
-  return fxSprite(g, name, cx, bottomY - h / 2, w, h, alpha, rot);
+  return fxSprite(g, name, cx, bottomY - (h * FX_SCALE) / 2, w, h, alpha, rot);
 }
 
 // A soft radial glow disc in a card's element colour, used under the
 // sprite as light spill on the road.
-function fxGlow(g: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number) {
-  const grad = g.createRadialGradient(x, y, 1, x, y, r);
+function fxGlow(g: CanvasRenderingContext2D, x: number, y: number, r: number, color: string, alpha: number, squash = 1) {
+  r = r * FX_SCALE;
+  g.save();
+  g.translate(x, y);
+  g.scale(1, squash);
+  const grad = g.createRadialGradient(0, 0, 1, 0, 0, r);
   grad.addColorStop(0, color);
   grad.addColorStop(1, color.length === 7 && color.startsWith("#") ? color + "00" : color);
-  g.save();
   g.globalAlpha = alpha;
   g.fillStyle = grad;
   g.beginPath();
-  g.arc(x, y, r, 0, Math.PI * 2);
+  g.arc(0, 0, r, 0, Math.PI * 2);
   g.fill();
   g.restore();
 }
@@ -170,6 +259,7 @@ function fxGather(
   squash = 0.5,
 ) {
   if (p <= 0 || p >= 1) return;
+  r = r * FX_SCALE;
   g.save();
   g.fillStyle = color;
   for (let i = 0; i < count; i++) {
@@ -183,7 +273,7 @@ function fxGather(
     const a = Math.sin(lp * Math.PI) * (0.35 + 0.65 * p);
     g.globalAlpha = a * 0.9;
     g.beginPath();
-    g.arc(px, py, (2.6 - lp * 1.5) * (0.7 + fxHash(sd + 2) * 0.6), 0, Math.PI * 2);
+    g.arc(px, py, (2.6 - lp * 1.5) * FX_SCALE * (0.7 + fxHash(sd + 2) * 0.6), 0, Math.PI * 2);
     g.fill();
   }
   g.restore();
@@ -206,6 +296,8 @@ function fxShards(
   size = 3.4,
 ) {
   if (p <= 0 || p >= 1) return;
+  power = power * FX_SCALE;
+  size = size * FX_SCALE;
   const T = 0.62; // shard flight time in the same units as p's span
   const t = p * T;
   g.save();
@@ -215,7 +307,7 @@ function fxShards(
     const ang = fxHash(sd) * Math.PI * 2 - up * Math.PI * (0.4 + fxHash(sd + 1) * 0.6);
     const spd = power * (0.35 + fxHash(sd + 2) * 0.85);
     const sx = x + Math.cos(ang) * spd * t;
-    const sy = y + Math.sin(ang) * spd * t + 300 * t * t;
+    const sy = y + Math.sin(ang) * spd * t + 300 * FX_SCALE * t * t;
     const rot = ang + t * (6 + fxHash(sd + 3) * 9) * (fxHash(sd + 4) > 0.5 ? 1 : -1);
     const sz = size * (0.6 + fxHash(sd + 5) * 0.8) * (1 - p * 0.45);
     g.globalAlpha = (1 - p * p) * 0.95;
@@ -249,16 +341,18 @@ function fxAsh(
   rise = 46,
 ) {
   if (p <= 0 || p >= 1) return;
+  r = r * FX_SCALE;
+  rise = rise * FX_SCALE;
   g.save();
   g.fillStyle = color;
   for (let i = 0; i < count; i++) {
     const sd = seed + i * 6.53;
     const lp = (p + fxHash(sd + 3) * 0.4) % 1;
-    const px = x + (fxHash(sd) - 0.5) * r * 1.8 + Math.sin(lp * 5 + sd) * 8 * lp;
+    const px = x + (fxHash(sd) - 0.5) * r * 1.8 + Math.sin(lp * 5 + sd) * 8 * FX_SCALE * lp;
     const py = y - lp * rise * (0.6 + fxHash(sd + 1) * 0.7);
     g.globalAlpha = (1 - lp) * 0.65 * Math.min(1, p * 5);
     g.beginPath();
-    g.arc(px, py, 1.1 + fxHash(sd + 2) * 1.8 + lp * 1.2, 0, Math.PI * 2);
+    g.arc(px, py, (1.1 + fxHash(sd + 2) * 1.8 + lp * 1.2) * FX_SCALE, 0, Math.PI * 2);
     g.fill();
   }
   g.restore();
@@ -276,13 +370,15 @@ function fxImpactRing(
   width = 3,
 ) {
   if (p <= 0 || p >= 1) return;
+  r = r * FX_SCALE;
+  width = width * FX_SCALE;
   const e = 1 - (1 - p) * (1 - p);
   g.save();
   g.globalAlpha = (1 - p) * 0.85;
   g.strokeStyle = color;
   g.lineWidth = Math.max(0.6, width * (1 - p * 0.7));
   g.beginPath();
-  g.ellipse(x, y, r * e, r * e * 0.32, 0, 0, Math.PI * 2);
+  g.ellipse(x, y, r * e, r * e * 0.18, 0, 0, Math.PI * 2);
   g.stroke();
   g.restore();
 }
@@ -307,6 +403,8 @@ function fxGrowB(
   if (!url) return false;
   const img = spriteImage(url);
   if (!imgReady(img)) return false;
+  w = w * FX_SCALE;
+  h = h * FX_SCALE;
   const gr = Math.min(1, Math.max(0.03, grow));
   g.save();
   g.globalAlpha = Math.min(1, Math.max(0, alpha));
@@ -320,34 +418,148 @@ function fxGrowB(
   return true;
 }
 
-// Looping flame tongues: small copies of the selected explosion
-// artwork that stretch upward, flicker and die above (x, y), each on
-// its own phase — a burn reads as living, rising fire for its whole
-// life instead of one frozen blast picture.
-function fxFlames(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number, count = 8) {
-  if (!fxReady("explosion")) return;
-  for (let i = 0; i < count; i++) {
-    const seed = x * 0.37 + i * 13.7;
-    const ph = (now / (640 + fxHash(seed) * 380) + fxHash(seed + 5)) % 1;
-    const tx = x + (fxHash(seed + 1) - 0.5) * r * 1.45;
-    const wdt = r * (0.36 + fxHash(seed + 2) * 0.2) * (1 - ph * 0.4);
-    const flick = 0.6 + 0.4 * Math.abs(Math.sin(now / 55 + i * 2.4));
-    fxSprite(g, "explosion", tx, y - 4 - ph * r * 0.8, wdt, wdt * (1.1 + ph * 0.85), alpha * (1 - ph) * flick, Math.sin(now / 140 + i) * 0.07, "lighter");
+// 月光藤蔓 foreground cage (user 2026-12-14): the vines must COVER
+// the monster they wrap, with the monster still visible through the
+// gaps between strands — never a solid block hiding it. The raw
+// vinecage artwork cannot do that on its own: measured on the PNG,
+// its centre is ~100% opaque (the pale glow fills every gap), so
+// drawing it over a monster would erase the monster. This builds a
+// luminance-keyed copy once: only the brightest vine strands
+// survive. The key threshold eases toward the top of the cage
+// (140 at the crown → 170 at the base, ramp to 225): the upper
+// vines are thinner and dimmer in the artwork, and at a flat
+// 170→230 key a flyer caught up there had only ~17% of its pixels
+// under a front strand — the cage read as behind it, not around
+// it. Measured with the gradient key (+ the mirrored upper pass in
+// drawVineCageFront when a flyer is inside), a banshee/bat in the
+// cage has roughly a third of its pixels under a strand and the
+// rest clear through the gaps; a ground skeleton at cage centre
+// stays majority-visible the same way. The glow between strands
+// keys out to transparent, and the bright
+// burst in the lower third is faded down so it cannot plaster over
+// the monster's feet. The keyed copy is drawn OVER the monsters (see
+// drawVineCageFront); the full artwork stays behind them, dimmed,
+// as the cage's back wall.
+let vineCageFrontCache: HTMLCanvasElement | null = null;
+function vineCageFrontSprite(): HTMLCanvasElement | null {
+  if (vineCageFrontCache) return vineCageFrontCache;
+  const url = FX_URLS["vinecage"];
+  if (!url) return null;
+  const img = spriteImage(url);
+  if (!imgReady(img)) return null;
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const cg = c.getContext("2d");
+  if (!cg) return null;
+  cg.drawImage(img, 0, 0);
+  const data = cg.getImageData(0, 0, c.width, c.height);
+  const px = data.data;
+  for (let y = 0; y < c.height; y++) {
+    // fade the ground burst (lower 30%, where the monster stands)
+    // down to 25% so the front layer never forms a solid slab over
+    // the monster's legs
+    const baseFade = y > c.height * 0.7 ? 1 - 0.75 * ((y / c.height - 0.7) / 0.3) : 1;
+    // key threshold: 140 at the crown easing to 170 at the base, so
+    // the thinner upper vines survive to wrap flyers (see above)
+    const keyLo = 140 + 30 * (y / c.height);
+    for (let x = 0; x < c.width; x++) {
+      const i = (y * c.width + x) * 4;
+      const lum = 0.2126 * (px[i] ?? 0) + 0.7152 * (px[i + 1] ?? 0) + 0.0722 * (px[i + 2] ?? 0);
+      const key = Math.min(1, Math.max(0, (lum - keyLo) / (225 - keyLo)));
+      px[i + 3] = (px[i + 3] ?? 0) * Math.pow(key, 1.3) * baseFade;
+    }
   }
+  cg.putImageData(data, 0, 0);
+  vineCageFrontCache = c;
+  return c;
+}
+
+// 世界树根须 keyed root artwork (user 2026-12-14: 特效重叠，删重叠
+// 层，只留逐怪根须捆绑一层）. The binding is ONE layer per monster —
+// the roots artwork itself, nothing drawn over or under it: the
+// code-drawn coiling strands / leaves / dirt clods / life-light dot
+// that used to ride on top of the sprite (the same 贴图+代码双层 the
+// user had removed from 月光藤蔓/圣光锁链/奥术箭雨） are gone. The raw
+// artwork cannot be that single layer as-is: measured on the PNG its
+// centre is ~88% opaque (green-gold glow fills every gap between
+// roots), so drawn over a monster it would bury it. This builds a
+// keyed copy once: warm bark and the gold runes on the roots keep
+// their alpha, dark bark keeps its alpha, and the saturated
+// green/gold GLOW between the strands is faded out — the roots cross
+// in front of the body and the monster shows through the gaps.
+// (Offline check at game geometry: centre mean alpha ~0.55, about
+// half the centre pixels under a strand, the rest clear.)
+let rootsKeyedCache: HTMLCanvasElement | null = null;
+function rootsKeyedSprite(): HTMLCanvasElement | null {
+  if (rootsKeyedCache) return rootsKeyedCache;
+  const url = FX_URLS["roots"];
+  if (!url) return null;
+  const img = spriteImage(url);
+  if (!imgReady(img)) return null;
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const cg = c.getContext("2d");
+  if (!cg) return null;
+  cg.drawImage(img, 0, 0);
+  const data = cg.getImageData(0, 0, c.width, c.height);
+  const px = data.data;
+  const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+  for (let i = 0; i < px.length; i += 4) {
+    const r = px[i] ?? 0;
+    const gCh = px[i + 1] ?? 0;
+    const b = px[i + 2] ?? 0;
+    const lum = 0.2126 * r + 0.7152 * gCh + 0.0722 * b;
+    const mx = Math.max(r, gCh, b);
+    const sat = (mx - Math.min(r, gCh, b)) / Math.max(1, mx);
+    // what a root pixel looks like: warm (brown bark, r well above b),
+    // dark (shadowed bark), or a bright gold rune carved in the bark
+    const warm = clamp01((r - b + 25) / 80);
+    const dark = clamp01((100 - lum) / 80);
+    const rune = clamp01((r - 150) / 80) * clamp01((gCh - 110) / 80) * clamp01((150 - b) / 80);
+    // what the glow fill looks like: bright + saturated, or green-dominant
+    const glow = clamp01((lum - 90) / 110) * clamp01((sat - 0.25) / 0.45);
+    const green = clamp01((gCh - Math.max(r, b) - 5) / 55);
+    const keep =
+      Math.max(warm, dark, rune) * (1 - 0.75 * glow * (1 - rune)) * (1 - 0.8 * green * (1 - rune)) + 0.04;
+    px[i + 3] = (px[i + 3] ?? 0) * clamp01(keep);
+  }
+  cg.putImageData(data, 0, 0);
+  rootsKeyedCache = c;
+  return c;
+}
+
+// Looping flame tongues over (x, y) — TRUE particle fire
+// (2026-12-14, user: 所有火焰不许贴图切片冒充）: each tongue is
+// dozens of particles born at the base, rising on buoyancy,
+// curling as they climb and cooling out at the tip (flameFx
+// drawFlamePlume). Used for burning ground, the hell gate's base
+// fire and every other standing burn.
+function fxFlames(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number, count = 8) {
+  drawFlamePlume(g, x, y, {
+    width: r * 1.55,
+    height: r * 1.05,
+    time: now / 1000,
+    seed: x * 0.37 + y * 0.11,
+    alpha,
+    count: Math.max(30, count * 13),
+  });
 }
 
 // Embers / sparks rising and guttering out above (x, y), looping.
-function fxEmbers(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number, color = "#fdba74", count = 14) {
+function fxEmbers(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number, color = "#e07b2e", count = 14) {
+  r = r * FX_SCALE;
   g.save();
   g.fillStyle = color;
   for (let i = 0; i < count; i++) {
     const seed = x * 0.53 + i * 7.9;
     const ph = (now / (950 + fxHash(seed) * 750) + fxHash(seed + 3)) % 1;
-    const ex = x + (fxHash(seed + 1) - 0.5) * r * 1.7 + Math.sin(now / 320 + i * 1.7) * 7 * ph;
+    const ex = x + (fxHash(seed + 1) - 0.5) * r * 1.7 + Math.sin(now / 320 + i * 1.7) * 7 * FX_SCALE * ph;
     const ey = y + 2 - ph * r * 1.2;
     g.globalAlpha = alpha * (1 - ph) * (0.55 + 0.45 * Math.sin(now / 90 + i * 3.1));
     g.beginPath();
-    g.arc(ex, ey, 1.3 + fxHash(seed + 2) * 1.6, 0, Math.PI * 2);
+    g.arc(ex, ey, (1.3 + fxHash(seed + 2) * 1.6) * FX_SCALE, 0, Math.PI * 2);
     g.fill();
   }
   g.restore();
@@ -356,71 +568,568 @@ function fxEmbers(g: CanvasRenderingContext2D, x: number, y: number, r: number, 
 // Slow dust motes drifting down through a field, twinkling as they go
 // (eclipse star dust, portal fallout).
 function fxMotes(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number, color: string, count = 15) {
+  r = r * FX_SCALE;
   g.save();
   g.fillStyle = color;
   for (let i = 0; i < count; i++) {
     const seed = x * 0.41 + i * 11.3;
     const ph = (now / (2800 + fxHash(seed) * 2000) + fxHash(seed + 4)) % 1;
-    const mx = x + (fxHash(seed + 1) - 0.5) * r * 1.9 + Math.sin(now / 950 + i * 2.2) * 9;
+    const mx = x + (fxHash(seed + 1) - 0.5) * r * 1.9 + Math.sin(now / 950 + i * 2.2) * 9 * FX_SCALE;
     const my = y - r * 0.9 + ph * r * 1.8;
     g.globalAlpha = alpha * Math.sin(ph * Math.PI) * (0.5 + 0.5 * Math.abs(Math.sin(now / 260 + i * 1.9)));
     g.beginPath();
-    g.arc(mx, my, 1.2 + fxHash(seed + 2) * 1.7, 0, Math.PI * 2);
+    g.arc(mx, my, (1.2 + fxHash(seed + 2) * 1.7) * FX_SCALE, 0, Math.PI * 2);
     g.fill();
   }
   g.restore();
 }
 
-// 奥术箭雨： a continuous volley shot by the ELF herself — every
-// arrow leaves her staff's moon orb on the far LEFT (the same point
-// all her shots leave from) and arcs across the field into its own
-// landing point inside the aimed zone, for the zone's whole life.
-// Staggered phases, varied speeds and lengths; each arrow rides a
-// true projectile parabola (uniform horizontal travel, gravity
-// bulge toward the sky, lift growing with the shot's distance), its
-// head tracking the tangent until it strikes the road.
-function fxArrowRain(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number) {
-  const orbX = TOWER_X + 30;
-  const orbY = 248;
-  // the orb smoulders violet while she keeps loosing the volley
-  fxGlow(g, orbX, orbY, 36, "#a78bfa", alpha * (0.32 + 0.13 * Math.sin(now / 170)));
+// 奥术箭雨 GROUND only (reworked 2026-12-15 — user: 奥数箭雨只需
+// 改地面特效）: the launch array, the per-arrow flight and the
+// stuck-arrow dissolve above the road are untouched; what changed
+// is everything ON the road. The old ground was one flat violet
+// ellipse plus a star-burst sprite at each landing — a sticker.
+// Now the target area is a rune array LYING on the road plane
+// (squash 0.34, same perspective as every ground ring): it unfolds
+// while the orb array charges, its rim runes ride the ellipse, a
+// dashed inner ring counter-rotates, energy dashes flow along the
+// rim, and seeded arcane cracks light up one by one as arrows
+// actually land in it — the ground visibly charges with the
+// volley. Each landing (in fxArrowRain below) answers on the
+// ground plane too: a squashed flash pool, two expanding ellipse
+// ripples, flat crack spokes, kicked-up stone shards, and a
+// glowing puncture rune that lingers after the arrow dissolves,
+// so the road accumulates the volley's marks instead of resetting
+// between arrows.
+// Detail pass (2026-12-15 — user: 地面阵法可以再细致一些，仍贴
+// 路面，只改地面阵法）: an inscription band of seeded rune glyphs
+// orbiting between the inner ring and the rim, 48 radial ticks, 12
+// spokes with node dots tying the centre sigil to the dashed ring,
+// a faint hexagram through those nodes, a second fine dashed ring
+// counter-turning inside, forked branches on lit cracks, and
+// seeded stone speckle pressed into the pool — every layer drawn
+// in the same squashed road plane, arrows/flight/damage untouched.
+function fxArrowRainGround(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number, ageSec: number) {
+  const gy = y + 16; // road-plane centre, matching the landing band
+  const squash = 0.34;
+  // unfold while the orb charges (0 → first launch), hold through
+  // the volley, dissolve as the last arrows land
+  const unfold = smooth01(Math.min(1, ageSec / ARROWRAIN_FIRST_LAUNCH_T));
+  const dissolve = ageSec > ARROWRAIN_DUR - 0.55 ? Math.max(0, 1 - (ageSec - (ARROWRAIN_DUR - 0.55)) / 0.55) : 1;
+  const a = alpha * unfold * dissolve;
+  if (a <= 0.01) return;
+  const R = r * FX_SCALE * (0.55 + 0.45 * unfold);
+  // how many arrows have landed so far drives the ground's charge:
+  // pool brightens and more cracks light with every hit
+  const landed = Math.max(0, Math.floor((ageSec - ARROWRAIN_FIRST_LAUNCH_T - ARROWRAIN_FLIGHT_T) / ARROWRAIN_INTERVAL_T) + 1);
+  const charge = Math.min(1, landed / 14);
+  // landing pulse: the whole array flares a touch on each hit
+  const sinceLand = ageSec - ARROWRAIN_FIRST_LAUNCH_T - ARROWRAIN_FLIGHT_T;
+  const landPulse = sinceLand >= 0 ? Math.max(0, 1 - (sinceLand % ARROWRAIN_INTERVAL_T) / 0.1) : 0;
+  const breathe = 0.5 + 0.5 * Math.sin(now / 620);
+
   g.save();
-  g.strokeStyle = "rgba(221,214,254,0.9)";
-  g.fillStyle = "rgba(196,181,253,0.95)";
-  for (let i = 0; i < 30; i++) {
-    const seed = x * 0.29 + i * 9.17;
-    const ph = (now / 1000) * (0.62 + fxHash(seed) * 0.6) + fxHash(seed + 2);
-    const f = ph - Math.floor(ph);
-    const lx = x + (fxHash(seed + 1) - 0.5) * r * 1.7;
-    const ly = y + (fxHash(seed + 4) - 0.5) * 8;
-    // launched from the orb with a few px of hand spread; the lob's
-    // lift scales with how far this arrow has to carry
-    const sx = orbX + (fxHash(seed + 5) - 0.5) * 10;
-    const sy = orbY + (fxHash(seed + 6) - 0.5) * 10;
-    const dist = Math.hypot(lx - sx, ly - sy);
-    const lift = Math.min(85, Math.max(30, dist * 0.13));
-    const pos = projArc(sx, sy, lx, ly, f, lift);
-    const len = 17 + fxHash(seed + 3) * 11;
-    const dx = Math.cos(pos.ang);
-    const dy = Math.sin(pos.ang);
-    g.globalAlpha = alpha * Math.min(1, f * 7) * (f > 0.92 ? Math.max(0, (1 - f) * 12) : 1);
-    g.lineWidth = 1.9;
-    g.beginPath();
-    g.moveTo(pos.x - dx * len, pos.y - dy * len);
-    g.lineTo(pos.x, pos.y);
-    g.stroke();
-    // arrowhead wings swept back along the tangent
-    g.beginPath();
-    g.moveTo(pos.x, pos.y);
-    g.lineTo(pos.x - dx * 6 - dy * 3.4, pos.y - dy * 6 + dx * 3.4);
-    g.lineTo(pos.x - dx * 3.4, pos.y - dy * 3.4);
-    g.lineTo(pos.x - dx * 6 + dy * 3.4, pos.y - dy * 6 - dx * 3.4);
-    g.closePath();
-    g.fill();
-    // a small starburst the moment the arrow strikes the road
-    if (f > 0.9) fxGlow(g, lx, ly - 2, 20, "#c4b5fd", alpha * (f - 0.9) * 5);
+  g.translate(x, gy);
+  g.scale(1, squash);
+  // light pool pooled on the stones — radial falloff, no hard edge
+  const pool = g.createRadialGradient(0, 0, 1, 0, 0, R * 1.18);
+  pool.addColorStop(0, `rgba(167,139,250,${a * (0.16 + 0.14 * charge + 0.1 * landPulse)})`);
+  pool.addColorStop(0.62, `rgba(124,58,237,${a * (0.1 + 0.08 * charge)})`);
+  pool.addColorStop(1, "rgba(76,29,149,0)");
+  g.fillStyle = pool;
+  g.beginPath();
+  g.arc(0, 0, R * 1.18, 0, Math.PI * 2);
+  g.fill();
+  // darkened scorch core so the array reads IN the road, not on it
+  const core = g.createRadialGradient(0, 0, 1, 0, 0, R * 0.72);
+  core.addColorStop(0, `rgba(30,16,58,${a * 0.34})`);
+  core.addColorStop(1, "rgba(30,16,58,0)");
+  g.fillStyle = core;
+  g.beginPath();
+  g.arc(0, 0, R * 0.72, 0, Math.PI * 2);
+  g.fill();
+
+  // stone speckle pressed into the pool: seeded grit and pale
+  // flecks clipped to the array, static against the road (seeded
+  // by cast x, never swimming) so the glow reads as light ON
+  // rough stone instead of a smooth violet disc
+  g.save();
+  g.beginPath();
+  g.arc(0, 0, R * 0.99, 0, Math.PI * 2);
+  g.clip();
+  for (let i = 0; i < 80; i++) {
+    const sd = x * 0.97 + i * 17.31;
+    const ang = fxHash(sd) * Math.PI * 2;
+    const rad = Math.sqrt(fxHash(sd + 1)) * R * 0.97;
+    const sx = Math.cos(ang) * rad;
+    const sy = Math.sin(ang) * rad;
+    const pale = fxHash(sd + 2) > 0.72;
+    g.fillStyle = pale
+      ? `rgba(221,214,254,${a * (0.1 + fxHash(sd + 3) * 0.16)})`
+      : `rgba(18,10,38,${a * (0.16 + fxHash(sd + 3) * 0.22)})`;
+    const sz = (1 + fxHash(sd + 4) * 2.4) * FX_SCALE;
+    g.fillRect(sx - sz / 2, sy - sz / 2, sz, sz * 0.7);
   }
   g.restore();
+
+  // arcane cracks radiating across the stones: seeded jagged
+  // polylines, lit in sequence as arrows land, each flickering on
+  // its own phase; unlit cracks stay as faint dark seams
+  for (let i = 0; i < 10; i++) {
+    const sd = x * 0.41 + i * 13.73;
+    const lit = i < 2 + charge * 8;
+    const ang = fxHash(sd) * Math.PI * 2 + i * 0.63;
+    const len = R * (0.42 + fxHash(sd + 1) * 0.5);
+    const flick = lit ? 0.55 + 0.45 * Math.sin(now / (190 + fxHash(sd + 2) * 160) + sd) : 0;
+    g.strokeStyle = lit ? `rgba(196,181,253,${a * (0.25 + 0.55 * flick) * (0.6 + 0.4 * charge)})` : `rgba(46,26,84,${a * 0.5})`;
+    g.lineWidth = (lit ? 2.6 : 2) * FX_SCALE;
+    g.beginPath();
+    let px = Math.cos(ang) * R * 0.1;
+    let py = Math.sin(ang) * R * 0.1;
+    g.moveTo(px, py);
+    const steps = 4;
+    for (let sIdx = 1; sIdx <= steps; sIdx++) {
+      const f = sIdx / steps;
+      const wob = (fxHash(sd + sIdx * 3.1) - 0.5) * 0.34;
+      px = Math.cos(ang + wob) * (R * 0.1 + len * f);
+      py = Math.sin(ang + wob) * (R * 0.1 + len * f);
+      g.lineTo(px, py);
+    }
+    g.stroke();
+    if (lit) {
+      // forked branch off the crack's waist, thinner and dimmer —
+      // real fractures split, drawn lines do not
+      const forkDir = fxHash(sd + 5) > 0.5 ? 1 : -1;
+      const bx = Math.cos(ang) * (R * 0.1 + len * 0.55);
+      const by = Math.sin(ang) * (R * 0.1 + len * 0.55);
+      g.strokeStyle = `rgba(196,181,253,${a * (0.16 + 0.34 * flick) * (0.6 + 0.4 * charge)})`;
+      g.lineWidth = 1.5 * FX_SCALE;
+      g.beginPath();
+      g.moveTo(bx, by);
+      const bang = ang + forkDir * (0.42 + fxHash(sd + 6) * 0.3);
+      g.lineTo(
+        bx + Math.cos(bang) * len * 0.2,
+        by + Math.sin(bang) * len * 0.2,
+      );
+      g.lineTo(
+        bx + Math.cos(bang + forkDir * 0.24) * len * 0.38,
+        by + Math.sin(bang + forkDir * 0.24) * len * 0.38,
+      );
+      g.stroke();
+    }
+    if (lit && flick > 0.72) {
+      // white-hot core line inside the brightest cracks
+      g.strokeStyle = `rgba(245,243,255,${a * (flick - 0.72) * 1.6})`;
+      g.lineWidth = FX_SCALE;
+      g.stroke();
+    }
+  }
+
+  // outer rim: bright edge + soft outer halo stroke (no hard cut)
+  g.strokeStyle = `rgba(139,92,246,${a * 0.22})`;
+  g.lineWidth = 9 * FX_SCALE;
+  g.beginPath();
+  g.arc(0, 0, R, 0, Math.PI * 2);
+  g.stroke();
+  g.strokeStyle = `rgba(233,213,255,${a * (0.62 + 0.3 * landPulse)})`;
+  g.lineWidth = 2.4 * FX_SCALE;
+  g.beginPath();
+  g.arc(0, 0, R, 0, Math.PI * 2);
+  g.stroke();
+  // inner ring, thinner and dimmer
+  g.strokeStyle = `rgba(192,132,252,${a * 0.55})`;
+  g.lineWidth = 1.4 * FX_SCALE;
+  g.beginPath();
+  g.arc(0, 0, R * 0.84, 0, Math.PI * 2);
+  g.stroke();
+  // dashed ring counter-rotating against the rim runes
+  g.strokeStyle = `rgba(216,180,254,${a * 0.75})`;
+  g.lineWidth = 2 * FX_SCALE;
+  g.setLineDash([13 * FX_SCALE, 9 * FX_SCALE]);
+  g.lineDashOffset = -now / 26;
+  g.beginPath();
+  g.arc(0, 0, R * 0.64, 0, Math.PI * 2);
+  g.stroke();
+  g.setLineDash([]);
+  // second fine dashed ring inside, turning against the first —
+  // two counter-rotating dash layers read as mechanism, not decor
+  g.strokeStyle = `rgba(196,181,253,${a * 0.5})`;
+  g.lineWidth = 1.3 * FX_SCALE;
+  g.setLineDash([5 * FX_SCALE, 7 * FX_SCALE]);
+  g.lineDashOffset = now / 34;
+  g.beginPath();
+  g.arc(0, 0, R * 0.47, 0, Math.PI * 2);
+  g.stroke();
+  g.setLineDash([]);
+  // 12 spokes tying the centre sigil to the dashed ring, node dots
+  // where they cross each ring; a faint hexagram through alternate
+  // outer nodes, turning with the dashed ring's drift
+  const spokeRot = -now / 26000;
+  g.strokeStyle = `rgba(167,139,250,${a * 0.3})`;
+  g.lineWidth = FX_SCALE;
+  for (let i = 0; i < 12; i++) {
+    const ang = spokeRot + (i * Math.PI) / 6;
+    g.beginPath();
+    g.moveTo(Math.cos(ang) * R * 0.34, Math.sin(ang) * R * 0.34);
+    g.lineTo(Math.cos(ang) * R * 0.64, Math.sin(ang) * R * 0.64);
+    g.stroke();
+  }
+  g.strokeStyle = `rgba(216,180,254,${a * 0.22})`;
+  for (const parity of [0, 1]) {
+    g.beginPath();
+    for (let k = 0; k < 3; k++) {
+      const ang = spokeRot + ((parity + k * 2) * Math.PI) / 6 + Math.PI / 6;
+      const px2 = Math.cos(ang) * R * 0.64;
+      const py2 = Math.sin(ang) * R * 0.64;
+      if (k === 0) g.moveTo(px2, py2);
+      else g.lineTo(px2, py2);
+    }
+    g.closePath();
+    g.stroke();
+  }
+  g.fillStyle = `rgba(237,233,254,${a * (0.55 + 0.3 * landPulse)})`;
+  for (let i = 0; i < 12; i++) {
+    const ang = spokeRot + (i * Math.PI) / 6;
+    for (const rr of [0.47, 0.64]) {
+      g.beginPath();
+      g.arc(Math.cos(ang) * R * rr, Math.sin(ang) * R * rr, (rr === 0.64 ? 2.1 : 1.5) * FX_SCALE, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // 48 radial ticks just inside the inner ring, every fourth one
+  // longer — the array's degree scale, pressed into the road
+  g.strokeStyle = `rgba(216,180,254,${a * 0.42})`;
+  g.lineWidth = 1.1 * FX_SCALE;
+  for (let i = 0; i < 48; i++) {
+    const ang = (i * Math.PI) / 24;
+    const r0 = R * (i % 4 === 0 ? 0.775 : 0.8);
+    g.beginPath();
+    g.moveTo(Math.cos(ang) * r0, Math.sin(ang) * r0);
+    g.lineTo(Math.cos(ang) * R * 0.84, Math.sin(ang) * R * 0.84);
+    g.stroke();
+  }
+  // inscription band: 24 seeded rune glyphs (short stroke clusters,
+  // no letterforms) riding between inner ring and rim, orbiting
+  // slowly against the rim ticks; drawn in the squashed plane so
+  // they lie flat on the road like everything else here
+  g.strokeStyle = `rgba(237,233,254,${a * (0.5 + 0.25 * charge)})`;
+  g.lineWidth = 1.2 * FX_SCALE;
+  g.lineCap = "round";
+  for (let i = 0; i < 24; i++) {
+    const sd = i * 29.17;
+    const ang = -now / 14000 + (i * Math.PI) / 12;
+    g.save();
+    g.translate(Math.cos(ang) * R * 0.915, Math.sin(ang) * R * 0.915);
+    g.rotate(ang + Math.PI / 2);
+    const gw = 3.2 * FX_SCALE;
+    const gh = 5.2 * FX_SCALE;
+    // vertical stem, always
+    g.beginPath();
+    g.moveTo(0, -gh / 2);
+    g.lineTo(0, gh / 2);
+    g.stroke();
+    // seeded branches: top tick, mid tick, foot tick, crossbar
+    if (fxHash(sd) > 0.3) {
+      g.beginPath();
+      g.moveTo(0, -gh / 2);
+      g.lineTo(gw * (fxHash(sd + 1) > 0.5 ? 1 : -1), -gh / 2 + 2 * FX_SCALE);
+      g.stroke();
+    }
+    if (fxHash(sd + 2) > 0.45) {
+      g.beginPath();
+      g.moveTo(-gw / 2, 0);
+      g.lineTo(gw / 2, 0);
+      g.stroke();
+    }
+    if (fxHash(sd + 3) > 0.35) {
+      g.beginPath();
+      g.moveTo(0, gh / 2);
+      g.lineTo(gw * (fxHash(sd + 4) > 0.5 ? 1 : -1), gh / 2 - 2 * FX_SCALE);
+      g.stroke();
+    }
+    if (fxHash(sd + 5) > 0.6) {
+      g.beginPath();
+      g.arc(0, -gh / 2 - 1.6 * FX_SCALE, FX_SCALE, 0, Math.PI * 2);
+      g.stroke();
+    }
+    g.restore();
+  }
+  g.lineCap = "butt";
+  // energy flowing along the rim: three bright arc segments
+  // chasing each other around the ellipse
+  g.strokeStyle = `rgba(245,243,255,${a * (0.5 + 0.35 * breathe)})`;
+  g.lineWidth = 3 * FX_SCALE;
+  g.lineCap = "round";
+  for (let i = 0; i < 3; i++) {
+    const start = now / 780 + (i * Math.PI * 2) / 3;
+    g.beginPath();
+    g.arc(0, 0, R * 0.93, start, start + 0.62);
+    g.stroke();
+  }
+  g.lineCap = "butt";
+  // rune ticks riding the rim, slowly orbiting in the road plane
+  g.fillStyle = `rgba(245,243,255,${a * 0.9})`;
+  for (let i = 0; i < 14; i++) {
+    const ang = now / 5200 + (i * Math.PI * 2) / 14;
+    const tx = Math.cos(ang) * R * 0.93;
+    const ty = Math.sin(ang) * R * 0.93;
+    const ts = (3.4 + (i % 2) * 1.6) * FX_SCALE;
+    g.save();
+    g.translate(tx, ty);
+    g.rotate(ang + Math.PI / 4);
+    g.fillRect(-ts / 2, -ts / 2, ts, ts);
+    g.restore();
+  }
+  // centre sigil: a slow-turning diamond star pressed into the road
+  g.strokeStyle = `rgba(221,214,254,${a * (0.45 + 0.3 * charge + 0.25 * landPulse)})`;
+  g.lineWidth = 1.8 * FX_SCALE;
+  for (const rot of [now / 3400, -now / 3400 + Math.PI / 4]) {
+    g.beginPath();
+    for (let i = 0; i < 4; i++) {
+      const ang = rot + (i * Math.PI) / 2;
+      const px2 = Math.cos(ang) * R * 0.3;
+      const py2 = Math.sin(ang) * R * 0.3;
+      if (i === 0) g.moveTo(px2, py2);
+      else g.lineTo(px2, py2);
+    }
+    g.closePath();
+    g.stroke();
+  }
+  // hairline ring around the sigil and a small solid core that
+  // brightens as the volley charges the array
+  g.strokeStyle = `rgba(221,214,254,${a * 0.4})`;
+  g.lineWidth = FX_SCALE;
+  g.beginPath();
+  g.arc(0, 0, R * 0.36, 0, Math.PI * 2);
+  g.stroke();
+  const coreR = R * 0.045 * (1 + 0.35 * charge + 0.3 * landPulse);
+  g.fillStyle = `rgba(245,243,255,${a * (0.55 + 0.35 * charge)})`;
+  g.save();
+  g.rotate(now / 3400 + Math.PI / 4);
+  g.fillRect(-coreR, -coreR, coreR * 2, coreR * 2);
+  g.restore();
+  g.restore();
+
+  // violet motes skimming low over the array, drifting inward —
+  // the ground exhales while arrows rain into it
+  g.save();
+  g.fillStyle = "#ddd6fe";
+  for (let i = 0; i < 12; i++) {
+    const sd = x * 0.53 + i * 7.91;
+    const ph = (now / (1500 + fxHash(sd) * 900) + fxHash(sd + 1)) % 1;
+    const ang = fxHash(sd + 2) * Math.PI * 2 + ph * 1.4;
+    const rad = R * (1.02 - ph * 0.55);
+    g.globalAlpha = a * Math.sin(ph * Math.PI) * 0.65;
+    g.beginPath();
+    g.arc(x + Math.cos(ang) * rad, gy + Math.sin(ang) * rad * squash - ph * 13 * FX_SCALE, (1.2 + fxHash(sd + 3) * 1.5) * FX_SCALE, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+}
+
+// 奥术箭雨 (reworked 2026-12-14 — user: 两层特效优化成一层连贯，
+// 删掉贴图那层，只留逐支箭）: ONE coherent volley and nothing else.
+// The painted backdrop sprite is gone; every arrow is the
+// arcane-arrow artwork itself, loosed one by one from the elf's
+// staff orb on the fixed cadence engine.ts deals damage by
+// (ARROWRAIN_FIRST_LAUNCH_T + i×INTERVAL, FLIGHT seconds in the
+// air), riding its own true projectile parabola into its own
+// landing point inside the zone, nose on the tangent. On arrival
+// the arrow STICKS in the road at its landing angle, flares once,
+// then dissolves into violet sparkles — the same arrow, start to
+// finish, so the volley reads as one continuous action and the
+// damage frame is exactly the frame an arrow visibly lands.
+function fxArrowRain(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number, ageSec: number) {
+  // ground first, so the volley sticks INTO the array, never under it
+  fxArrowRainGround(g, x, y, r, now, alpha, ageSec);
+  const orbX = TOWER_X + 30;
+  const orbY = 248;
+  // Unified arrow grammar: a small violet array blooms at the orb
+  // and charges until the first launch (ARROWRAIN_FIRST_LAUNCH_T),
+  // then holds — pulsing on every loose — while the volley shoots
+  // out of it, dissolving once the last arrow is away.
+  const chargeP = Math.min(1, ageSec / ARROWRAIN_FIRST_LAUNCH_T);
+  const lastLaunch = ARROWRAIN_DUR - ARROWRAIN_FLIGHT_T;
+  const arrAlpha =
+    alpha *
+    Math.min(1, ageSec * 5) *
+    (ageSec > lastLaunch ? Math.max(0, 1 - (ageSec - lastLaunch) / 0.5) : 1);
+  drawArrowArray(g, orbX, orbY, 46, smooth01(chargeP), arrAlpha, ageSec < ARROWRAIN_FIRST_LAUNCH_T, now, ARCANE_PALETTE);
+  // the orb flares on every loose and smoulders between shots
+  const sinceLaunch = ageSec - ARROWRAIN_FIRST_LAUNCH_T;
+  const loosePulse = sinceLaunch >= 0 ? Math.max(0, 1 - (sinceLaunch % ARROWRAIN_INTERVAL_T) / 0.09) : 0;
+  const stillShooting = ageSec < ARROWRAIN_DUR - ARROWRAIN_FLIGHT_T;
+  fxGlow(g, orbX, orbY, 30 + loosePulse * 22, "#a78bfa", alpha * (stillShooting ? 0.3 + loosePulse * 0.5 : 0.12));
+  if (loosePulse > 0.05 && stillShooting) {
+    fxSprite(g, "star-burst", orbX + 10, orbY - 2, 34 + loosePulse * 26, 23 + loosePulse * 17, alpha * loosePulse * 0.85, now / 300, "lighter");
+  }
+  const arrowW = 114;
+  const arrowH = arrowW * 0.206; // arcane-arrow.png is 640×132, tip at ~96% width
+  for (let i = 0; ; i++) {
+    const launch = ARROWRAIN_FIRST_LAUNCH_T + i * ARROWRAIN_INTERVAL_T;
+    if (launch + ARROWRAIN_FLIGHT_T > ARROWRAIN_DUR) break;
+    const seed = x * 0.29 + i * 9.17;
+    const lx = x + (fxHash(seed + 1) - 0.5) * r * 1.66 * FX_SCALE;
+    const ly = y + 14 + (fxHash(seed + 4) - 0.5) * 10;
+    const sx = orbX + (fxHash(seed + 5) - 0.5) * 8;
+    const sy = orbY + (fxHash(seed + 6) - 0.5) * 8;
+    const dist = Math.hypot(lx - sx, ly - sy);
+    const lift = Math.min(88, Math.max(32, dist * 0.14));
+    const t = ageSec - launch;
+    if (t < -0.13) continue;
+    if (t < 0) {
+      // condensing at the orb just before this arrow is loosed:
+      // it swells into being pointing along its launch tangent
+      const cp = 1 + t / 0.13;
+      const head0 = projArc(sx, sy, lx, ly, 0.02, lift);
+      const sc = 0.35 + 0.65 * smooth01(cp);
+      fxSprite(
+        g,
+        "arcane-arrow",
+        sx + Math.cos(head0.ang) * arrowW * 0.2 * sc * FX_SCALE,
+        sy + Math.sin(head0.ang) * arrowW * 0.2 * sc * FX_SCALE,
+        arrowW * sc,
+        arrowH * sc,
+        alpha * cp * 0.95,
+        head0.ang,
+        "lighter",
+      );
+      continue;
+    }
+    if (t <= ARROWRAIN_FLIGHT_T) {
+      const f = t / ARROWRAIN_FLIGHT_T;
+      // ground answers before the hit: a small rune ring on the
+      // road converges onto this arrow's landing point over its
+      // last 0.28 s, so eye and damage arrive at the same spot
+      const remain = ARROWRAIN_FLIGHT_T - t;
+      if (remain < 0.28) {
+        const cp = 1 - remain / 0.28;
+        g.save();
+        g.strokeStyle = `rgba(221,214,254,${alpha * cp * 0.75})`;
+        g.lineWidth = 1.6 * FX_SCALE;
+        g.beginPath();
+        g.ellipse(lx, ly, (26 - cp * 15) * FX_SCALE, (26 - cp * 15) * FX_SCALE * 0.34, 0, 0, Math.PI * 2);
+        g.stroke();
+        g.fillStyle = `rgba(245,243,255,${alpha * cp * 0.85})`;
+        g.beginPath();
+        g.ellipse(lx, ly, 2.6 * FX_SCALE, 1.1 * FX_SCALE, 0, 0, Math.PI * 2);
+        g.fill();
+        g.restore();
+      }
+      // two faint ghosts tight behind the head — speed, not bulk
+      for (const [back, ga] of [[0.04, 0.16]] as Array<[number, number]>) {
+        const gp = projArc(sx, sy, lx, ly, Math.max(0, f - back), lift);
+        fxSprite(g, "arcane-arrow", gp.x - Math.cos(gp.ang) * arrowW * 0.46 * FX_SCALE, gp.y - Math.sin(gp.ang) * arrowW * 0.46 * FX_SCALE, arrowW, arrowH, alpha * ga, gp.ang, "lighter");
+      }
+      const head = projArc(sx, sy, lx, ly, f, lift);
+      fxGlow(g, head.x, head.y, 24, "#a78bfa", alpha * 0.4);
+      fxSprite(g, "arcane-arrow", head.x - Math.cos(head.ang) * arrowW * 0.46 * FX_SCALE, head.y - Math.sin(head.ang) * arrowW * 0.46 * FX_SCALE, arrowW, arrowH, alpha * 0.98, head.ang);
+      continue;
+    }
+    // landed: stuck in the road at the landing angle, then it
+    // dissolves — the damage for this arrow was dealt by the
+    // engine on this exact landing frame. The GROUND keeps the
+    // mark longer than the arrow: flash pool, twin ripples, flat
+    // crack spokes and kicked shards on impact, then a glowing
+    // puncture rune lingering ~0.95 s after the shaft is gone.
+    const lt = t - ARROWRAIN_FLIGHT_T;
+    if (lt > 0.95) continue;
+    const land = projArc(sx, sy, lx, ly, 1, lift);
+    const fade = 1 - smooth01(Math.max(0, (lt - 0.16) / 0.26));
+    const sink = Math.min(1, lt / 0.05) * 3;
+    if (lt < 0.3) {
+      const fp = lt / 0.3;
+      // squashed flash pool pressed into the stones (no sprite)
+      g.save();
+      g.translate(lx, ly);
+      g.scale(1, 0.34);
+      const flash = g.createRadialGradient(0, 0, 1, 0, 0, (16 + fp * 34) * FX_SCALE);
+      flash.addColorStop(0, `rgba(245,243,255,${alpha * 0.85 * (1 - fp)})`);
+      flash.addColorStop(0.45, `rgba(167,139,250,${alpha * 0.55 * (1 - fp)})`);
+      flash.addColorStop(1, "rgba(124,58,237,0)");
+      g.fillStyle = flash;
+      g.beginPath();
+      g.arc(0, 0, (16 + fp * 34) * FX_SCALE, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+      // flat crack spokes shooting out across the road plane
+      g.save();
+      g.translate(lx, ly);
+      g.scale(1, 0.34);
+      g.lineCap = "round";
+      for (let j = 0; j < 5; j++) {
+        const sd = seed + j * 5.37;
+        const ang = fxHash(sd) * Math.PI * 2;
+        const len = (13 + fxHash(sd + 1) * 17) * FX_SCALE * Math.min(1, lt / 0.09);
+        g.strokeStyle = `rgba(216,180,254,${alpha * 0.8 * (1 - fp)})`;
+        g.lineWidth = 2 * FX_SCALE;
+        g.beginPath();
+        g.moveTo(Math.cos(ang) * 3 * FX_SCALE, Math.sin(ang) * 3 * FX_SCALE);
+        g.lineTo(Math.cos(ang + (fxHash(sd + 2) - 0.5) * 0.5) * len * 0.55, Math.sin(ang + (fxHash(sd + 2) - 0.5) * 0.5) * len * 0.55);
+        g.lineTo(Math.cos(ang + (fxHash(sd + 3) - 0.5) * 0.7) * len, Math.sin(ang + (fxHash(sd + 3) - 0.5) * 0.7) * len);
+        g.stroke();
+      }
+      g.restore();
+    }
+    // twin ripples racing outward on the ground plane, second
+    // ring born a beat after the first
+    fxImpactRing(g, lx, ly, lt / 0.42, 44, "rgba(221,214,254,0.85)", 2.6);
+    fxImpactRing(g, lx, ly, (lt - 0.09) / 0.42, 34, "rgba(167,139,250,0.7)", 2);
+    // stone shards kicked up out of the puncture
+    fxShards(g, lx, ly - 2, lt / 0.4, seed + 31, "#c4b5fd", 6, 62, 0.85, 2.4);
+    fxShards(g, lx, ly - 1, lt / 0.4, seed + 47, "#8a7f9e", 5, 48, 0.8, 2.8);
+    // residual puncture rune: the hole keeps glowing after the
+    // arrow dissolves, pulsing once then cooling into the array
+    if (lt > 0.1) {
+      const rp = Math.min(1, (lt - 0.1) / 0.85);
+      const glowA = alpha * (1 - rp) * (0.55 + 0.45 * Math.sin(Math.min(1, rp * 2.2) * Math.PI));
+      g.save();
+      g.translate(lx, ly);
+      g.scale(1, 0.34);
+      g.strokeStyle = `rgba(196,181,253,${glowA})`;
+      g.lineWidth = 1.8 * FX_SCALE;
+      g.beginPath();
+      g.arc(0, 0, (7 + rp * 5) * FX_SCALE, 0, Math.PI * 2);
+      g.stroke();
+      g.rotate(now / 900 + seed);
+      g.fillStyle = `rgba(245,243,255,${glowA})`;
+      const ds = 4.6 * FX_SCALE;
+      g.beginPath();
+      g.moveTo(0, -ds);
+      g.lineTo(ds * 0.55, 0);
+      g.lineTo(0, ds);
+      g.lineTo(-ds * 0.55, 0);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+    if (lt <= 0.42) {
+      fxSprite(
+        g,
+        "arcane-arrow",
+        lx - Math.cos(land.ang) * arrowW * 0.46 * FX_SCALE,
+        ly + sink - Math.sin(land.ang) * arrowW * 0.46 * FX_SCALE,
+        arrowW,
+        arrowH,
+        alpha * fade * 0.95,
+        land.ang,
+      );
+    }
+    // dissolving sparkles rising off the stuck shaft
+    if (lt > 0.14 && lt < 0.5) {
+      g.save();
+      g.fillStyle = "#ddd6fe";
+      for (let j = 0; j < 4; j++) {
+        const sd = seed + j * 3.71;
+        const lp = Math.min(1, (lt - 0.14) / 0.28 + fxHash(sd) * 0.2);
+        g.globalAlpha = alpha * (1 - lp) * 0.8;
+        g.beginPath();
+        g.arc(lx - Math.cos(land.ang) * (14 + fxHash(sd + 1) * 40) * FX_SCALE + Math.sin(lp * 6 + sd) * 3, ly - Math.sin(land.ang) * 20 * FX_SCALE - lp * 22 * FX_SCALE, (1.2 + fxHash(sd + 2) * 1.3) * FX_SCALE, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+    }
+  }
 }
 
 // Smoothstep on [0, 1]: the ease-in-out curve every pose crossfade and
@@ -492,24 +1201,23 @@ function fxReady(name: string): boolean {
 //   0.25–0.5   命中 — a white-hot flash core spikes, ballistic fire
 //              shards burst out on gravity arcs, two ground
 //              shockwaves race outward;
-//   0.45–0.85  过程 — the fire dome rolls with leaping flame tongues
-//              and a fountain of embers (the selected artwork is the
-//              dome's body, the motion is the layers around it);
+//   0.45–0.85  过程 — a particle eruption: fire cloud, crater
+//              fountain, ground tongues, ember fountain;
 //   0.7–1      消散 — the dome gutters out while smoke-ash motes rise
 //              and thin on their own drifts.
 function fxExplosionAt(g: CanvasRenderingContext2D, x: number, y: number, sc: number, kk: number, now: number): boolean {
-  if (!fxReady("explosion")) return false;
+  // particle fire needs no artwork to decode — always drawn
   if (kk < 0.25) {
     // 起势： heat gathers into the strike point
     const wk = kk / 0.25;
-    fxGather(g, x, y - 6, 88 * sc, "#fdba74", wk, x * 0.53, 16, 0.42);
-    fxGlow(g, x, y, 90 * sc * wk, "#f97316", 0.3 * wk);
+    fxGather(g, x, y - 6, 88 * sc, "#e07b2e", wk, x * 0.53, 12, 0.42);
+    fxGlow(g, x, y, 54 * sc * wk, "#8f2f1d", 0.14 * wk);
     g.save();
     g.globalAlpha = 0.3 + wk * 0.55;
-    g.strokeStyle = "#f97316";
-    g.lineWidth = 2;
+    g.strokeStyle = "#9c3a22";
+    g.lineWidth = 1.6 * FX_SCALE;
     g.beginPath();
-    g.ellipse(x, y + 14, (76 - wk * 30) * sc, (76 - wk * 30) * sc * 0.34, 0, 0, Math.PI * 2);
+    g.ellipse(x, y + 14, (76 - wk * 30) * sc * FX_SCALE, (76 - wk * 30) * sc * FX_SCALE * 0.34, 0, 0, Math.PI * 2);
     g.stroke();
     g.restore();
     return true;
@@ -518,79 +1226,52 @@ function fxExplosionAt(g: CanvasRenderingContext2D, x: number, y: number, sc: nu
   // 命中 flash core: a hard white-orange spike in the first instants
   if (p < 0.22) {
     const fp = p / 0.22;
-    const fg = g.createRadialGradient(x, y - 10 * sc, 1, x, y - 10 * sc, 120 * sc);
-    fg.addColorStop(0, `rgba(255,255,255,${0.95 * (1 - fp)})`);
-    fg.addColorStop(0.35, `rgba(254,215,170,${0.8 * (1 - fp)})`);
-    fg.addColorStop(1, "rgba(249,115,22,0)");
+    const fg = g.createRadialGradient(x, y - 10 * sc * FX_SCALE, 1, x, y - 10 * sc * FX_SCALE, 78 * sc * FX_SCALE);
+    fg.addColorStop(0, `rgba(248,186,96,${0.5 * (1 - fp)})`);
+    fg.addColorStop(0.4, `rgba(216,88,34,${0.34 * (1 - fp)})`);
+    fg.addColorStop(1, "rgba(86,21,21,0)");
     g.save();
     g.fillStyle = fg;
     g.beginPath();
-    g.arc(x, y - 10 * sc, 120 * sc, 0, Math.PI * 2);
+    g.arc(x, y - 10 * sc * FX_SCALE, 78 * sc * FX_SCALE, 0, Math.PI * 2);
     g.fill();
     g.restore();
   }
   // 命中 shards: molten fragments on real gravity arcs
-  fxShards(g, x, y - 4, seg(p, 0, 0.55), x * 0.71, "#fdba74", 16, 150 * sc, 0.6, 3.6);
-  fxShards(g, x, y - 4, seg(p, 0.04, 0.6), x * 0.71 + 31, "#fff7ed", 8, 105 * sc, 0.7, 2.4);
-  fxGlow(g, x, y + 2, 200 * sc, "#f97316", 0.52 * fxEnv(p));
-  // the dome itself ROLLS (audit fix, 2026-12-13): the explosion
-  // artwork is drawn in five horizontal bands, each band shearing
-  // sideways on its own phase and swelling at its own rate, so the
-  // fireball churns like a rolling fire cloud — the whole picture
-  // is never scaled/faded as one piece. Expansion is a physical
-  // ease-out (violent birth, settling body), and the dome's alpha
-  // stays near-full through the body beat; dying is left to the
-  // flames guttering and the ash below.
-  {
-    const exp = 1 - Math.pow(1 - Math.min(1, p * 1.9), 3); // ease-out cubic
-    const size = 312 * sc * (0.5 + 0.62 * exp);
-    const domeA = Math.min(1, p * 6) * (p > 0.8 ? Math.max(0, 1 - (p - 0.8) / 0.2) : 1);
-    const url = FX_URLS["explosion"];
-    const img = url ? spriteImage(url) : null;
-    if (img && imgReady(img) && domeA > 0.01) {
-      const iw = img.naturalWidth;
-      const ih = img.naturalHeight;
-      const dh = size * 0.77;
-      const BANDS = 5;
-      for (let b = 0; b < BANDS; b++) {
-        const sy0 = (ih / BANDS) * b;
-        // lower bands churn widest; the crown stays coherent
-        const churn = Math.sin(now / (130 + b * 37) + b * 1.9 + x * 0.1) * size * 0.028 * (1 - b / BANDS) * (0.4 + exp);
-        const swell = 1 + Math.sin(now / 170 + b * 2.4) * 0.03 * (1 - p * 0.5);
-        g.save();
-        g.globalAlpha = domeA * 0.98;
-        g.drawImage(img, 0, sy0, iw, ih / BANDS, x - (size * swell) / 2 + churn, y - 44 * sc - dh / 2 + (dh / BANDS) * b, size * swell, dh / BANDS + 1.5);
-        g.restore();
-      }
-    }
-  }
-  // 过程： living fire over the blast — flame tongues keep leaping
-  // and embers fountain for the whole body of the impact
+  fxShards(g, x, y - 4, seg(p, 0, 0.55), x * 0.71, "#c96a35", 12, 150 * sc, 0.6, 3.2);
+  fxShards(g, x, y - 4, seg(p, 0.04, 0.6), x * 0.71 + 31, "#e0a05c", 5, 105 * sc, 0.7, 2.2);
+  // the blast body: TRUE particle fire (2026-12-14 — the old
+  // band-sliced explosion artwork shearing sideways is gone).
+  // Hundreds of particles are thrown up/out on drag+gravity
+  // arcs, a fountain column erupts from the crater, tongues race
+  // along the road and smoke takes over as it cools — every
+  // particle born, rising, rolling and dying on its own curve
+  // (flameFx drawFlameEruption, bt = seconds since the hit).
+  drawFlameEruption(g, x, y, sc, p * 0.95, x * 0.71);
   if (p < 0.92) {
-    fxFlames(g, x, y + 4, 92 * sc, now, 0.8 * (1 - p * 0.55), 7);
-    fxEmbers(g, x, y, 108 * sc, now, 0.95 * (1 - p * 0.4), "#fdba74", 15);
+    fxEmbers(g, x, y, 108 * sc, now, 0.8 * (1 - p * 0.4), "#f09a44", 10);
   }
   // 命中 shockwaves: two ground rings racing outward, second delayed
-  fxImpactRing(g, x, y + 14, seg(p, 0, 0.5), 272 * sc, "rgba(251,146,60,0.9)", 3.2);
-  fxImpactRing(g, x, y + 14, seg(p, 0.14, 0.64), 272 * sc, "rgba(254,215,170,0.7)", 2.6);
+  fxImpactRing(g, x, y + 14, seg(p, 0, 0.5), 272 * sc, "rgba(196,70,34,0.55)", 2.2);
+  fxImpactRing(g, x, y + 14, seg(p, 0.14, 0.64), 272 * sc, "rgba(120,40,28,0.4)", 1.6);
   // embers streaking up and raining back on ballistic arcs
   g.save();
-  g.fillStyle = "#fdba74";
+  g.fillStyle = "#e07b2e";
   for (let i = 0; i < 17; i++) {
     const a = -0.25 - (i / 16) * Math.PI * 0.5 + Math.sin(i * 7.3) * 0.14;
-    const dist = p * (86 + (i % 4) * 30) * sc;
+    const dist = p * (86 + (i % 4) * 30) * sc * FX_SCALE;
     const ex = x + Math.cos(a + Math.PI) * dist * (i % 2 ? 1 : -1) * 0.4 + Math.sin(i * 3.1) * dist * 0.55;
-    const ey = y + 4 - Math.abs(Math.sin(a)) * dist - p * 26 + p * p * 52;
+    const ey = y + 4 - Math.abs(Math.sin(a)) * dist - p * 26 * FX_SCALE + p * p * 52 * FX_SCALE;
     g.globalAlpha = (1 - p) * 0.9;
     g.beginPath();
-    g.arc(ex, ey, 2.1 - (i % 3) * 0.5, 0, Math.PI * 2);
+    g.arc(ex, ey, (2.1 - (i % 3) * 0.5) * FX_SCALE, 0, Math.PI * 2);
     g.fill();
   }
   g.restore();
   // 消散： smoke-ash rises and thins — the dome dies by its remains
   // leaving, not by the picture fading
-  fxAsh(g, x, y - 8, 95 * sc, "#fca5a5", seg(p, 0.55, 1), x * 0.43, 13, 60);
-  fxAsh(g, x, y - 4, 70 * sc, "#78716c", seg(p, 0.65, 1), x * 0.43 + 17, 9, 84);
+  fxAsh(g, x, y - 8, 95 * sc, "#6b6f7d", seg(p, 0.55, 1), x * 0.43, 13, 60);
+  fxAsh(g, x, y - 4, 70 * sc, "#4a4d59", seg(p, 0.65, 1), x * 0.43 + 17, 9, 84);
   return true;
 }
 
@@ -607,7 +1288,9 @@ function fxBolt(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number,
   if (k === undefined) {
     // legacy callers (the arclight's flight trail): the plain
     // stretched channel, unchanged
-    fxSprite(g, sprite, (x1 + x2) / 2, (y1 + y2) / 2, dist * 1.14, Math.min(152, Math.max(38, dist * 0.52)), alpha * flick, ang, "lighter");
+    // fxSprite grows both dims by FX_SCALE: divide it out of the
+    // span (length between the points), keep it in the thickness
+    fxSprite(g, sprite, (x1 + x2) / 2, (y1 + y2) / 2, (dist * 1.14) / FX_SCALE, Math.min(152, Math.max(38, dist * 0.52)), alpha * flick, ang, "lighter");
     if (burst) fxSprite(g, "star-burst", x2, y2, 58, 39, alpha * 0.7 * flick, now / 700, "lighter");
     return;
   }
@@ -628,14 +1311,14 @@ function fxBolt(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number,
       const url = FX_URLS[sprite];
       const img = url ? spriteImage(url) : null;
       if (img && imgReady(img)) {
-        const bh = Math.min(152, Math.max(38, dist * 0.52));
+        const bh = Math.min(152, Math.max(38, dist * 0.52)) * FX_SCALE;
         g.save();
         g.globalAlpha = Math.min(1, Math.max(0, alpha * flick));
         g.globalCompositeOperation = "lighter";
         g.translate((x1 + x2) / 2, (y1 + y2) / 2);
         g.rotate(ang);
         g.beginPath();
-        g.rect(cx0, -90, cx1 - cx0, 180);
+        g.rect(cx0, -90 * FX_SCALE, cx1 - cx0, 180 * FX_SCALE);
         g.clip();
         g.drawImage(img, -len / 2, -bh / 2, len, bh);
         g.restore();
@@ -660,13 +1343,13 @@ function fxBolt(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number,
       g.fillStyle = "#ddd6fe";
       for (let i = 0; i < 9; i++) {
         const sd = x2 * 0.53 + y2 + i * 8.3;
-        const vx = (fxHash(sd) - 0.5) * 60;
+        const vx = (fxHash(sd) - 0.5) * 60 * FX_SCALE;
         const t = sp * 0.5;
         const px = x2 + vx * t;
-        const py = y2 + (fxHash(sd + 1) - 0.5) * 20 * t + 190 * t * t;
+        const py = y2 + (fxHash(sd + 1) - 0.5) * 20 * FX_SCALE * t + 190 * FX_SCALE * t * t;
         g.globalAlpha = (1 - sp) * 0.85 * (0.5 + 0.5 * Math.abs(Math.sin(now / 50 + i * 2.6)));
         g.beginPath();
-        g.arc(px, py, 1.3 + fxHash(sd + 2) * 1.4, 0, Math.PI * 2);
+        g.arc(px, py, (1.3 + fxHash(sd + 2) * 1.4) * FX_SCALE, 0, Math.PI * 2);
         g.fill();
       }
       g.restore();
@@ -674,114 +1357,805 @@ function fxBolt(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number,
   }
 }
 
-// 圣光锁链： SIX golden chains fly in from DIFFERENT directions —
-// upper-left, straight above (two steep lines), upper-right and both
-// flanks — and converge on the SAME target, wrapping its body. Each
-// chain shoots in link by link with a slight stagger, lands on its
-// own wrap point around the target's torso, then keeps straining
-// (bow trembling) for the rest of the cast. Shared by the sprite
-// treatment (over the ground seal) and the procedural fallback.
-const HOLY_CHAIN_ANCHORS: Array<[number, number]> = [
-  [-168, -108],
-  [-62, -182],
-  [64, -182],
-  [170, -104],
-  [-192, 12],
-  [192, 12],
-];
-
-function drawHolyChains(g: CanvasRenderingContext2D, tx: number, ty: number, k: number, now: number, alpha: number) {
-  if (alpha <= 0.01) return;
-  g.save();
-  g.globalAlpha = alpha;
-  for (let c = 0; c < HOLY_CHAIN_ANCHORS.length; c++) {
-    const [ox = 0, oy = 0] = HOLY_CHAIN_ANCHORS[c] ?? [];
-    const ax = tx + ox;
-    const ay = ty + oy;
-    // the wrap point sits on the body, offset toward this chain's
-    // own approach side, so the six ends spread around the torso
-    // instead of stacking on one pixel
-    const len = Math.hypot(ox, oy) || 1;
-    const wx = tx + (ox / len) * 11;
-    const wy = ty + (oy / len) * 11;
-    // staggered shoot-in: chain c starts a beat after chain c-1
-    const reach = smooth01(Math.min(1, Math.max(0, k * 2.9 - c * 0.09)));
-    if (reach <= 0) continue;
-    // quadratic bow: perpendicular sway, trembling once landed
-    const mx = (ax + wx) / 2;
-    const my = (ay + wy) / 2;
-    const px = -oy / len;
-    const py = ox / len;
-    const bowBase = (c % 2 === 0 ? -1 : 1) * (10 + (c % 3) * 4);
-    const tremble = reach >= 1 ? Math.sin(now / 160 + c * 1.7) * 2.2 : 0;
-    const bow = bowBase + tremble;
-    const cpx = mx + px * bow;
-    const cpy = my + py * bow;
-    // a gold spark where the chain enters the frame
-    if (reach < 1) fxGlow(g, ax, ay, 26, "#fbbf24", 0.5 * reach * alpha);
-    const links = Math.max(3, Math.floor(len / 12));
-    for (let i = 0; i <= links; i++) {
-      const f = (i / links) * reach;
-      const qx = (1 - f) * (1 - f) * ax + 2 * (1 - f) * f * cpx + f * f * wx;
-      const qy = (1 - f) * (1 - f) * ay + 2 * (1 - f) * f * cpy + f * f * wy;
-      const tang = Math.atan2(
-        2 * (1 - f) * (cpy - ay) + 2 * f * (wy - cpy),
-        2 * (1 - f) * (cpx - ax) + 2 * f * (wx - cpx),
-      );
-      g.save();
-      g.translate(qx, qy);
-      g.rotate(tang + (i % 2 === 0 ? 0 : Math.PI / 2));
-      g.strokeStyle = "rgba(180,83,9,0.9)";
-      g.lineWidth = 3.1;
-      g.beginPath();
-      g.ellipse(0, 0, 5.4, 3.2, 0, 0, Math.PI * 2);
-      g.stroke();
-      g.strokeStyle = "#fcd34d";
-      g.lineWidth = 1.9;
-      g.beginPath();
-      g.ellipse(0, 0, 5.4, 3.2, 0, 0, Math.PI * 2);
-      g.stroke();
-      g.restore();
+// 圣光锁链 (user 2026-12-15: 特效是从地面伸出几条锁链锁住怪物单位）:
+// the ground formation forms FIRST on the road, then five chains
+// extend OUT OF THE GROUND — every chain's root is a lit anchor
+// point on the seal, never the sky (the painting's baked-in X of
+// chains converging from the top corners is NOT used) — and lock
+// the monster unit. Everything visible is artwork: the formation
+// is the holychain artwork's ground seal (cropped out of the
+// picture, feather-masked so no rectangle edge shows), and every
+// chain is the chain-link asset tiled along its path, re-tinted
+// bright gold by luminance so the iron links read as holy gold
+// while keeping their shading. No ellipse-link code chains.
+// Staging (effect 1.55 s, bind at k=0.40 / HOLYCHAIN_BIND_T):
+//   k 0–0.22    formation scales/fades in on the road, runes lit
+//   k 0.16–0.40 five chains shoot out of ground anchors around the
+//               target (staggered), heads glowing, thick links
+//               tiling in behind the head as it climbs the body
+//   k 0.32–0.40 two wrap chains cross the torso as the main chains
+//               land — the monster is covered by links, visible
+//               through the gaps between them
+//   k > 0.40    locked: chains strain (bow tremble), then burn out
+let goldLinkCache: HTMLCanvasElement | null = null;
+function goldLinkSprite(): HTMLCanvasElement | null {
+  if (goldLinkCache) return goldLinkCache;
+  const url = FX_URLS["chain-link"];
+  if (!url) return null;
+  const img = spriteImage(url);
+  if (!imgReady(img)) return null;
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const cg = c.getContext("2d");
+  if (!cg) return null;
+  cg.drawImage(img, 0, 0);
+  const data = cg.getImageData(0, 0, c.width, c.height);
+  const px = data.data;
+  // luminance -> gold ramp (deep gold / bright gold / pale holy
+  // light), alpha kept — lifted well above the old bronze ramp so
+  // the links read as glowing holy chains on a phone screen, not
+  // dark iron
+  const stops: Array<[number, number, number, number]> = [
+    [0, 122, 66, 8],
+    [0.3, 208, 132, 26],
+    [0.62, 255, 206, 82],
+    [1, 255, 246, 206],
+  ];
+  for (let i = 0; i < px.length; i += 4) {
+    const lum = Math.min(1, ((0.2126 * (px[i] ?? 0) + 0.7152 * (px[i + 1] ?? 0) + 0.0722 * (px[i + 2] ?? 0)) / 255) * 1.38);
+    let a = stops[0]!;
+    let b = stops[stops.length - 1]!;
+    for (let j = 0; j < stops.length - 1; j++) {
+      if (lum >= stops[j]![0] && lum <= stops[j + 1]![0]) {
+        a = stops[j]!;
+        b = stops[j + 1]!;
+        break;
+      }
     }
-    // the flying head link glows while the chain is still shooting in
-    if (reach < 1) fxGlow(g, wx + (ax - wx) * (1 - reach), wy + (ay - wy) * (1 - reach), 20, "#fde68a", 0.65 * alpha);
+    const f = b[0] > a[0] ? (lum - a[0]) / (b[0] - a[0]) : 0;
+    px[i] = a[1] + (b[1] - a[1]) * f;
+    px[i + 1] = a[2] + (b[2] - a[2]) * f;
+    px[i + 2] = a[3] + (b[3] - a[3]) * f;
   }
-  // the binding knot at the target's core, pulsing as the chains strain
-  fxGlow(g, tx, ty, 44, "#fbbf24", (0.4 + 0.14 * Math.sin(now / 190)) * alpha);
-  g.restore();
+  cg.putImageData(data, 0, 0);
+  goldLinkCache = c;
+  return c;
 }
 
-// Draws a sprite in vertical slices, each slice riding a swim
-// wave (u: 0 at the image's left edge, 1 at its right). This is
-// what makes the ancient dragon's body SWIM: the wave travels
-// along the body (the caller shapes its amplitude per u) instead
-// of the whole picture bobbing up and down as one stiff board.
-// Slices overlap by a hair so no seams open at the wave's slope.
-function drawSwimSprite(
-  g: CanvasRenderingContext2D,
-  name: string,
-  cx: number,
-  cy: number,
-  w: number,
-  h: number,
-  alpha: number,
-  swim: (u: number) => number,
-) {
-  const url = FX_URLS[name];
-  if (!url) return;
+let holySealCache: HTMLCanvasElement | null = null;
+function holySealSprite(): HTMLCanvasElement | null {
+  if (holySealCache) return holySealCache;
+  const url = FX_URLS["holychain"];
+  if (!url) return null;
   const img = spriteImage(url);
-  if (!imgReady(img)) return;
-  const SLICES = 16;
-  const sw = img.naturalWidth;
-  const sh = img.naturalHeight;
+  if (!imgReady(img)) return null;
+  // crop the ground seal out of the artwork (fractions of the
+  // 640x640 frame, measured on the PNG: seal band y 512–618)
+  const sx = img.naturalWidth * 0.195;
+  const sy = img.naturalHeight * 0.8;
+  const sw = img.naturalWidth * 0.609;
+  const sh = img.naturalHeight * 0.166;
+  const c = document.createElement("canvas");
+  c.width = Math.round(sw);
+  c.height = Math.round(sh);
+  const cg = c.getContext("2d");
+  if (!cg) return null;
+  cg.drawImage(img, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  // elliptical feather so the crop never shows a rectangle edge
+  const data = cg.getImageData(0, 0, c.width, c.height);
+  const px = data.data;
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      const dx = (x - c.width / 2) / (c.width / 2);
+      const dy = (y - c.height * 0.55) / (c.height * 0.62);
+      const mask = Math.min(1, Math.max(0, (1.02 - (dx * dx + dy * dy)) / 0.38));
+      const i = (y * c.width + x) * 4;
+      px[i + 3] = (px[i + 3] ?? 0) * mask;
+    }
+  }
+  cg.putImageData(data, 0, 0);
+  holySealCache = c;
+  return c;
+}
+
+// One chain: thick gold link tiles laid along a quadratic bow
+// from its GROUND anchor (x0, y0) to the wrap point on the body
+// (x1, y1), revealed up to `reach` of the path — the head leads
+// and climbs, links tile in behind it, each tile following the
+// path tangent. A soft holy aura strokes the revealed path under
+// the tiles so the chain glows as one subject. Tiles overlap
+// slightly so no gaps open on bends.
+function drawHolyChainPath(
+  g: CanvasRenderingContext2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  reach: number,
+  bow: number,
+  alpha: number,
+  tileW = 36,
+) {
+  const link = goldLinkSprite();
+  if (!link || reach <= 0 || alpha <= 0.01) return;
+  const len = Math.hypot(x1 - x0, y1 - y0) || 1;
+  const px = -(y1 - y0) / len;
+  const py = (x1 - x0) / len;
+  const cx = (x0 + x1) / 2 + px * bow;
+  const cy = (y0 + y1) / 2 + py * bow;
+  const tileH = (tileW * link.height) / link.width;
+  const n = Math.max(2, Math.ceil(len / (tileW * 0.86)));
+  const pointAt = (f: number): [number, number] => [
+    (1 - f) * (1 - f) * x0 + 2 * (1 - f) * f * cx + f * f * x1,
+    (1 - f) * (1 - f) * y0 + 2 * (1 - f) * f * cy + f * f * y1,
+  ];
+  // holy aura under the links, only as far as the chain has grown
   g.save();
-  g.globalAlpha = Math.min(1, Math.max(0, alpha));
-  for (let i = 0; i < SLICES; i++) {
-    const u0 = i / SLICES;
-    const uc = (i + 0.5) / SLICES;
-    g.drawImage(img, u0 * sw, 0, sw / SLICES, sh, cx - w / 2 + u0 * w, cy - h / 2 + swim(uc), w / SLICES + 1.2, h);
+  g.globalCompositeOperation = "lighter";
+  g.strokeStyle = "rgba(251,191,36,0.22)";
+  g.lineWidth = tileH * 1.5;
+  g.lineCap = "round";
+  g.globalAlpha = Math.min(1, alpha);
+  g.beginPath();
+  const auraSteps = Math.max(2, Math.ceil(reach * 14));
+  for (let i = 0; i <= auraSteps; i++) {
+    const [qx, qy] = pointAt((reach * i) / auraSteps);
+    if (i === 0) g.moveTo(qx, qy);
+    else g.lineTo(qx, qy);
+  }
+  g.stroke();
+  g.restore();
+  g.save();
+  g.globalAlpha = Math.min(1, alpha);
+  for (let i = 0; i <= n; i++) {
+    const f = i / n;
+    if (f > reach) break;
+    const [qx, qy] = pointAt(f);
+    const tang = Math.atan2(2 * (1 - f) * (cy - y0) + 2 * f * (y1 - cy), 2 * (1 - f) * (cx - x0) + 2 * f * (x1 - cx));
+    g.save();
+    g.translate(qx, qy);
+    g.rotate(tang);
+    g.drawImage(link, -tileW / 2, -tileH / 2, tileW, tileH);
+    g.restore();
   }
   g.restore();
+  // the extending head glows until the chain lands on the body
+  if (reach < 1) {
+    const [hx, hy] = pointAt(reach);
+    fxGlow(g, hx, hy, 26, "#fde68a", 0.8 * alpha);
+  }
+}
+
+// [ground anchor dx, dy, body wrap dx, dy, bow, start k] — five
+// chains rooted in the ground around the target: one centre-back
+// chain climbing straight to the upper torso, two outer chains
+// from the seal's rim to the arms/waist, two inner chains from
+// the front ground to the chest. Drawn centre first so the side
+// chains layer over it. All roots sit ON the road (dy >= -2
+// against sealY = GROUND_Y + 8) — nothing comes from the sky.
+const HOLY_CHAIN_PATHS: Array<[number, number, number, number, number, number]> = [
+  [0, -2, 0, -40, -7, 0.16],
+  [-84, 8, -22, -18, -15, 0.18],
+  [84, 8, 22, -18, 15, 0.2],
+  [-48, 15, -14, -34, -9, 0.22],
+  [48, 15, 14, -34, 9, 0.24],
+];
+
+function drawHolyBinding(
+  g: CanvasRenderingContext2D,
+  groundX: number,
+  groundY: number,
+  tx: number,
+  ty: number,
+  k: number,
+  now: number,
+  sc = 1,
+) {
+  const sealY = groundY + 8;
+  const fade = 1 - seg(k, 0.8, 1) * 0.92;
+  // 1) the formation forms first: seal scales up out of the road
+  const form = smooth01(seg(k, 0, 0.22));
+  const seal = holySealSprite();
+  fxGlow(g, groundX, sealY, 138 * sc, "#fbbf24", 0.42 * form * fade * (0.85 + 0.15 * Math.sin(now / 210)), 0.2);
+  fxGroundLip(g, groundX, sealY + 6, 190 * sc, "#fcd34d", form * fade, now, groundX * 0.37);
+  if (seal && form > 0) {
+    const w = 218 * FX_SCALE * sc * (0.55 + 0.45 * form) * (1 - 0.03 * (0.5 + 0.5 * Math.sin(now / 230)) * seg(k, 0.4, 0.6));
+    const h = (w * seal.height) / seal.width;
+    g.save();
+    g.globalAlpha = Math.min(1, 0.82 * form * fade);
+    g.drawImage(seal, groundX - w / 2, sealY - h * 0.55, w, h);
+    g.restore();
+    // rune ticks streaming around the rim once the seal is lit
+    g.save();
+    g.fillStyle = "#fde68a";
+    for (let i = 0; i < 9; i++) {
+      const a = now / 480 + (i * Math.PI * 2) / 9;
+      g.globalAlpha = form * fade * (0.4 + 0.4 * Math.abs(Math.sin(now / 170 + i * 1.3)));
+      g.save();
+      g.translate(groundX + Math.cos(a) * w * 0.46, sealY + Math.sin(a) * w * 0.46 * 0.3);
+      g.rotate(a + Math.PI / 2);
+      g.fillRect(-1.3 * FX_SCALE, -4 * FX_SCALE, 2.6 * FX_SCALE, 8 * FX_SCALE);
+      g.restore();
+    }
+    g.restore();
+  }
+  // 2) five chains extend OUT OF THE GROUND and lock the target;
+  //    every head lands on the body by k=0.40, the bind moment.
+  //    Each root flares on the road as its chain erupts, so the
+  //    ground origin of every chain is unmistakable.
+  for (let i = 0; i < HOLY_CHAIN_PATHS.length; i++) {
+    const [ax, ay, wx, wy, bow, startK] = HOLY_CHAIN_PATHS[i]!;
+    const anchorX = groundX + ax * sc * FX_SCALE;
+    const anchorY = sealY + ay * sc;
+    const erupt = seg(k, startK - 0.05, startK + 0.03);
+    if (erupt > 0) {
+      const flare = erupt * fade * (0.75 + 0.25 * Math.sin(now / 160 + i * 1.9));
+      fxGlow(g, anchorX, anchorY, 30 * sc, "#fbbf24", 0.55 * flare);
+      fxGlow(g, anchorX, anchorY, 13 * sc, "#fef3c7", 0.7 * flare);
+    }
+    const reach = smooth01(seg(k, startK, 0.4));
+    if (reach <= 0) continue;
+    const tremble = reach >= 1 ? Math.sin(now / 170 + i * 1.7) * 1.8 : 0;
+    drawHolyChainPath(g, anchorX, anchorY, tx + wx, ty + wy, reach, bow * FX_SCALE + tremble, fade, 33 * sc * FX_SCALE);
+  }
+  // 3) wrap chains cross the torso as the main chains land, so the
+  //    links cover the body with the monster showing through gaps
+  const wrap = smooth01(seg(k, 0.32, 0.4));
+  if (wrap > 0) {
+    const tremble = wrap >= 1 ? Math.sin(now / 150) * 1.4 : 0;
+    drawHolyChainPath(g, tx - 20, ty - 24, tx + 20, ty + 14, wrap, 6 * FX_SCALE + tremble, fade, 29 * sc * FX_SCALE);
+    drawHolyChainPath(g, tx + 20, ty - 24, tx - 20, ty + 14, wrap, -6 * FX_SCALE - tremble, fade, 29 * sc * FX_SCALE);
+    fxGlow(g, tx, ty - 5, 44, "#fbbf24", (0.24 + 0.1 * Math.sin(now / 190)) * wrap * fade);
+  }
+}
+
+// ---- 古龙吐息 resident ancient dragon (2026-12-15 redesign;
+// 2026-12-16 the user chose model C 黑曜石熔岩裂纹绯红火焰 from
+// the selection sheet and approved image-part skeletal animation
+// over the code-drawn dragon — 不要代码画丑龙冒充）. The dragon
+// body is now the C artwork cut into six parts （头颈/躯干/双翼/
+// 尾/下颌， see dragonRig.ts) driven by joint rotations + mesh
+// deformation; dragonPose below still owns the behaviour timeline.
+// Invariants kept from the redesign: ONE dragon summoned by the
+// first cast, resident at the top-left for the whole battle, every
+// later cast / looping CD queues its breath on that same dragon;
+// 灵动、翅膀扇动，不能贴图平移；无龙嘴虚影，龙与火焰透明度对齐、
+// 大小适中、龙头完整.
+// dragonPose samples a 30-point spine from whichever idle
+// behaviour is playing — hover-bobbing （悬停起伏）, rearing up to
+// look around and yawn （探头张望）, a slow banking circle （盘旋）,
+// and a stretched glide with a flicking tail （舒展甩尾） —
+// crossfading point-for-point between behaviours; the rig turns
+// that spine + the wing/jaw/frill parameters into part transforms.
+// On a breath it swoops to the breath anchor, charges, then rakes
+// the flame across the field (engine DRAGON_SWEEP_*; damage timing
+// inverts this exact sweep), mouth pinned to the flame origin.
+// Flame first ('lighter', painting + true particle jet at the
+// same near-full alpha the solid dragon is drawn at, so the two
+// read at one solidity), dragon after ('source-over', alpha 1):
+// the head and jaw always cover the flame root, so no second
+// ghost mouth can poke out past the real one.
+interface DragonSeg {
+  x: number;
+  y: number;
+  r: number;
+  ang: number;
+}
+interface DragonPose {
+  spine: DragonSeg[];
+  headX: number;
+  headY: number;
+  headAng: number;
+  jaw: number;
+  blend: number;
+  charge: number;
+  breathT: number;
+  flap: number;
+  flapLag: number;
+  spread: number;
+  frill: number;
+  yawn: number;
+  snort: number;
+  blink: number;
+  tailFlare: number;
+  mawX: number;
+  mawY: number;
+  flameAngle: number;
+  flameAlpha: number;
+  flameFront: number;
+}
+
+function dragonAngleLerp(a: number, b: number, t: number): number {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+function dragonLerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+// Body radius along the spine (u: 0 head -> 1 tail): slim neck,
+// deep chest under the wings, long tapering tail.
+function dragonRadius(u: number): number {
+  const keys: Array<[number, number]> = [
+    [0, 12.5],
+    [0.1, 15],
+    [0.22, 23],
+    [0.38, 24.5],
+    [0.55, 19],
+    [0.72, 12.5],
+    [0.88, 7],
+    [1, 3.4],
+  ];
+  for (let i = 0; i < keys.length - 1; i++) {
+    const a = keys[i]!;
+    const b = keys[i + 1]!;
+    if (u <= b[0]) {
+      const p = (u - a[0]) / (b[0] - a[0]);
+      return dragonLerp(a[1], b[1], 0.5 - 0.5 * Math.cos(p * Math.PI));
+    }
+  }
+  return 3.4;
+}
+
+// Sample a Catmull-Rom spline through head->tail key points.
+function dragonSpline(
+  keys: Array<[number, number]>,
+  n: number,
+): Array<{ x: number; y: number }> {
+  const pts: Array<{ x: number; y: number }> = [];
+  const m = keys.length - 1;
+  for (let i = 0; i < n; i++) {
+    const u = (i / (n - 1)) * m;
+    const k = Math.min(m - 1, Math.floor(u));
+    const f = u - k;
+    const p0 = keys[Math.max(0, k - 1)]!;
+    const p1 = keys[k]!;
+    const p2 = keys[k + 1]!;
+    const p3 = keys[Math.min(m, k + 2)]!;
+    const cr = (a: number, b: number, c: number, d: number) =>
+      0.5 *
+      (2 * b +
+        (-a + c) * f +
+        (2 * a - 5 * b + 4 * c - d) * f * f +
+        (-a + 3 * b - 3 * c + d) * f * f * f);
+    pts.push({ x: cr(p0[0], p1[0], p2[0], p3[0]), y: cr(p0[1], p1[1], p2[1], p3[1]) });
+  }
+  return pts;
+}
+
+interface DragonIdleParams {
+  flapAmp: number;
+  wingLift: number;
+  spread: number;
+  frill: number;
+  jaw: number;
+  tailFlare: number;
+}
+
+function dragonPose(s: BattleState): DragonPose | null {
+  const dragon = s.dragon;
+  if (!dragon) return null;
+  const t = s.elapsed;
+  const age = Math.max(0, t - dragon.born);
+  const N = 30;
+  // Fly-in: the whole dragon sweeps in from the top-left corner,
+  // already swimming and beating its wings as it comes.
+  const enterP = seg(age, 0, DRAGON_ENTRANCE_T);
+  const enter = 1 - Math.pow(1 - enterP, 3);
+  // Breath timeline (engine startDragonBreath owns the clock).
+  const bt = dragon.breathStart >= 0 ? t - dragon.breathStart : -1;
+  const breathing = bt >= 0 && bt <= DRAGON_DUR + 0.4;
+  const blend = breathing
+    ? smooth01(seg(bt, 0, DRAGON_SWOOP_T)) *
+      (1 - smooth01(seg(bt, DRAGON_IGNITE_T + DRAGON_SWEEP_T + 0.18, DRAGON_DUR)))
+    : 0;
+  const charge = breathing ? seg(bt, 0.22, DRAGON_IGNITE_T) * (1 - seg(bt, DRAGON_IGNITE_T, DRAGON_IGNITE_T + 0.1)) : 0;
+  // Flame axis: rear back while charging, ignite steep at the near
+  // road, rake up to the far edge on the smooth01 sweep the
+  // engine's damage timing inverts.
+  let flameAngle = DRAGON_SWEEP_A0;
+  if (breathing) {
+    if (bt < DRAGON_IGNITE_T) {
+      flameAngle = DRAGON_SWEEP_A0 - 0.12 * Math.sin(seg(bt, 0.2, DRAGON_IGNITE_T) * Math.PI);
+    } else {
+      const p = smooth01(seg(bt, DRAGON_IGNITE_T, DRAGON_IGNITE_T + DRAGON_SWEEP_T));
+      flameAngle = DRAGON_SWEEP_A0 + (DRAGON_SWEEP_A1 - DRAGON_SWEEP_A0) * p;
+    }
+  }
+  const flameAlpha = breathing
+    ? seg(bt, DRAGON_IGNITE_T, DRAGON_IGNITE_T + 0.06) *
+      (1 - seg(bt, DRAGON_IGNITE_T + DRAGON_SWEEP_T + 0.02, DRAGON_IGNITE_T + DRAGON_SWEEP_T + 0.36))
+    : 0;
+  const flameFront = breathing ? smooth01(seg(bt, DRAGON_IGNITE_T, DRAGON_IGNITE_T + DRAGON_PUSH_T)) : 0;
+
+  // ---- idle behaviours, crossfading point-for-point ----
+  // Each behaviour is a spine curve + head angle + wing/frill/jaw
+  // parameters; the timeline morphs between consecutive poses over
+  // the last 1.5 s of each beat, so the dragon is always doing
+  // something and never snaps. Order: 悬停起伏 -> 探头张望 ->
+  // 盘旋 -> 舒展甩尾滑翔， then repeat.
+  const bob = Math.sin(t * 2.35) * 6.5;
+  const sway = Math.sin(t * 0.85) * 4;
+  // 1) hover: S-curve coil, bobbing on strong wingbeats
+  const hoverPts = dragonSpline(
+    [
+      [374 + sway, 126 + bob],
+      [332 + sway, 112 + bob],
+      [284, 120 + bob * 0.7],
+      [250, 146 + bob * 0.4],
+      [234, 182],
+      [248, 214],
+      [284, 226],
+      [320, 212],
+    ],
+    N,
+  );
+  // 2) look around: reared up, head scanning, then a yawn + snort
+  const lookAng = 0.12 + 0.52 * Math.sin(t * 0.82) + 0.16 * Math.sin(t * 2.15 + 1.3);
+  const lookPts = dragonSpline(
+    [
+      [358, 116 + bob * 0.6],
+      [320, 102 + bob * 0.6],
+      [278, 110 + bob * 0.4],
+      [246, 134],
+      [232, 168],
+      [246, 202],
+      [282, 214],
+      [316, 202],
+    ],
+    N,
+  );
+  for (let i = 0; i < N; i++) {
+    const w = Math.max(0, 1 - (i / N) * 3.4);
+    const p = lookPts[i]!;
+    p.x += Math.cos(lookAng) * 13 * w;
+    p.y += Math.sin(lookAng) * 13 * w - 4 * w;
+  }
+  // 3) circle: lagged ellipse, each segment where the head was a
+  // beat ago — banking around the top-left corner
+  const theta = 0.6 + (t * Math.PI * 2) / DRAGON_CIRCLE_PERIOD;
+  const circlePts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < N; i++) {
+    const th = theta - i * 0.098;
+    circlePts.push({
+      x: DRAGON_CIRCLE_X + (DRAGON_CIRCLE_RX + 14) * Math.cos(th),
+      y: DRAGON_CIRCLE_Y + (DRAGON_CIRCLE_RY + 5) * Math.sin(th),
+    });
+  }
+  const circleHeadAng = Math.atan2(
+    (DRAGON_CIRCLE_RY + 5) * Math.cos(theta),
+    -(DRAGON_CIRCLE_RX + 14) * Math.sin(theta),
+  );
+  // 4) stretch & glide: body drawn out in a long arc, wings held
+  // wide, tail flicking with a big travelling wave
+  const stretchPts = dragonSpline(
+    [
+      [400, 134 + bob * 0.35],
+      [350, 116 + bob * 0.35],
+      [294, 108],
+      [240, 116],
+      [194, 138],
+      [164, 170],
+      [152, 204],
+      [170, 230],
+    ],
+    N,
+  );
+  const idleSets: Array<{
+    pts: Array<{ x: number; y: number }>;
+    headAng: number;
+    waveAmp: number;
+    waveSpeed: number;
+    params: DragonIdleParams;
+    dur: number;
+  }> = [
+    {
+      pts: hoverPts,
+      headAng: 0.24 + 0.1 * Math.sin(t * 1.25),
+      waveAmp: 6,
+      waveSpeed: 3.4,
+      params: { flapAmp: 1.12, wingLift: 0.02, spread: 0.96, frill: 0.35, jaw: 0.1, tailFlare: 0.3 },
+      dur: 5.2,
+    },
+    {
+      pts: lookPts,
+      headAng: lookAng,
+      waveAmp: 4.5,
+      waveSpeed: 2.8,
+      params: { flapAmp: 0.85, wingLift: -0.04, spread: 0.92, frill: 0.8, jaw: 0.12, tailFlare: 0.45 },
+      dur: 5.6,
+    },
+    {
+      pts: circlePts,
+      headAng: circleHeadAng,
+      waveAmp: 5,
+      waveSpeed: 3.6,
+      params: { flapAmp: 0.8, wingLift: 0.16, spread: 1.0, frill: 0.25, jaw: 0.09, tailFlare: 0.35 },
+      dur: 5.6,
+    },
+    {
+      pts: stretchPts,
+      headAng: 0.14 + 0.06 * Math.sin(t * 0.9),
+      waveAmp: 11,
+      waveSpeed: 4.6,
+      params: { flapAmp: 0.22, wingLift: 0.58, spread: 1.14, frill: 0.15, jaw: 0.07, tailFlare: 1 },
+      dur: 5.0,
+    },
+  ];
+  const cycle = idleSets.reduce((a, b) => a + b.dur, 0);
+  let local = age % cycle;
+  let curIdx = 0;
+  let lookLocal = -1;
+  {
+    let acc = 0;
+    for (let i = 0; i < idleSets.length; i++) {
+      const d = idleSets[i]!.dur;
+      if (i === 1 && local >= acc && local < acc + d) lookLocal = local - acc;
+      if (local < acc + d) {
+        curIdx = i;
+        local = local - acc;
+        break;
+      }
+      acc += d;
+    }
+  }
+  const cur = idleSets[curIdx]!;
+  const nxt = idleSets[(curIdx + 1) % idleSets.length]!;
+  const morph = smooth01(seg(local, cur.dur - 1.5, cur.dur));
+  // Yawn + snort live inside the look-around beat: jaw gapes with
+  // a throat ember, then a smoke snort as it shuts.
+  const yawn =
+    lookLocal >= 0
+      ? smooth01(seg(lookLocal, 2.7, 3.5)) * (1 - smooth01(seg(lookLocal, 4.1, 4.7)))
+      : 0;
+  const snort = lookLocal >= 0 ? seg(lookLocal, 4.55, 4.75) * (1 - seg(lookLocal, 4.75, 5.5)) : 0;
+  const idleParams: DragonIdleParams = {
+    flapAmp: dragonLerp(cur.params.flapAmp, nxt.params.flapAmp, morph),
+    wingLift: dragonLerp(cur.params.wingLift, nxt.params.wingLift, morph),
+    spread: dragonLerp(cur.params.spread, nxt.params.spread, morph),
+    frill: dragonLerp(cur.params.frill, nxt.params.frill, morph),
+    jaw: dragonLerp(cur.params.jaw, nxt.params.jaw, morph),
+    tailFlare: dragonLerp(cur.params.tailFlare, nxt.params.tailFlare, morph),
+  };
+  const waveAmp = dragonLerp(cur.waveAmp, nxt.waveAmp, morph);
+  const waveSpeed = dragonLerp(cur.waveSpeed, nxt.waveSpeed, morph);
+  const idleHeadAng = dragonAngleLerp(cur.headAng, nxt.headAng, morph);
+
+  // Spine points: idle morph (with swim wave + entrance offset)
+  // blended into the breath coil (bezier behind the head anchor).
+  const pts: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < N; i++) {
+    const u = i / (N - 1);
+    const a = cur.pts[i]!;
+    const b = nxt.pts[i]!;
+    let ix = dragonLerp(a.x, b.x, morph);
+    let iy = dragonLerp(a.y, b.y, morph);
+    // travelling swim wave along the local spine normal
+    const aPrev = cur.pts[Math.max(0, i - 1)]!;
+    const aNext = cur.pts[Math.min(N - 1, i + 1)]!;
+    const txv = aPrev.x - aNext.x;
+    const tyv = aPrev.y - aNext.y;
+    const tl = Math.hypot(txv, tyv) || 1;
+    const wave = Math.sin(t * waveSpeed - u * 9.5) * waveAmp * (0.25 + u * 1.15);
+    ix += (-tyv / tl) * wave + (1 - enter) * -470 * (1 - blend);
+    iy += (txv / tl) * wave + (1 - enter) * -118 * (1 - blend);
+    // breath coil: quadratic bezier head anchor -> high control
+    // -> tail tucked low-left, whole dragon inside the frame
+    const bx = (1 - u) * (1 - u) * DRAGON_HEAD_X + 2 * (1 - u) * u * 142 + u * u * 104;
+    const by = (1 - u) * (1 - u) * DRAGON_HEAD_Y + 2 * (1 - u) * u * 66 + u * u * 200;
+    const breathWave = Math.sin(t * 3.6 - u * 9.5) * (1.5 + u * 5);
+    const lift = Math.sin(blend * Math.PI) * -13;
+    pts.push({
+      x: ix + (bx + breathWave * 0.5 - ix) * blend,
+      y: iy + (by + breathWave * 0.7 - iy) * blend + lift * (1 - u * 0.5),
+    });
+  }
+  const spine: DragonSeg[] = pts.map((p, i) => {
+    const prev = pts[Math.max(0, i - 1)] ?? p;
+    const next = pts[Math.min(N - 1, i + 1)] ?? p;
+    const u = i / (N - 1);
+    return {
+      x: p.x,
+      y: p.y,
+      r: dragonRadius(u) * (1 + 0.03 * Math.sin(t * 2.2 - u * 6)),
+      ang: Math.atan2(prev.y - next.y, prev.x - next.x),
+    };
+  });
+  const head = spine[0] ?? { x: DRAGON_CIRCLE_X, y: DRAGON_CIRCLE_Y, r: 13, ang: 0 };
+  const headAng = dragonAngleLerp(idleHeadAng, flameAngle, blend);
+  const jawIdle = idleParams.jaw + 0.04 * Math.sin(t * 1.7) + yawn * 0.62;
+  const jawBreath = breathing
+    ? Math.max(seg(bt, 0.25, DRAGON_IGNITE_T) * 0.52, flameAlpha > 0.02 ? 0.62 : 0) *
+      (1 - seg(bt, DRAGON_IGNITE_T + DRAGON_SWEEP_T + 0.1, DRAGON_DUR))
+    : 0;
+  const jaw = jawIdle + (jawBreath - jawIdle) * blend;
+  // Wing flap: one continuous phase; behaviours change only the
+  // amplitude and the held lift (glide = slow, wide, raised), so
+  // the beat never jumps. Deeper while swooping / breathing.
+  const flapAmp = dragonLerp(idleParams.flapAmp, 1.18, blend) + (1 - enter) * 0.45;
+  const wingLift = dragonLerp(idleParams.wingLift, 0.08, blend);
+  const flapPhase = t * ((Math.PI * 2) / 1.02);
+  const flap = wingLift + Math.sin(flapPhase) * 0.52 * flapAmp + Math.sin(flapPhase * 2 + 0.7) * 0.11 * flapAmp;
+  const flapLag = Math.cos(flapPhase) * flapAmp;
+  // Blink every few seconds; eyes squeeze shut through the yawn
+  // and narrow to slits while breathing fire.
+  const blinkPhase = t % 4.3;
+  const blink = Math.max(
+    blinkPhase < 0.16 ? Math.sin((blinkPhase / 0.16) * Math.PI) : 0,
+    yawn * 0.75,
+    blend * 0.45,
+  );
+  return {
+    spine,
+    headX: head.x,
+    headY: head.y,
+    headAng,
+    jaw,
+    blend,
+    charge,
+    breathT: bt,
+    flap,
+    flapLag,
+    spread: dragonLerp(idleParams.spread, 1.02, blend),
+    frill: dragonLerp(idleParams.frill, 1, blend),
+    yawn: yawn * (1 - blend),
+    snort: snort * (1 - blend),
+    blink,
+    tailFlare: dragonLerp(idleParams.tailFlare, 0.65, blend),
+    mawX: head.x + Math.cos(headAng) * 43,
+    mawY: head.y + Math.sin(headAng) * 43 + 3,
+    flameAngle,
+    flameAlpha,
+    flameFront,
+  };
+}
+
+export function drawAncientDragon(g: CanvasRenderingContext2D, s: BattleState, now: number) {
+  const pose = dragonPose(s);
+  if (!pose) return;
+  // B 卡通夸张风古龙（cartoon.ts）：pose 时序/火焰轴向与结算不变。
+  drawCartoonDragon(g, pose, now, s.elapsed);
+  return;
+  // 以下为改风格前贴图版古龙，保留作回退（不可达）。
+  const pose2 = pose as NonNullable<typeof pose>;
+  const t = s.elapsed;
+  const dragon = s.dragon;
+  // ---- flame first, under the dragon: painting + true particle
+  // jet at the dragon's own solidity (alpha ~0.95-1), root buried
+  // in the open jaw so the head drawn after covers the seam.
+  if (pose2.flameAlpha > 0.01) {
+    const angle = pose2.flameAngle;
+    const length = dragonFlameLength(angle) * (0.1 + 0.9 * pose2.flameFront);
+    const env = pose2.flameAlpha;
+    // heat light + splash where the axis meets the road
+    const tan = Math.tan(angle);
+    if (tan > 0.16) {
+      const gx = pose2.mawX + (ROAD_Y + 16 - pose2.mawY) / tan;
+      if (gx > pose2.mawX + 30 && gx < W + 60) {
+        g.save();
+        g.translate(Math.min(gx, W - 10), ROAD_Y + 26);
+        g.scale(1, 0.18);
+        fxGlow(g, 0, 0, 150, "#7c2a1c", env * 0.16);
+        g.restore();
+        drawFlamePlume(g, Math.min(gx, W - 16), ROAD_Y + 26, {
+          width: 110,
+          height: 50 + 10 * Math.sin(now / 240),
+          time: t,
+          seed: (dragon?.breaths ?? 1) * 7.31,
+          alpha: env * 0.85,
+          count: 44,
+          palette: "crimson",
+          lean: 30,
+          baseSquash: 0.22,
+        });
+      }
+    }
+    const flameUrl: string = FX_URLS["dragon-flame"] ?? "";
+    const flame = spriteImage(flameUrl);
+    if (imgReady(flame)) {
+      // painting staged so its measured root (fx 0.29 / fy 0.454)
+      // sits in the jaw and its tip lands on the flame front;
+      // squashed to the cone's width so the breath stays moderate
+      const wp = length / 0.71;
+      const hp = wp * 0.5625 * 0.42 * FX_SCALE;
+      g.save();
+      g.globalCompositeOperation = "lighter";
+      g.globalAlpha = env * 0.95;
+      g.imageSmoothingEnabled = true;
+      g.imageSmoothingQuality = "high";
+      g.translate(pose2.mawX, pose2.mawY);
+      g.rotate(angle);
+      g.drawImage(flame, -0.29 * wp, -0.454 * hp, wp, hp);
+      g.restore();
+    }
+    drawFlameJet(g, pose2.mawX + Math.cos(angle) * 8, pose2.mawY + Math.sin(angle) * 8, {
+      angle,
+      length,
+      width: 152,
+      time: t,
+      seed: (dragon?.breaths ?? 1) * 17.3 + 15.7,
+      alpha: env,
+      front: 1,
+      palette: "crimson",
+      count: 430,
+    });
+    // embers hurled along the axis, guttering downstream
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    g.lineCap = "round";
+    for (let i = 0; i < 30; i++) {
+      const seed = (dragon?.breaths ?? 1) * 31.7 + i * 11.7;
+      const f = (t / (1.05 + fxHash(seed) * 0.5) + fxHash(seed + 2)) % 1;
+      const spread = (fxHash(seed + 1) - 0.5) * 2;
+      const ex = pose2.mawX + Math.cos(angle) * length * f - Math.sin(angle) * spread * (14 + f * 74) * FX_SCALE;
+      const ey = pose2.mawY + Math.sin(angle) * length * f + Math.cos(angle) * spread * (14 + f * 74) * FX_SCALE - f * f * 16;
+      const a = env * Math.min(1, f * 9) * Math.pow(1 - f, 0.7) * (0.55 + 0.45 * Math.abs(Math.sin(now / 55 + i * 2.9)));
+      if (a <= 0.01) continue;
+      const size = (1.6 + fxHash(seed + 3) * 2.4) * FX_SCALE * (1 - f * 0.45);
+      g.globalAlpha = a;
+      g.fillStyle = i % 3 === 0 ? "#fcd34d" : i % 3 === 1 ? "#fb923c" : "#ea580c";
+      g.beginPath();
+      g.arc(ex, ey, size, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+    fxGlow(g, pose2.mawX + Math.cos(angle) * 20, pose2.mawY + Math.sin(angle) * 20, 30, "#cf5a26", 0.24 * env);
+  }
+  // throat charge: embers suck inward to the maw before ignition
+  if (pose2.charge > 0.02 && pose2.flameAlpha <= 0.02) {
+    fxGather(g, pose2.mawX + 10, pose2.mawY, 38, "#e07b2e", pose2.charge, 41.3, 12, 0.8);
+    fxGlow(g, pose2.mawX + 4, pose2.mawY, 8 + 15 * pose2.charge, "#cf5a26", 0.3 * pose2.charge);
+  }
+  // idle ember motes drifting around the resident dragon
+  if (pose2.blend < 0.6) {
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    for (let i = 0; i < 12; i++) {
+      const seed = i * 13.73 + 5.1;
+      const ph = (t / (3.4 + fxHash(seed) * 2.6) + fxHash(seed + 1)) % 1;
+      const mx = 300 + (fxHash(seed + 2) - 0.5) * 240 + Math.sin(t * 0.7 + i * 2.3) * 9;
+      const my = 158 - ph * 104;
+      const a = Math.sin(ph * Math.PI) * 0.3 * (1 - pose2.blend);
+      if (a <= 0.01) continue;
+      g.globalAlpha = a;
+      g.fillStyle = i % 3 === 0 ? "#fcd34d" : "#fb923c";
+      g.beginPath();
+      g.arc(mx, my, 1.1 + fxHash(seed + 3) * 1.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+  }
+  // ---- the dragon itself: C-model cut-part skeletal rig
+  // (dragonRig.ts). If the part art has not landed yet the rig
+  // draws nothing — no code-drawn stand-in dragon.
+  drawDragonRig(g, {
+    t,
+    headX: pose2.headX,
+    headY: pose2.headY,
+    headAng: pose2.headAng,
+    jaw: pose2.jaw,
+    blend: pose2.blend,
+    charge: pose2.charge,
+    flameAlpha: pose2.flameAlpha,
+    flap: pose2.flap,
+    flapLag: pose2.flapLag,
+    spread: pose2.spread,
+    frill: pose2.frill,
+    yawn: pose2.yawn,
+    snort: pose2.snort,
+    tailFlare: pose2.tailFlare,
+    mawX: pose2.mawX,
+    mawY: pose2.mawY,
+  });
+  // firelight washing the jaw and throat while it breathes
+  if (pose2.flameAlpha > 0.02) {
+    const flick = 0.85 + 0.15 * Math.sin(now / 43) * Math.sin(now / 67 + 1);
+    fxGlow(g, pose2.mawX - 14, pose2.mawY + 8, 52, "#cf5a26", 0.16 * pose2.flameAlpha * flick);
+  }
 }
 
 // 精灵贯穿箭's launch array: a blue-white rune circle that blooms
@@ -790,87 +2164,899 @@ function drawSwimSprite(
 // launch points sit inside the array's disc). Two rings counter-
 // rotate, rune ticks ride the rim, satellite sigils orbit, and
 // sparks stream right out of the core while the arrows launch.
-function drawPierceCircle(g: CanvasRenderingContext2D, cx: number, cy: number, k: number, now: number) {
-  const bloom = smooth01(Math.min(1, k * 3.2));
-  if (bloom <= 0.01) return;
-  const alpha = Math.min(1, k * 6) * (k > 0.68 ? Math.max(0, 1 - (k - 0.68) / 0.32) : 1);
-  const R = 62 * (0.55 + 0.45 * bloom);
-  fxGlow(g, cx, cy, R * 1.9, "#7dd3fc", 0.4 * alpha);
+// Unified arrow grammar (user 2026-12-15: 所有箭类卡统一法阵出现
+// 蓄势射出位移拖尾命中）: every arrow card blooms a launch array,
+// charges inside it, then the arrow(s) truly travel with a trail
+// and hit on arrival. The array is one shared instrument; size and
+// palette carry the card's identity — 奥术箭雨 small violet,
+// 精灵贯穿箭 cyan, 闪电箭 electric violet-yellow, 终焉之箭 huge
+// deep-indigo (drawn in geminiFx.ts beside its sequence art).
+interface ArrowArrayPalette {
+  glow: string;
+  rim: string;
+  ring: string;
+  tick: string;
+  dash: string;
+  sat: string;
+  coreMid: string;
+  coreEdge: string;
+  spark: string;
+}
+function drawArrowArray(
+  g: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  baseR: number,
+  bloom: number,
+  alpha: number,
+  charging: boolean,
+  now: number,
+  pal: ArrowArrayPalette,
+) {
+  if (bloom <= 0.01 || alpha <= 0.01) return;
+  const R = baseR * FX_SCALE * (0.55 + 0.45 * bloom);
+  fxGlow(g, cx, cy, (R * 1.9) / FX_SCALE, pal.glow, (0.25 + 0.45 * bloom) * alpha);
   g.save();
   g.globalAlpha = alpha;
   g.translate(cx, cy);
-  // outer ring + rim ring
-  g.strokeStyle = "#bfdbfe";
-  g.lineWidth = 3;
+  g.strokeStyle = pal.rim;
+  g.lineWidth = Math.max(2 * FX_SCALE, baseR * FX_SCALE * 0.048);
   g.beginPath();
   g.arc(0, 0, R, 0, Math.PI * 2);
   g.stroke();
-  g.strokeStyle = "rgba(147,197,253,0.8)";
-  g.lineWidth = 1.4;
+  g.strokeStyle = pal.ring;
+  g.lineWidth = 1.4 * FX_SCALE;
   g.beginPath();
   g.arc(0, 0, R * 0.86, 0, Math.PI * 2);
   g.stroke();
-  // rune ticks riding the rim, turning with the array
-  g.fillStyle = "#dbeafe";
+  g.fillStyle = pal.tick;
   for (let i = 0; i < 12; i++) {
     const a = now / 2400 + (i * Math.PI) / 6;
     g.save();
     g.rotate(a);
     g.translate(R * 0.93, 0);
     g.rotate(Math.PI / 4);
-    g.fillRect(-2.6, -2.6, 5.2, 5.2);
+    const ts = baseR * FX_SCALE * 0.042;
+    g.fillRect(-ts, -ts, ts * 2, ts * 2);
     g.restore();
   }
-  // dashed inner ring counter-rotating against the rim
-  g.strokeStyle = "rgba(147,197,253,0.9)";
-  g.lineWidth = 2;
-  g.setLineDash([10, 7]);
+  g.strokeStyle = pal.dash;
+  g.lineWidth = 2 * FX_SCALE;
+  g.setLineDash([10 * FX_SCALE, 7 * FX_SCALE]);
   g.lineDashOffset = now / 18;
   g.beginPath();
   g.arc(0, 0, R * 0.62, 0, Math.PI * 2);
   g.stroke();
   g.setLineDash([]);
-  // satellite sigils orbiting between the rings
-  g.strokeStyle = "#93c5fd";
-  g.fillStyle = "#eff6ff";
-  g.lineWidth = 1.6;
+  g.strokeStyle = pal.sat;
+  g.fillStyle = pal.spark;
+  g.lineWidth = 1.6 * FX_SCALE;
   for (let i = 0; i < 5; i++) {
     const a = -now / 1700 + (i * Math.PI * 2) / 5;
     const sx = Math.cos(a) * R * 0.74;
     const sy = Math.sin(a) * R * 0.74;
     g.beginPath();
-    g.arc(sx, sy, 4.6, 0, Math.PI * 2);
+    g.arc(sx, sy, baseR * FX_SCALE * 0.074, 0, Math.PI * 2);
     g.stroke();
     g.beginPath();
-    g.arc(sx, sy, 1.5, 0, Math.PI * 2);
+    g.arc(sx, sy, 1.5 * FX_SCALE, 0, Math.PI * 2);
     g.fill();
   }
-  // the bright core the arrows pour out of
   const core = g.createRadialGradient(0, 0, 0.5, 0, 0, R * 0.3);
   core.addColorStop(0, "rgba(255,255,255,0.95)");
-  core.addColorStop(0.5, "rgba(191,219,254,0.55)");
-  core.addColorStop(1, "rgba(147,197,253,0)");
+  core.addColorStop(0.5, pal.coreMid);
+  core.addColorStop(1, pal.coreEdge);
   g.fillStyle = core;
   g.beginPath();
   g.arc(0, 0, R * 0.3, 0, Math.PI * 2);
   g.fill();
   g.restore();
-  // sparks streaming right out of the core while the arrows launch
-  if (k < 0.55) {
+  if (charging) {
+    // sparks converge INTO the core while the arrow draws back
     g.save();
-    g.fillStyle = "#eff6ff";
-    for (let i = 0; i < 6; i++) {
-      const ph = ((now / 420) + i / 6) % 1;
-      const sx = cx + 8 + ph * 120;
-      const sy = cy + Math.sin(i * 2.4) * 16 * (1 - ph) + ph * 10;
-      g.globalAlpha = alpha * (1 - ph) * (1 - k / 0.55) * 0.85;
+    g.fillStyle = pal.spark;
+    for (let i = 0; i < 8; i++) {
+      const ph = ((now / 380) + i / 8) % 1;
+      const a = i * 2.4 + now / 900;
+      const rr = R * (1.7 - 1.35 * ph);
+      g.globalAlpha = alpha * ph * 0.9;
       g.beginPath();
-      g.arc(sx, sy, 2.2 - ph * 1.1, 0, Math.PI * 2);
+      g.arc(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr * 0.8, (2.4 - ph * 1.2) * FX_SCALE, 0, Math.PI * 2);
       g.fill();
     }
     g.restore();
   }
 }
+
+const PIERCE_PALETTE: ArrowArrayPalette = {
+  glow: "#22d3ee", rim: "#cffafe", ring: "rgba(103,232,249,0.8)", tick: "#ecfeff",
+  dash: "rgba(103,232,249,0.9)", sat: "#67e8f9", coreMid: "rgba(165,243,252,0.55)",
+  coreEdge: "rgba(34,211,238,0)", spark: "#ecfeff",
+};
+const ARCANE_PALETTE: ArrowArrayPalette = {
+  glow: "#a855f7", rim: "#e9d5ff", ring: "rgba(192,132,252,0.8)", tick: "#f5f3ff",
+  dash: "rgba(192,132,252,0.9)", sat: "#c084fc", coreMid: "rgba(216,180,254,0.55)",
+  coreEdge: "rgba(168,85,247,0)", spark: "#f5f3ff",
+};
+const ARC_PALETTE: ArrowArrayPalette = {
+  glow: "#8b5cf6", rim: "#fef9c3", ring: "rgba(196,181,253,0.85)", tick: "#fef08a",
+  dash: "rgba(253,224,71,0.9)", sat: "#c4b5fd", coreMid: "rgba(221,214,254,0.55)",
+  coreEdge: "rgba(139,92,246,0)", spark: "#fef9c3",
+};
+
+// One pierce arrow's staged pose on its own clock (user
+// 2026-12-15: 分开射出、间隔不要太大、要有向后拉然后射出的动作）.
+// Arrow i (its index rides in e.mag) is nocked at i ×
+// PIERCE_STAGGER_T: it condenses FORWARD inside the array, draws
+// BACK PIERCE_PULL px over PIERCE_DRAW_T with a smoothstep pull
+// that settles into a brief full-draw hold (a faint tension
+// tremble at full draw), then releases from the drawn-back point
+// and truly travels the road — continuous position, no teleport,
+// no stretching. The sprite and procedural branches both read
+// this pose, so they can never drift apart.
+interface PiercePose {
+  visible: boolean;
+  flying: boolean;
+  head: { x: number; y: number; ang: number };
+  alpha: number;
+  drawP: number;
+  sinceLaunch: number;
+  travel: number;
+  launchX: number;
+  launchY: number;
+}
+function piercePose(e: Effect, t: number, now: number): PiercePose {
+  const idx = Math.min(2, Math.max(0, Math.round(e.mag ?? 0)));
+  const startT = idx * PIERCE_STAGGER_T;
+  const launchT = pierceLaunchT(idx);
+  const base = projArc(e.x, e.y, e.x2, e.y2, 0, 30);
+  const drawnOff = PIERCE_NOCK_FWD - PIERCE_PULL;
+  const launchX = e.x + drawnOff * Math.cos(base.ang);
+  const launchY = e.y + drawnOff * Math.sin(base.ang);
+  if (t < startT) {
+    return { visible: false, flying: false, head: base, alpha: 0, drawP: 0, sinceLaunch: -1, travel: 0, launchX, launchY };
+  }
+  if (t < launchT) {
+    const p = (t - startT) / PIERCE_DRAW_T;
+    // the pull: smoothstep over the first 86% of the draw, then a
+    // held full draw — the arrow visibly travels BACK 58 px and
+    // strains there for a beat before it is loosed
+    const pullP = smooth01(Math.min(1, p / 0.86));
+    const holdP = Math.min(1, Math.max(0, (p - 0.86) / 0.14));
+    const tremble = Math.sin(now / 26 + idx * 2.3) * 1.2 * holdP;
+    const off = PIERCE_NOCK_FWD - PIERCE_PULL * pullP + tremble;
+    return {
+      visible: true,
+      flying: false,
+      head: {
+        x: e.x + off * Math.cos(base.ang),
+        y: e.y + off * Math.sin(base.ang),
+        ang: base.ang,
+      },
+      // condenses solid as it draws, so the pull reads on a real
+      // arrow, not a fading ghost
+      alpha: 0.2 + 0.8 * smooth01(Math.min(1, p / 0.3)),
+      drawP: pullP,
+      sinceLaunch: t - launchT,
+      travel: 0,
+      launchX,
+      launchY,
+    };
+  }
+  const sinceLaunch = t - launchT;
+  const travel = Math.min(1, sinceLaunch / PIERCE_TRAVEL_T);
+  return {
+    visible: true,
+    flying: true,
+    head: projArc(launchX, launchY, e.x2, e.y2, travel, 30),
+    alpha: travel < 1 ? 1 : Math.max(0, 1 - (sinceLaunch - PIERCE_TRAVEL_T) / 0.28),
+    drawP: 1,
+    sinceLaunch,
+    travel,
+    launchX,
+    launchY,
+  };
+}
+
+function drawPierceCircle(g: CanvasRenderingContext2D, cx: number, cy: number, t: number, now: number) {
+  // The cyan array blooms open across the first arrow's draw,
+  // sparks converging into the core while any arrow is still
+  // drawing back, then holds through the three staggered releases
+  // (each one pulses a ring out of the core and streams sparks
+  // right along that arrow's row) and dissolves as they fly.
+  const bloom = smooth01(Math.min(1, t / PIERCE_DRAW_T));
+  const alpha = Math.min(1, t / 0.12) * (t > 0.85 ? Math.max(0, 1 - (t - 0.85) / 0.4) : 1);
+  drawArrowArray(g, cx, cy, 62, bloom, alpha, t < pierceLaunchT(2), now, PIERCE_PALETTE);
+  for (let a = 0; a < 3; a++) {
+    const since = t - pierceLaunchT(a);
+    if (since < 0 || since > 0.24) continue;
+    const lp = since / 0.24;
+    const rowY = cy + (a - 1) * 30;
+    // release pulse: a ring expanding out of the core, one per shot
+    g.save();
+    g.strokeStyle = "#a5f3fc";
+    g.lineWidth = (2.5 * (1 - lp) + 0.5) * FX_SCALE;
+    g.globalAlpha = alpha * (1 - lp) * 0.55;
+    g.beginPath();
+    g.arc(cx, cy, (18 + 64 * lp) * FX_SCALE, 0, Math.PI * 2);
+    g.stroke();
+    // sparks streaming right along the loosed arrow's row
+    g.fillStyle = "#ecfeff";
+    for (let i = 0; i < 5; i++) {
+      const ph = ((now / 380) + i / 5) % 1;
+      const sx = cx + (10 + ph * 130) * FX_SCALE;
+      const sy = rowY + Math.sin(i * 2.4) * 10 * FX_SCALE * (1 - ph);
+      g.globalAlpha = alpha * (1 - ph) * (1 - lp) * 0.9;
+      g.beginPath();
+      g.arc(sx, sy, (2.2 - ph * 1.1) * FX_SCALE, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+  }
+}
+
+
+// ---------- 爆裂火球 rework (2026-12-14, user spec) ----------
+// 起手： a fire array forms ROTATING above the elf's head and the
+// ball is released OUT OF the array; 落地： shockwave flame front,
+// fire pillar, molten debris and burning ground (fxFireballBlast,
+// reworked again 2026-12-14 — no stacked round blobs). The array sprite
+// is split radially once into an outer ring (the thick rune band)
+// and an inner disc (the spell geometry), so the two counter-rotate
+// as separate layers instead of one picture spinning rigidly.
+let fireArrayCache: { outer: HTMLCanvasElement; inner: HTMLCanvasElement } | null = null;
+function fireArrayLayers(): { outer: HTMLCanvasElement; inner: HTMLCanvasElement } | null {
+  if (fireArrayCache) return fireArrayCache;
+  const url = FX_URLS["fire-array"];
+  if (!url) return null;
+  const img = spriteImage(url);
+  if (!imgReady(img)) return null;
+  const make = (keep: (rr: number) => number): HTMLCanvasElement | null => {
+    const c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    const cg = c.getContext("2d");
+    if (!cg) return null;
+    cg.drawImage(img, 0, 0);
+    const data = cg.getImageData(0, 0, c.width, c.height);
+    const px = data.data;
+    const cx = c.width / 2;
+    const cy = c.height / 2;
+    const R = c.width / 2;
+    for (let y = 0; y < c.height; y++) {
+      for (let x = 0; x < c.width; x++) {
+        const rr = Math.hypot(x - cx, y - cy) / R;
+        const i = (y * c.width + x) * 4;
+        px[i + 3] = (px[i + 3] ?? 0) * keep(rr);
+      }
+    }
+    cg.putImageData(data, 0, 0);
+    return c;
+  };
+  // outer band from rr≈0.60 out; inner geometry inside rr≈0.66;
+  // the feathered overlap hides the seam while they counter-rotate
+  const outer = make((rr) => Math.min(1, Math.max(0, (rr - 0.585) / 0.055)));
+  const inner = make((rr) => Math.min(1, Math.max(0, (0.675 - rr) / 0.055)));
+  if (!outer || !inner) return null;
+  fireArrayCache = { outer, inner };
+  return fireArrayCache;
+}
+
+function drawFireArray(g: CanvasRenderingContext2D, cx: number, cy: number, size: number, alpha: number, rot: number) {
+  const layers = fireArrayLayers();
+  if (!layers || alpha <= 0.01) return;
+  fxGlow(g, cx, cy, size * 0.52, "#7c2a1c", 0.15 * alpha);
+  g.save();
+  g.globalAlpha = Math.min(1, alpha);
+  g.globalCompositeOperation = "lighter";
+  g.translate(cx, cy);
+  g.rotate(rot);
+  const dSize = size * FX_SCALE;
+  g.drawImage(layers.outer, -dSize / 2, -dSize / 2, dSize, dSize);
+  g.rotate(-rot * 2.35); // inner geometry counter-rotates against the band
+  g.drawImage(layers.inner, -dSize / 2, -dSize / 2, dSize, dSize);
+  g.restore();
+  // flame tongues licking off the ring's rim: particles born on
+  // the circumference, streaming outward and curling with the
+  // rotation, cooling as they detach (2026-12-14 particle fire)
+  drawFlamePlume(g, cx, cy - size * 0.3 * FX_SCALE, {
+    width: size * 0.86,
+    height: size * 0.34,
+    time: performance.now() / 1000,
+    seed: cx * 0.41,
+    alpha: alpha * 0.8,
+    count: 64,
+    lean: Math.sin(rot * 2) * 6,
+    baseSquash: 0.55,
+  });
+}
+
+// ---- 爆裂火球 / 陨星坠落： user-prompt paintings, split layers ----
+// (2026-12-14, user: 只能说你就是描着画了个形状内容一点都不对 —
+// 禁止代码描形状） Both cards are the four hand-painted effects
+// generated from the user's own English prompts, black backing
+// keyed off and each painting split into layers with soft spatial
+// masks (registry in fxSprites.ts, raw paintings under
+// assets/raw/media-generation-user-*):
+//   爆裂火球 painting -> ball (white-gold molten ball + tail),
+//     pillar (crimson / gold-orange flame column), ground (gold
+//     arcane cracks + shock ring lying on the floor)
+//   陨星坠落 painting -> seal (golden talisman seal), rings
+//     (concentric gold shock rings), vortex (dark-crimson
+//     karmic-fire vortex surging across the floor)
+//   落地撞击 painting -> ring (white-gold / crimson shock ring),
+//     floor (magma-cracked shattered floor) — shared by both
+//     landings at the touchdown instant
+//   业火池 painting -> tongues (low flame tongues + embers),
+//     surface (karmic-fire pool over scorched cracks) — the
+//     meteor's residual burn zone (drawLavaPool below)
+//
+// 去贴图感 (2026-12-14, user: 这次还行，就是很像贴图）: whole-layer
+// translate / scale / rotate / fade read as a sticker sliding over
+// the scene, so no layer is ever drawn rigid any more. Every layer
+// goes through fxLayer's mesh warp — the painting is cut into a
+// grid of cells and each cell is affine-mapped onto displaced
+// corners, so the artwork itself flows: flame tops sway and bulges
+// travel up the pillar while its base stays planted, ground cracks
+// breathe outward unevenly, the vortex shears in a slow swirl, the
+// ball's tail undulates behind it. On top of the warp:
+//   - edges melt into the night: each layer is pre-graded once
+//     (fxLayerCanvas) — dark fringe pixels are pulled toward the
+//     scene's deep indigo, the silhouette alpha is blurred inward
+//     and the image borders feather out, so no hard cut-out edge
+//     or black halo survives against the moonlit backdrop;
+//   - brightness breathes: per-layer brightness / saturation
+//     oscillation on incommensurate sines, synced with the light
+//     spill each blast throws on the road;
+//   - the ground answers: fxGroundContact lays a warm light pool
+//     and a dark contact shadow under every landing, throws
+//     blue-grey dust and ember debris outward along the deck, and
+//     live particles (flame plume at the base, rising embers, ash
+//     on dissipation) stitch the painting to the scene at its
+//     seams instead of leaving it floating over the road.
+// Ground layers stay perspective-squashed (sy < 1) so cracks and
+// rings lie IN the road deck instead of hanging over its front face.
+
+interface FxFlowOpts {
+  t: number; // seconds, drives the warp waves
+  ampX?: number; // horizontal sway amplitude, world px
+  ampY?: number; // vertical sway amplitude, world px
+  speed?: number; // wave speed multiplier
+  phase?: number; // per-layer phase seed so layers never sync up
+  // Which part of the layer stays planted while the rest flows:
+  // "bottom" flame bases, "center" ground spreads (edges breathe),
+  // "tail" the fireball's trailing tail, "none" free objects.
+  pin?: "bottom" | "center" | "tail" | "none";
+  bulge?: number; // travelling width bulge, fraction of layer width
+  swirl?: number; // oscillating shear, for the karmic vortex
+}
+
+interface FxLayerOpts {
+  ax?: number; // anchor x as a fraction of layer width
+  ay?: number; // anchor y as a fraction of layer height
+  sy?: number; // vertical squash (ground perspective / growth)
+  rot?: number;
+  comp?: GlobalCompositeOperation;
+  flow?: FxFlowOpts; // non-uniform mesh warp; omit only for rigid UI-like pieces
+  breathe?: number; // brightness / saturation breathing depth, 0..0.2
+  feather?: "soft" | "ground" | "object"; // edge melt profile
+}
+
+// Pre-graded layer artwork, built once per (layer, feather profile):
+// dark fringe pulled toward the night indigo, silhouette alpha
+// blurred inward, image borders feathered. This is what stops the
+// keyed painting from reading as a cut-out sticker — its dark
+// edges become the scene's own darkness instead of a black rim.
+const fxLayerCache = new Map<string, HTMLCanvasElement>();
+function fxLayerCanvas(
+  name: string,
+  img: HTMLImageElement,
+  feather: "soft" | "ground" | "object",
+): HTMLCanvasElement | HTMLImageElement {
+  const key = `${name}|${feather}`;
+  const hit = fxLayerCache.get(key);
+  if (hit) return hit;
+  const c = document.createElement("canvas");
+  c.width = img.naturalWidth;
+  c.height = img.naturalHeight;
+  const cg = c.getContext("2d");
+  if (!cg) return img;
+  cg.drawImage(img, 0, 0);
+  // border feather fractions per side: flame bases stay planted
+  // (small bottom feather), ground spreads melt on every side,
+  // the talisman seal keeps most of its hard golden edge.
+  const edge =
+    feather === "ground"
+      ? { l: 0.12, r: 0.12, t: 0.26, b: 0.2 }
+      : feather === "object"
+        ? { l: 0.035, r: 0.035, t: 0.035, b: 0.035 }
+        : { l: 0.08, r: 0.08, t: 0.1, b: 0.02 };
+  try {
+    const data = cg.getImageData(0, 0, c.width, c.height);
+    const px = data.data;
+    const smooth = (v: number) => {
+      const t = Math.min(1, Math.max(0, v));
+      return t * t * (3 - 2 * t);
+    };
+    for (let y = 0; y < c.height; y++) {
+      const v = y / c.height;
+      const fy = smooth(v / edge.t) * smooth((1 - v) / edge.b);
+      for (let x = 0; x < c.width; x++) {
+        const i = (y * c.width + x) * 4;
+        const a = px[i + 3] ?? 0;
+        if (a === 0) continue;
+        const u = x / c.width;
+        const fx = smooth(u / edge.l) * smooth((1 - u) / edge.r);
+        px[i + 3] = a * fx * fy;
+        // night grade: the darker and more transparent a pixel,
+        // the more it becomes scene indigo instead of paint-black
+        const lum = ((px[i] ?? 0) + (px[i + 1] ?? 0) + (px[i + 2] ?? 0)) / 765;
+        const mixF = Math.min(
+          0.55,
+          (feather === "ground" ? 0.4 : 0.3) * Math.pow(1 - lum, 1.5) +
+            (1 - a / 255) * 0.35,
+        );
+        if (mixF > 0.01) {
+          px[i] = (px[i] ?? 0) + (18 - (px[i] ?? 0)) * mixF;
+          px[i + 1] = (px[i + 1] ?? 0) + (24 - (px[i + 1] ?? 0)) * mixF;
+          px[i + 2] = (px[i + 2] ?? 0) + (52 - (px[i + 2] ?? 0)) * mixF;
+        }
+      }
+    }
+    cg.putImageData(data, 0, 0);
+  } catch {
+    // tainted or unreadable pixels: fall through with the raw draw
+  }
+  // silhouette feather: multiply alpha by a blurred copy of itself
+  // so the painted contour dissolves inward over a few px
+  const mask = document.createElement("canvas");
+  mask.width = c.width;
+  mask.height = c.height;
+  const mg = mask.getContext("2d");
+  if (mg) {
+    mg.filter = `blur(${feather === "ground" ? 9 : feather === "object" ? 3 : 7}px)`;
+    mg.drawImage(img, 0, 0);
+    cg.globalCompositeOperation = "destination-in";
+    cg.drawImage(mask, 0, 0);
+    cg.globalCompositeOperation = "source-over";
+  }
+  fxLayerCache.set(key, c);
+  return c;
+}
+
+// Draws one split layer of a user-prompt painting, anchored at
+// (cx, cy) by the layer's own anchor fractions (measured off the
+// painting: ball centre, pillar base, ring centre, seal centre…).
+// With opts.flow the layer is mesh-warped cell by cell — each cell
+// affine-mapped onto wave-displaced corners — so the painting
+// deforms non-uniformly and flows instead of sliding rigidly.
+function fxLayer(
+  g: CanvasRenderingContext2D,
+  name: string,
+  cx: number,
+  cy: number,
+  w: number,
+  alpha: number,
+  opts: FxLayerOpts = {},
+) {
+  if (alpha <= 0.01 || w < 2) return;
+  const url = FX_URLS[name];
+  if (!url) return;
+  const img = spriteImage(url);
+  if (!imgReady(img)) return;
+  const src = fxLayerCanvas(name, img, opts.feather ?? "soft");
+  w = w * FX_SCALE;
+  const h = ((w * img.naturalHeight) / img.naturalWidth) * (opts.sy ?? 1);
+  const ax = opts.ax ?? 0.5;
+  const ay = opts.ay ?? 0.5;
+  g.save();
+  g.globalAlpha = Math.min(1, alpha);
+  if (opts.comp) g.globalCompositeOperation = opts.comp;
+  g.translate(cx, cy);
+  if (opts.rot) g.rotate(opts.rot);
+  const flow = opts.flow;
+  const t = flow?.t ?? performance.now() / 1000;
+  if (opts.breathe) {
+    const ph = flow?.phase ?? 0;
+    const b =
+      1 +
+      opts.breathe *
+        (0.62 * Math.sin(t * 6.1 + ph) + 0.38 * Math.sin(t * 10.7 + ph * 1.9));
+    g.filter = `brightness(${b.toFixed(3)}) saturate(${(1 + (b - 1) * 0.7).toFixed(3)})`;
+  }
+  if (!flow) {
+    g.drawImage(src, -ax * w, -ay * h, w, h);
+    g.restore();
+    return;
+  }
+  const ampX = (flow.ampX ?? 6) * FX_SCALE;
+  const ampY = (flow.ampY ?? 3) * FX_SCALE;
+  const speed = flow.speed ?? 6;
+  const phase = flow.phase ?? 0;
+  const pin = flow.pin ?? "bottom";
+  // displacement of the artwork point (u, v) at time t, world px.
+  // Two incommensurate travelling waves per axis: the deformation
+  // never repeats a visible period and neighbouring heights lag
+  // each other, which is what makes it read as flowing matter.
+  const disp = (u: number, v: number): { dx: number; dy: number } => {
+    const pinW =
+      pin === "bottom"
+        ? Math.pow(1 - v, 1.35)
+        : pin === "tail"
+          ? Math.pow(1 - u, 1.2)
+          : pin === "center"
+            ? Math.pow(Math.sin(Math.PI * Math.min(1, Math.max(0, u))), 0.7)
+            : 1;
+    let dx =
+      ampX *
+      pinW *
+      (0.65 * Math.sin(t * speed + phase - v * 5.2 + u * 2.1) +
+        0.35 * Math.sin(t * speed * 1.73 + phase * 1.7 + v * 9.1 - u * 3.3));
+    let dy =
+      ampY *
+      pinW *
+      (0.6 * Math.sin(t * speed * 0.83 + phase + 2.1 + u * 4.6 - v * 3.4) +
+        0.4 * Math.sin(t * speed * 1.41 + phase * 2.3 - u * 7.2 + v * 5.0));
+    if (flow.bulge) {
+      // width bulges travelling along the layer (up the pillar,
+      // outward across the ground) instead of a uniform pulse
+      dx +=
+        (u - 0.5) *
+        w *
+        flow.bulge *
+        pinW *
+        Math.sin(t * speed * 0.9 + phase - v * 6.0 + Math.abs(u - 0.5) * 3.2);
+    }
+    if (flow.swirl) {
+      // oscillating shear: top and bottom counter-slide while the
+      // sides counter-lift — a slow rotational churn in place
+      const s = Math.sin(t * speed * 0.62 + phase);
+      dx += flow.swirl * (v - 0.5) * h * 0.16 * s;
+      dy += flow.swirl * (u - 0.5) * w * 0.045 * Math.cos(t * speed * 0.62 + phase);
+    }
+    return { dx, dy };
+  };
+  const cols = Math.min(16, Math.max(6, Math.round(w / 36)));
+  const rows = Math.min(12, Math.max(4, Math.round(h / 36)));
+  const swSrc = img.naturalWidth / cols;
+  const shSrc = img.naturalHeight / rows;
+  // corner grid, displaced once and shared by neighbouring cells
+  const corners: Array<Array<{ x: number; y: number }>> = [];
+  for (let r = 0; r <= rows; r++) {
+    const row: Array<{ x: number; y: number }> = [];
+    for (let cIdx = 0; cIdx <= cols; cIdx++) {
+      const u = cIdx / cols;
+      const v = r / rows;
+      const d = disp(u, v);
+      row.push({ x: -ax * w + u * w + d.dx, y: -ay * h + v * h + d.dy });
+    }
+    corners.push(row);
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let cIdx = 0; cIdx < cols; cIdx++) {
+      const p00 = corners[r]?.[cIdx];
+      const p10 = corners[r]?.[cIdx + 1];
+      const p01 = corners[r + 1]?.[cIdx];
+      if (!p00 || !p10 || !p01) continue;
+      const sx = cIdx * swSrc;
+      const sy = r * shSrc;
+      // affine map: source cell coords -> displaced local coords
+      const a = (p10.x - p00.x) / swSrc;
+      const b = (p10.y - p00.y) / swSrc;
+      const c2 = (p01.x - p00.x) / shSrc;
+      const d2 = (p01.y - p00.y) / shSrc;
+      g.save();
+      g.transform(a, b, c2, d2, p00.x - a * sx - c2 * sy, p00.y - b * sx - d2 * sy);
+      // 1px source overlap hides cell seams without doubling alpha
+      g.drawImage(src, sx, sy, swSrc + 1, shSrc + 1, sx, sy, swSrc + 1, shSrc + 1);
+      g.restore();
+    }
+  }
+  g.restore();
+}
+
+function fxEaseOut(v: number): number {
+  const t = Math.min(1, Math.max(0, v));
+  return 1 - Math.pow(1 - t, 3);
+}
+
+// Ground contact for a fire landing: the road itself reacts, so
+// the painting sits IN the scene instead of on it. A warm light
+// pool spreads over the deck (breathing with the blast), a dark
+// contact shadow anchors the front base edge, and at touchdown
+// blue-grey dust and ember debris blast outward along the ground.
+// bt = seconds since touchdown (pass a large value for a standing
+// pool: contact + light only, no burst). intensity 0..1.
+function fxGroundContact(
+  g: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rf: number,
+  intensity: number,
+  bt: number,
+  scale = 1,
+  now = 0,
+) {
+  if (intensity <= 0.01) return;
+  const flick = 0.86 + 0.14 * Math.sin(now / 61) + 0.08 * Math.sin(now / 37 + 1.3);
+  // warm light pool on the deck, wider than the effect itself
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  g.translate(x, y + 14);
+  g.scale(1, 0.18);
+  const poolR = 235 * FX_SCALE * rf * scale * (0.72 + 0.28 * fxEaseOut(bt / 0.4));
+  const pool = g.createRadialGradient(0, 0, 1, 0, 0, poolR);
+  pool.addColorStop(0, `rgba(255,150,64,${0.46 * intensity * flick})`);
+  pool.addColorStop(0.55, `rgba(214,84,36,${0.26 * intensity * flick})`);
+  pool.addColorStop(1, "rgba(160,44,24,0)");
+  g.fillStyle = pool;
+  g.beginPath();
+  g.arc(0, 0, poolR, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  // contact shadow: scorched dark core hugging the front base,
+  // offset toward the viewer so the base edge reads as planted
+  g.save();
+  g.translate(x, y + 17);
+  g.scale(1, 0.15);
+  const shR = 128 * FX_SCALE * rf * scale;
+  const shadow = g.createRadialGradient(0, 0, 1, 0, 0, shR);
+  shadow.addColorStop(0, `rgba(4,6,16,${0.58 * intensity})`);
+  shadow.addColorStop(0.7, `rgba(4,6,16,${0.32 * intensity})`);
+  shadow.addColorStop(1, "rgba(4,6,16,0)");
+  g.fillStyle = shadow;
+  g.beginPath();
+  g.arc(0, 0, shR, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+  if (bt >= 1.15) return;
+  // dust blast: night-blue-grey dust (warm near the core) thrown
+  // outward along the deck, swelling and thinning as it travels
+  const dustP = bt / 1.15;
+  g.save();
+  for (let i = 0; i < 34; i++) {
+    const sd = x * 0.83 + i * 11.37;
+    const dir = fxHash(sd) > 0.5 ? 1 : -1;
+    const spd = (90 + fxHash(sd + 1) * 190) * FX_SCALE * rf * scale;
+    const travel = spd * (1 - Math.pow(1 - dustP, 2.2)) * 0.62;
+    const px = x + dir * (16 * FX_SCALE * rf + travel);
+    const py =
+      y + 10 - Math.sin(Math.min(1, dustP * 1.15) * Math.PI) * (10 + fxHash(sd + 2) * 22) * FX_SCALE * rf +
+      dustP * 8;
+    const size = (3 + dustP * 15) * FX_SCALE * (0.6 + fxHash(sd + 3) * 0.8) * rf;
+    const warm = Math.max(0, 1 - travel / (170 * FX_SCALE * rf * scale));
+    g.fillStyle =
+      warm > 0.45
+        ? `rgba(216,138,88,${(1 - dustP) * 0.44 * intensity})`
+        : `rgba(144,152,186,${(1 - dustP) * 0.38 * intensity})`;
+    g.beginPath();
+    g.ellipse(px, py, size, size * 0.55, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+  // ember debris on ballistic arcs, dying on their own paths
+  fxShards(g, x, y + 2, seg(bt, 0, 0.85), x * 0.61 + 5, "#f2a65a", 16, 155 * rf * scale, 0.8, 3.1);
+  fxShards(g, x, y + 2, seg(bt, 0.05, 0.95), x * 0.61 + 29, "#c94f26", 10, 105 * rf * scale, 0.65, 2.4);
+}
+
+// Ground lip (2026-12-16, user: 落地特效落地后和地面割裂感很强）:
+// the after-subject foreground fxGroundContact cannot lay, because
+// it draws before the subject. Dust drifting in front of the base
+// edge, a lit contact line at the foot and grit settled against
+// it — the same treatment geminiFx groundLip gives the painting
+// cards, for the procedural landings here （爆裂火球 / 陨星 /
+// 业火池 / 圣光锁链法阵）. w is the footprint width in world px.
+function fxGroundLip(
+  g: CanvasRenderingContext2D,
+  x: number,
+  baseY: number,
+  w: number,
+  color: string,
+  alpha: number,
+  now: number,
+  seed: number,
+) {
+  if (alpha <= 0.01) return;
+  const a = Math.min(1, alpha);
+  const rx = (w / 2) * FX_SCALE;
+  g.save();
+  for (let i = 0; i < 10; i++) {
+    const sd = seed + 120 + i * 7.93;
+    const p = (now / (2100 + fxHash(sd) * 1800) + fxHash(sd + 1)) % 1;
+    const px = x + (fxHash(sd + 2) - 0.5) * 2 * rx * 0.94 + Math.sin(now / 800 + sd) * 6 * FX_SCALE;
+    const py = baseY + 3 - p * 8 * FX_SCALE + fxHash(sd + 3) * 3;
+    const sz = (7 + fxHash(sd + 4) * 12) * FX_SCALE * (0.75 + p * 0.65);
+    g.fillStyle = `rgba(158,170,204,${0.2 * a * Math.sin(p * Math.PI)})`;
+    g.beginPath();
+    g.ellipse(px, py, sz, sz * 0.34, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalCompositeOperation = "screen";
+  g.strokeStyle = color;
+  g.globalAlpha = 0.42 * a;
+  g.lineWidth = 2 * FX_SCALE;
+  g.beginPath();
+  g.ellipse(x, baseY + 2, rx * 0.92, rx * 0.92 * 0.15, 0, Math.PI * 0.14, Math.PI * 0.86);
+  g.stroke();
+  g.globalCompositeOperation = "source-over";
+  g.globalAlpha = 1;
+  g.fillStyle = `rgba(216,228,250,${0.45 * a})`;
+  for (let i = 0; i < 12; i++) {
+    const sd = seed + 200 + i * 5.41;
+    const px = x + (fxHash(sd) - 0.5) * 2 * rx * 0.96;
+    const py = baseY + 1 + fxHash(sd + 1) * 5;
+    g.fillRect(px, py, 1.7 * FX_SCALE, 1.1 * FX_SCALE);
+  }
+  g.restore();
+}
+
+// Live embers rising off a painted flame body — the particle
+// stitch between the artwork's top edge and the night air. Each
+// ember loops on its own life, swaying as it climbs and cooling
+// from gold to crimson; deterministic per seed.
+function fxEmberRise(
+  g: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  now: number,
+  alpha: number,
+  seed: number,
+  count = 20,
+) {
+  if (alpha <= 0.01) return;
+  w = w * FX_SCALE;
+  h = h * FX_SCALE;
+  const t = now / 1000;
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  for (let i = 0; i < count; i++) {
+    const sd = seed + i * 7.93;
+    const life = 0.9 + fxHash(sd + 1) * 0.9;
+    const u = (t / life + fxHash(sd + 2)) % 1;
+    const px =
+      x + (fxHash(sd) - 0.5) * w * (1 - u * 0.35) +
+      Math.sin(u * 6.5 + sd) * (4 + u * 13) * FX_SCALE;
+    const py = y - u * h * (0.65 + fxHash(sd + 3) * 0.5);
+    const a = alpha * Math.sin(u * Math.PI) * (0.35 + fxHash(sd + 4) * 0.6);
+    if (a <= 0.01) continue;
+    g.fillStyle = u < 0.4 ? "#ffd98a" : u < 0.75 ? "#f08a3c" : "#c94f26";
+    g.globalAlpha = a;
+    g.beginPath();
+    g.arc(px, py, (2.3 - u * 1.3) * FX_SCALE * (0.7 + fxHash(sd + 5) * 0.7), 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+}
+
+// 落地撞击瞬间 (user prompt 3): the white-gold / crimson shock
+// ring races horizontally across the floor while the shattered
+// floor's magma cracks flare under it. Both layers warp as they
+// expand — the ring's flanks travel at uneven speeds and the
+// cracked floor breathes outward — never a rigid picture scaling.
+// bt = seconds since touchdown; both fire cards share this beat,
+// meteor bigger.
+function fxImpactLayers(g: CanvasRenderingContext2D, x: number, y: number, rf: number, bt: number, scale: number, now: number) {
+  const t = now / 1000;
+  fxLayer(g, "user-impact-floor", x, y + 10, 500 * scale * rf * (0.6 + 0.4 * fxEaseOut(bt / 0.3)),
+    0.92 * (1 - seg(bt, 0.35, 0.9)), {
+      ax: 0.5, ay: 0.319, sy: 0.42, feather: "ground", breathe: 0.1,
+      flow: { t, ampX: 7 * rf, ampY: 2.5, speed: 5.2, phase: x * 0.11, pin: "center", bulge: 0.055 },
+    });
+  fxLayer(g, "user-impact-ring", x, y + 12, (370 + 310 * fxEaseOut(bt / 0.55)) * scale * rf,
+    1 - seg(bt, 0.05, 0.62), {
+      ax: 0.5, ay: 0.789, sy: 0.65, feather: "ground", breathe: 0.12,
+      flow: { t, ampX: 9 * rf, ampY: 3.5, speed: 7.4, phase: x * 0.11 + 2.4, pin: "center", bulge: 0.07 },
+    });
+}
+
+// 爆裂火球's landing (reworked 2026-12-15 — user: 释放时是个
+// 贴图飞来飞去 / 能做出火焰那种流动感吗): NO painting layers
+// any more — not the pillar, not the ground cracks, not the
+// impact ring, not the ball. The landing is one eruption of
+// true flame tongues (flameFx drawTrueFlameBlast): the molten
+// core splashes flat and bursts, tongues erupt from the strike
+// ellipse stretching / necking / tearing as they climb, flank
+// tongues roll over outward, ground tongues race along the
+// road and stand up as they spend out, ballistic embers rain
+// back through the column. Only the scene's own reaction stays
+// from before: light pool, contact shadow, dust and debris on
+// the deck, ash on dissipation.
+// bt = seconds since touchdown; the effect clock ends at 1.08.
+function fxFireballBlast(g: CanvasRenderingContext2D, x: number, y: number, rf: number, bt: number, now: number) {
+  const env = Math.min(1, bt / 0.08) * (1 - seg(bt, 0.6, 1.08));
+  fxGroundContact(g, x, y, rf, env, bt, 0.95, now);
+  drawTrueFlameBlast(g, x, y, rf, bt, x * 0.71);
+  fxGroundLip(g, x, y + 14, 300 * rf, "#fb923c", env, now, x * 0.71);
+  // dissipation is ash dying on its own paths, not a picture fade
+  fxAsh(g, x, y - 30 * FX_SCALE * rf, 120 * rf, "#e8a05c", seg(bt, 0.55, 1.08), x * 0.71, 16, 70);
+}
+
+// 陨星坠落's landing (user prompt 2): the golden talisman seal
+// stamps down over the strike point and erupts into the painting's
+// dark-crimson karmic-fire vortex, concentric gold rings expanding
+// between seal and vortex, the shared impact beat underneath.
+// The vortex churns with an oscillating shear while its base
+// stays on the deck, the rings breathe unevenly, and the seal
+// warps harder as it burns away. As the seal burns out the vortex
+// settles into the 业火池 pool (drawLavaPool).
+// bt = seconds since impact (clock ends ≈ 1.96).
+function fxMeteorBlast(g: CanvasRenderingContext2D, x: number, y: number, rf: number, bt: number, now: number) {
+  const t = now / 1000;
+  const env = Math.min(1, bt / 0.1) * (1 - seg(bt, 1.35, 1.96));
+  fxGroundContact(g, x, y, rf, env, bt, 1.14, now);
+  fxGlow(g, x, y + 6, 230 * rf, "#8f2f1d",
+    0.15 * env * (0.85 + 0.15 * Math.sin(now / 59 + 0.6) + 0.08 * Math.sin(now / 34)));
+  fxImpactLayers(g, x, y, rf, bt, 1.08, now);
+  // karmic-fire vortex surging across the floor, then settling —
+  // swirl shear churns the painted flames in place
+  const grow = fxEaseOut(bt / 0.45);
+  const flick = 1 + 0.02 * Math.sin(now / 53 + 0.6) + 0.013 * Math.sin(now / 97);
+  fxLayer(g, "user-talisman-vortex", x, y + 18, 515 * rf * (0.62 + 0.38 * grow),
+    Math.min(1, bt / 0.1) * (1 - seg(bt, 1.3, 1.96)) *
+      (0.95 + 0.05 * Math.sin(now / 71) + 0.03 * Math.sin(now / 33 + 2.1)),
+    {
+      ax: 0.5,
+      ay: 0.883,
+      sy: 0.92 * (0.5 + 0.5 * fxEaseOut(bt / 0.4)) * (1 - 0.18 * seg(bt, 1.2, 1.96)) * flick,
+      feather: "soft",
+      breathe: 0.11,
+      flow: {
+        t, ampX: 13 * rf * grow, ampY: 6 * rf, speed: 6.4,
+        phase: x * 0.15, pin: "bottom", bulge: 0.04, swirl: 1,
+      },
+    });
+  // particle stitch over the vortex base + embers off its crown
+  drawFlamePlume(g, x, y + 16, {
+    width: 300 * rf,
+    height: 92 * rf * grow,
+    time: t,
+    seed: x * 0.43,
+    alpha: 0.36 * env,
+    count: 80,
+    palette: "crimson",
+    baseSquash: 0.16,
+  });
+  fxGroundLip(g, x, y + 16, 340 * rf, "#fb923c", env, now, x * 0.59);
+  fxEmberRise(g, x, y - 46 * FX_SCALE * rf * grow, 330 * rf, 170 * rf, now, env, x * 0.59, 26);
+  // concentric gold rings expanding out from under the seal —
+  // a normal pass for the linework plus an additive pass so the
+  // thin gold lines carry light over the vortex; both warp on
+  // the same waves so they stay registered while they breathe
+  const ringW = 450 * rf * (0.68 + 0.52 * fxEaseOut(bt / 0.85));
+  const ringA = 0.95 * Math.min(1, bt / 0.08) * (1 - seg(bt, 0.9, 1.7));
+  const ringFlow: FxFlowOpts = {
+    t, ampX: 8 * rf, ampY: 3.5 * rf, speed: 5.6,
+    phase: x * 0.15 + 4.2, pin: "center", bulge: 0.05,
+  };
+  fxLayer(g, "user-talisman-rings", x, y - 62 * FX_SCALE * rf, ringW, ringA,
+    { ax: 0.5, ay: 0.5, feather: "soft", breathe: 0.08, flow: ringFlow });
+  fxLayer(g, "user-talisman-rings", x, y - 62 * FX_SCALE * rf, ringW, ringA * 0.45,
+    { ax: 0.5, ay: 0.5, comp: "lighter", feather: "soft", breathe: 0.08, flow: ringFlow });
+  // the talisman seal hovering over it all: stamp-in overshoot,
+  // slow rotation and bob while it holds, rising and warping
+  // harder as it burns away into rising gold ash
+  const stamp = 1.14 - 0.14 * fxEaseOut(bt / 0.18);
+  const burn = seg(bt, 1.3, 1.92);
+  const sealY = y - 158 * FX_SCALE * rf + Math.sin(now / 430) * 4 * FX_SCALE * rf - 22 * FX_SCALE * seg(bt, 1.25, 1.9);
+  fxLayer(g, "user-talisman-seal", x, sealY,
+    188 * rf * stamp, 1 - burn,
+    {
+      ax: 0.498, ay: 0.488, rot: 0.3 * bt, feather: "object", breathe: 0.07,
+      flow: {
+        t, ampX: (2.5 + 11 * burn) * rf, ampY: (2 + 8 * burn) * rf,
+        speed: 5.2 + 4 * burn, phase: x * 0.21, pin: "none", bulge: 0.02 + 0.06 * burn,
+      },
+    });
+  fxGlow(g, x, y - 158 * FX_SCALE * rf, 105 * rf, "#d9a441",
+    0.2 * (1 - burn) * Math.min(1, bt / 0.12) * (0.85 + 0.15 * Math.sin(now / 47 + 1.1)));
+  if (burn > 0) {
+    fxAsh(g, x, sealY, 80 * rf, "#e8c476", burn, x * 0.67, 18, 85);
+  }
+  fxAsh(g, x, y - 24 * FX_SCALE * rf, 170 * rf, "#d98a4c", seg(bt, 1.3, 1.96), x * 0.73, 18, 76);
+}
+
 
 // Sprite treatment for one-shot effects. Returns true when the kind
 // was fully drawn here (the caller then skips the legacy branch);
@@ -881,60 +3067,47 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
     case "explosion":
       return fxExplosionAt(g, e.x, e.y, rankSc, k, now);
     case "meteor": {
-      if (!fxReady("meteor-ball")) return false;
-      if (k < 0.52) {
-        // the burning meteor rides a true projectile PARABOLA into
-        // the aimed ground ring — from the ELF's direction: it
-        // enters from OFF-SCREEN at the upper left (her side of the
-        // sky) and streaks diagonally across the heavens toward the
-        // target, the path bowing skyward off the chord so the
-        // entry runs shallow and gravity steepens it into a near-
-        // vertical slam exactly on the ring. The rock's molten head
-        // leads along the path tangent (the artwork's head sits
-        // ~2.2 rad into its frame) and the ghost images + debris
-        // stream along the same arc.
-        const p = k / 0.52;
-        const sx = -110;
-        const sy = e.y - 460;
-        const lift = Math.min(70, Math.max(25, Math.hypot(e.x - sx, e.y - sy) * 0.06));
-        for (const [back, al, sz] of [
-          [0.16, 0.16, 102],
-          [0.08, 0.3, 128],
-          [0, 0.97, 168],
-        ] as Array<[number, number, number]>) {
-          const q = Math.max(0, p - back);
-          const pos = projArc(sx, sy, e.x, e.y - 8, q, lift);
-          fxSprite(g, "meteor-ball", pos.x, pos.y, sz * rankSc, sz * rankSc, al * Math.min(1, k * 6), pos.ang - 2.2 + (back === 0 ? Math.sin(now / 300) * 0.05 : 0));
-        }
-        // burning debris streaming off the rock's tail along the
-        // same parabola, guttering as it lags behind the dive
-        g.save();
-        g.fillStyle = "#fb923c";
-        for (let i = 0; i < 15; i++) {
-          const seed = e.x * 0.61 + i * 6.3;
-          const lag = 0.05 + fxHash(seed) * 0.3;
-          const q = Math.max(0, p - lag);
-          const pos = projArc(sx, sy, e.x, e.y - 8, q, lift);
-          const tx = pos.x + (fxHash(seed + 1) - 0.5) * 34;
-          const ty = pos.y + (fxHash(seed + 2) - 0.5) * 30;
-          g.globalAlpha = 0.75 * Math.min(1, k * 6) * (0.5 + 0.5 * Math.abs(Math.sin(now / 70 + i * 2.7)));
-          g.beginPath();
-          g.arc(tx, ty, 1.6 + fxHash(seed + 3) * 2.4, 0, Math.PI * 2);
-          g.fill();
-        }
-        g.restore();
-        return true;
-      }
-      // the landing blast plays the shared four-beat explosion
-      // (flash core → shards → dome → ash) across a readable
-      // window, then it is GONE (user rule, 2026-12-12): after the
-      // meteor lands, the ground shows ONLY the lava pool the burn
-      // zone draws — no lingering dome of fire standing on the road
-      if (k < 0.84) return fxExplosionAt(g, e.x, e.y, rankSc * 1.62, 0.25 + ((k - 0.52) / 0.32) * 0.75, now);
+      // 陨星坠落 fallback (sequence/lava art not decoded yet),
+      // staged on ABSOLUTE seconds t from the cast, mirroring
+      // geminiFx exactly: five flowing-flame meteors rain over
+      // the whole road (user 2026-12-15: 坠落不是贴图、要流动；
+      // 全图范围伤害、多个陨星多处岩浆；不要同一速度同一高度，
+      // 要有落差和时间差、时间差不要太大), each on its own
+      // METEOR_FALLS entry — own entry delay, start height,
+      // entry run, gravity curve and size — landing one by one
+      // 0.06 s apart (0.82–1.06 s). Each impact point plays the
+      // same talisman-seal / vortex landing as before at reduced
+      // scale, started on its own rock's landing frame (the
+      // engine's per-point damage frame) while later rocks are
+      // still falling above it. Nothing exists on the ground
+      // under a rock before it lands （全卡规则）.
+      const t = k * e.dur;
+      METEOR_IMPACT_XS.forEach((ix, i) => {
+        const fall = METEOR_FALLS[i];
+        if (fall && t >= fall.landT) fxMeteorBlast(g, ix, e.y, rankSc * 0.62, t - fall.landT, now);
+      });
+      METEOR_IMPACT_XS.forEach((ix, i) => {
+        const fall = METEOR_FALLS[i];
+        if (!fall || t < fall.delay || t >= fall.landT) return;
+        const u = seg(t, fall.delay, fall.landT);
+        const p = Math.pow(u, fall.ease);
+        const rx = ix - fall.back * (1 - p);
+        const ry = fall.topY + (e.y - 12 - fall.topY) * p;
+        const local = t - fall.delay;
+        drawTrueMeteorFall(g, rx, ry, 41 * rankSc * (0.86 + 0.3 * p) * fall.size, {
+          time: now / 1000,
+          seed: ix * 0.83 + i * 137.5,
+          alpha: Math.min(1, local / 0.1 + 0.2),
+          angle: Math.atan2(e.y - 12 - fall.topY, fall.back),
+          speed: u,
+          density: 0.55,
+        });
+      });
       return true;
     }
+
     case "judgment": {
-      if (!fxReady("judgment-sword")) return false;
+      if (!fxReady("judgment-sword-clean")) return false;
       // the cross-sword drops VERTICALLY out of the sky directly
       // above the field's centre (user's latest 圣光审判 prompt:
       // locked-off side view, the massive radiant greatsword drops
@@ -944,18 +3117,23 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       // middle of the ground — and that planting is what unleashes
       // the full-screen judgment (the engine times the damage to
       // this exact landing frame, k ≈ 0.385).
-      const drop = Math.min(1, k * 2.6);
-      const fall = drop * drop * (0.55 + 0.45 * drop); // gravity ease-in
-      const cy = e.y - 505 + 352 * fall;
-      const alpha = Math.min(1, k * 5) * (k > 0.74 ? Math.max(0, 1 - (k - 0.74) * 3.8) : 1);
+      // the CLEAN sword only (judgment-sword-clean: no swirls,
+      // sparks or halo baked in — 全卡规则 2026-12-15), sized to
+      // the sequence staging (149x324) with its tip planting at
+      // e.y-14 exactly on k=0.385, the damage frame
+      const drop = Math.pow(seg(k, 0, 0.385), 2.2); // gravity ease-in
+      const swordH = 324 * rankSc;
+      const tipY = e.y - 14 - (1 - drop) * 345;
+      const cy = tipY - (0.98 - 0.5) * swordH * FX_SCALE;
+      const alpha = k > 0.74 ? Math.max(0, 1 - (k - 0.74) * 3.8) : 1;
       // BEFORE the planting there are NO effects at all (user rule,
       // 2026-12-12): no light pillar around the fall, no halo over
       // the strike point, no full-screen light — just the colossal
       // sword of light itself plunging out of the sky. Every effect
       // (the glow, the full-field ring, the ground flare, the rays)
       // is born at the landing frame, in the k > 0.385 block below.
-      if (k > 0.385) fxGlow(g, e.x, e.y - 150, 315, "#fbbf24", 0.52 * alpha);
-      fxSprite(g, "judgment-sword", e.x, cy, 308, 418, alpha, 0);
+      if (k > 0.385) fxGlow(g, e.x, e.y - 150 * FX_SCALE, 315, "#fbbf24", 0.52 * alpha);
+      fxSprite(g, "judgment-sword-clean", e.x, cy, 149 * rankSc, swordH, alpha, 0);
       if (k > 0.385) {
         // impact: the planting blasts a ring of holy light across
         // the WHOLE field (the ellipse sweeps past both screen
@@ -967,14 +3145,14 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           g.save();
           g.globalAlpha = (1 - lp) * 0.7;
           g.strokeStyle = "#fde68a";
-          g.lineWidth = 2.4;
+          g.lineWidth = 2.4 * FX_SCALE;
           g.beginPath();
-          g.ellipse(e.x, e.y + 12, lp * W * 0.62, lp * W * 0.19, 0, 0, Math.PI * 2);
+          g.ellipse(e.x, e.y + 12, lp * W * 0.62 * FX_SCALE, lp * W * 0.19 * FX_SCALE, 0, 0, Math.PI * 2);
           g.stroke();
           g.strokeStyle = "rgba(255,255,255,0.85)";
-          g.lineWidth = 1.6;
+          g.lineWidth = 1.6 * FX_SCALE;
           g.beginPath();
-          g.ellipse(e.x, e.y + 12, lp * W * 0.44, lp * W * 0.13, 0, 0, Math.PI * 2);
+          g.ellipse(e.x, e.y + 12, lp * W * 0.44 * FX_SCALE, lp * W * 0.13 * FX_SCALE, 0, 0, Math.PI * 2);
           g.stroke();
           // the flare: a band of holy light racing along the
           // ground from edge to edge
@@ -984,7 +3162,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           flare.addColorStop(1, "rgba(254,243,199,0)");
           g.fillStyle = flare;
           g.globalAlpha = 1;
-          g.fillRect(0, e.y - 4, W, 34);
+          g.fillRect(BATTLE_VIEW_X, e.y - 4, BATTLE_VIEW_W, 34);
           g.restore();
         }
         // the exact-impact flash: one screen-wide golden wash
@@ -994,7 +3172,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           g.save();
           g.globalAlpha = (1 - (k - 0.385) / 0.165) * 0.20 * alpha;
           g.fillStyle = "#fde68a";
-          g.fillRect(0, 0, W, H);
+          g.fillRect(BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H);
           g.restore();
         }
         // holy cracks FLAT on the floor (user prompt): jagged
@@ -1008,36 +3186,36 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
             g.save();
             g.lineCap = "round";
             for (const side of [-1, 1]) {
-              for (let c = 0; c < 4; c++) {
+              for (let c = 0; c < 5; c++) {
                 const seed = e.x * 0.37 + side * 13.7 + c * 29.3;
-                const len = (120 + fxHash(seed) * 300) * crackP;
+                const len = (120 + fxHash(seed) * 300) * FX_SCALE * crackP;
                 const segs = 5;
                 for (const [style, wdt] of [
-                  ["rgba(217,119,6,0.35)", 4.6],
-                  ["rgba(253,224,71,0.95)", 2.1],
+                  ["rgba(217,119,6,0.35)", 4.6 * FX_SCALE],
+                  ["rgba(253,224,71,0.95)", 2.1 * FX_SCALE],
                 ] as Array<[string, number]>) {
                   g.strokeStyle = style;
                   g.lineWidth = wdt;
                   g.globalAlpha = crackA * (0.75 + 0.25 * Math.sin(now / 90 + c * 2.4));
                   g.beginPath();
                   let px = e.x;
-                  let py = e.y + 13 + c * 3.5;
+                  let py = e.y + 13 + c * 3.5 * FX_SCALE;
                   g.moveTo(px, py);
                   for (let sg = 1; sg <= segs; sg++) {
                     px += side * (len / segs) * (0.7 + fxHash(seed + sg * 3.1) * 0.6);
-                    py += (fxHash(seed + sg * 7.7) - 0.5) * 7;
+                    py += (fxHash(seed + sg * 7.7) - 0.5) * 7 * FX_SCALE;
                     g.lineTo(px, py);
                   }
                   g.stroke();
                 }
                 // one short branch splitting off the main fissure
                 g.strokeStyle = "rgba(253,224,71,0.8)";
-                g.lineWidth = 1.5;
+                g.lineWidth = 1.5 * FX_SCALE;
                 g.globalAlpha = crackA * 0.8;
                 g.beginPath();
                 const bx = e.x + side * len * (0.35 + fxHash(seed + 5) * 0.3);
-                g.moveTo(bx, e.y + 13 + c * 3.5);
-                g.lineTo(bx + side * 26 * crackP, e.y + 13 + c * 3.5 + (fxHash(seed + 9) > 0.5 ? 9 : -6));
+                g.moveTo(bx, e.y + 13 + c * 3.5 * FX_SCALE);
+                g.lineTo(bx + side * 26 * FX_SCALE * crackP, e.y + 13 + c * 3.5 * FX_SCALE + (fxHash(seed + 9) > 0.5 ? 9 : -6) * FX_SCALE);
                 g.stroke();
               }
             }
@@ -1052,8 +3230,8 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           const off = (p - 2) * W * 0.155;
           const pp = Math.min(1, Math.max(0, (k - 0.385 - Math.abs(p - 2) * 0.028) / 0.3));
           if (pp <= 0) continue;
-          const ph = (150 + 130 * (1 - Math.abs(p - 2) / 2.4)) * (0.25 + 0.75 * smooth01(pp));
-          const pw = (p === 2 ? 30 : 17) * (0.5 + 0.5 * pp);
+          const ph = (150 + 130 * (1 - Math.abs(p - 2) / 2.4)) * FX_SCALE * (0.25 + 0.75 * smooth01(pp));
+          const pw = (p === 2 ? 30 : 17) * FX_SCALE * (0.5 + 0.5 * pp);
           const pa = alpha * 0.5 * pp * (k > 0.72 ? Math.max(0, 1 - (k - 0.72) / 0.28) : 1);
           if (pa <= 0.01) continue;
           const pg = g.createLinearGradient(0, e.y + 14 - ph, 0, e.y + 14);
@@ -1072,8 +3250,8 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           g.rotate(Math.PI / 3);
           g.beginPath();
           g.moveTo(0, 0);
-          g.lineTo(178 + 30 * Math.sin(now / 300 + i), -8);
-          g.lineTo(178 + 30 * Math.sin(now / 300 + i), 8);
+          g.lineTo((178 + 30 * Math.sin(now / 300 + i)) * FX_SCALE, -8 * FX_SCALE);
+          g.lineTo((178 + 30 * Math.sin(now / 300 + i)) * FX_SCALE, 8 * FX_SCALE);
           g.closePath();
           g.globalAlpha = rayA * (0.55 + 0.45 * Math.sin(now / 240 + i * 1.1));
           g.fill();
@@ -1086,7 +3264,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       // as the judgment burns out, thinning beat by beat
       if (k > 0.72) {
         const dp = seg(k, 0.72, 1);
-        fxAsh(g, e.x, e.y - 30, 60, "#fde68a", dp, e.x * 0.39, 14, 150);
+        fxAsh(g, e.x, e.y - 30 * FX_SCALE, 60, "#fde68a", dp, e.x * 0.39, 14, 150);
         fxAsh(g, e.x, e.y + 6, 200, "#fef3c7", dp, e.x * 0.39 + 29, 9, -22);
       }
       return true;
@@ -1116,11 +3294,11 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
         g.save();
         g.globalAlpha = 0.75 * gp;
         g.strokeStyle = "#fcd34d";
-        g.lineWidth = 2;
-        g.setLineDash([10, 14]);
+        g.lineWidth = 2 * FX_SCALE;
+        g.setLineDash([10 * FX_SCALE, 14 * FX_SCALE]);
         g.lineDashOffset = now / 9;
         g.beginPath();
-        g.ellipse(cxp, cyp, 320 * (1.25 - gp * 0.35), 320 * (1.25 - gp * 0.35) * 0.45, 0, 0, Math.PI * 2);
+        g.ellipse(cxp, cyp, 320 * FX_SCALE * (1.25 - gp * 0.35), 320 * FX_SCALE * (1.25 - gp * 0.35) * 0.45, 0, 0, Math.PI * 2);
         g.stroke();
         g.restore();
         fxGlow(g, cxp, cyp, 120 * gp, "#f59e0b", 0.4 * gp);
@@ -1139,20 +3317,20 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
         g.save();
         g.globalAlpha = (1 - wp) * 0.5 * fade;
         g.strokeStyle = "#fcd34d";
-        g.lineWidth = 2.2;
+        g.lineWidth = 2.2 * FX_SCALE;
         g.beginPath();
-        g.ellipse(cxp, ROAD_Y + 14, wp * W * 0.52, wp * W * 0.52 * 0.3, 0, 0, Math.PI * 2);
+        g.ellipse(cxp, ROAD_Y + 14, wp * W * 0.52 * FX_SCALE, wp * W * 0.52 * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
         g.stroke();
         g.restore();
       }
       g.save();
       g.globalAlpha = 0.75 * fade * Math.min(1, slam * 2);
       g.strokeStyle = "#fcd34d";
-      g.lineWidth = 2;
-      g.setLineDash([10, 14]);
+      g.lineWidth = 2 * FX_SCALE;
+      g.setLineDash([10 * FX_SCALE, 14 * FX_SCALE]);
       g.lineDashOffset = now / 9;
       g.beginPath();
-      g.ellipse(cxp, cyp, size * 0.56, size * 0.45, 0, 0, Math.PI * 2);
+      g.ellipse(cxp, cyp, size * FX_SCALE * 0.56, size * FX_SCALE * 0.45, 0, 0, Math.PI * 2);
       g.stroke();
       g.restore();
       // the face: turns fast after the slam, easing to a stop; in
@@ -1169,19 +3347,19 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           const ih = img.naturalHeight;
           for (let sIdx = 0; sIdx < 3; sIdx++) {
             const sy0 = (ih / 3) * sIdx;
-            const drift = (sIdx - 1) * dp * 16;
+            const drift = (sIdx - 1) * dp * 16 * FX_SCALE;
             g.save();
             g.globalAlpha = 0.96 * (1 - dp);
             g.translate(cxp + drift * 0.6, cyp + drift);
             g.rotate(faceTurn * 0.12 + (sIdx - 1) * dp * 0.05);
-            g.drawImage(img, 0, sy0, iw, ih / 3, -size / 2, -size * 0.485 + (size * 0.97 / 3) * sIdx, size, (size * 0.97) / 3);
+            g.drawImage(img, 0, sy0, iw, ih / 3, (-size * FX_SCALE) / 2, -size * FX_SCALE * 0.485 + ((size * FX_SCALE * 0.97) / 3) * sIdx, size * FX_SCALE, (size * FX_SCALE * 0.97) / 3);
             g.restore();
           }
         }
         // cracks tearing across the dial as it breaks
         g.save();
         g.strokeStyle = "rgba(254,243,199,0.85)";
-        g.lineWidth = 1.6;
+        g.lineWidth = 1.6 * FX_SCALE;
         g.globalAlpha = dp;
         for (let c = 0; c < 3; c++) {
           const sd = e.x * 0.31 + c * 17.3;
@@ -1191,8 +3369,8 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           let py = cyp;
           g.moveTo(px, py);
           for (let sgIdx = 1; sgIdx <= 4; sgIdx++) {
-            px += Math.cos(a0 + (fxHash(sd + sgIdx) - 0.5) * 0.9) * size * 0.11 * dp + Math.cos(a0) * size * 0.05;
-            py += Math.sin(a0 + (fxHash(sd + sgIdx + 9) - 0.5) * 0.9) * size * 0.09 * dp + Math.sin(a0) * size * 0.04;
+            px += Math.cos(a0 + (fxHash(sd + sgIdx) - 0.5) * 0.9) * size * FX_SCALE * 0.11 * dp + Math.cos(a0) * size * FX_SCALE * 0.05;
+            py += Math.sin(a0 + (fxHash(sd + sgIdx + 9) - 0.5) * 0.9) * size * FX_SCALE * 0.09 * dp + Math.sin(a0) * size * FX_SCALE * 0.04;
             g.lineTo(px, py);
           }
           g.stroke();
@@ -1208,91 +3386,41 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       g.globalAlpha = 0.9 * fade * Math.min(1, slam * 2);
       g.strokeStyle = "#fef3c7";
       g.lineCap = "round";
-      g.lineWidth = 3;
+      g.lineWidth = 3 * FX_SCALE;
       g.save();
       g.rotate(-sweep);
       g.beginPath();
       g.moveTo(0, 0);
-      g.lineTo(0, -size * 0.21);
+      g.lineTo(0, -size * FX_SCALE * 0.21);
       g.stroke();
       g.restore();
       g.save();
       g.rotate(-sweep * 0.32);
-      g.lineWidth = 2;
+      g.lineWidth = 2 * FX_SCALE;
       g.beginPath();
       g.moveTo(0, 0);
-      g.lineTo(0, -size * 0.15);
+      g.lineTo(0, -size * FX_SCALE * 0.15);
       g.stroke();
       g.restore();
       g.restore();
       return true;
     }
     case "holychain": {
-      if (!fxReady("holychain")) return false;
-      // The selected artwork stays as the ground SEAL under the
-      // target's feet: it bursts out OVERSIZED, then visibly CINCHES
-      // tight and keeps straining (a slow squeeze pulse runs for the
-      // whole cast). The actual binding is drawn over it below:
-      // chains flying in from different directions onto the target.
-      // 起势 (k < 0.16): gold motes converge on the TARGET's body and
-      // a thin ring contracts at its feet — the binding is foretold
-      // before the first chain lands.
-      if (k < 0.16) {
-        const gp = k / 0.16;
-        fxGather(g, e.x2, e.y2, 64, "#fde68a", gp, e.x2 * 0.43, 13, 0.85);
-        g.save();
-        g.globalAlpha = 0.6 * gp;
-        g.strokeStyle = "#fbbf24";
-        g.lineWidth = 1.8;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 8, 120 * (1.2 - gp * 0.35), 120 * (1.2 - gp * 0.35) * 0.36, 0, 0, Math.PI * 2);
-        g.stroke();
-        g.restore();
+      // 圣光锁链 (user 2026-12-15): ground formation forms first,
+      // then five gold chains extend out of the GROUND and lock the
+      // monster unit (drawHolyBinding). 起势： motes gather at the ground
+      // point where the seal is about to form. 消散： gold ash lifts
+      // off the seal as the binding burns out.
+      if (k < 0.18) {
+        fxGather(g, e.x, e.y + 4, 78, "#fde68a", k / 0.18, e.x * 0.43, 13, 0.85);
       }
-      // the seal's own growth starts a beat AFTER the gather, so
-      // the foretelling reads first, then the seal bursts out
-      const grow = smooth01(seg(k, 0.05, 0.5));
-      const overshoot = 1.1 - 0.1 * grow;
-      const strain = 1 - 0.045 * (0.5 + 0.5 * Math.sin(now / 210));
-      const s = (0.62 + 0.38 * grow) * overshoot * strain;
-      const alpha = Math.min(1, k * 4.5) * (1 - Math.max(0, (k - 0.7) / 0.3) * 0.85);
-      // the seal LIES ON THE GROUND at the target's ground point
-      // (e.y): in the artwork the ground ellipse sits at ~87% of
-      // the frame height, so the frame is anchored by that ellipse
-      // — seal flat on the road, the artwork's chains rising out of
-      // it — instead of the whole picture floating centred on the
-      // target's body
-      const size = 295 * s;
-      const sealY = e.y + 8;
-      fxGlow(g, e.x, sealY, 165, "#fbbf24", 0.44 * alpha * (0.8 + 0.2 * Math.sin(now / 210)));
-      fxSprite(g, "holychain", e.x, sealY - size * 0.37, size, size, alpha, Math.sin(now / 340) * 0.03);
-      // gold runes streaming around the seal's rim, flowing
-      // continuously along its ground ellipse
-      g.save();
-      g.fillStyle = "#fde68a";
-      for (let i = 0; i < 9; i++) {
-        const a = now / 480 + (i * Math.PI * 2) / 9;
-        const rx = Math.cos(a) * 108 * s;
-        const ry = Math.sin(a) * 108 * s * 0.36;
-        g.globalAlpha = alpha * (0.45 + 0.4 * Math.abs(Math.sin(now / 170 + i * 1.3)));
-        g.save();
-        g.translate(e.x + rx, sealY + ry);
-        g.rotate(a + Math.PI / 2);
-        g.fillRect(-1.4, -4.2, 2.8, 8.4);
-        g.restore();
-      }
-      g.restore();
-      // six chains converge on the SAME target from different
-      // directions and lock its body fast (anchors: e.x2/e.y2)
-      drawHolyChains(g, e.x2, e.y2, k, now, alpha);
-      // 消散 (k > 0.78): gold ash lifts off the seal as the binding
-      // burns out — the seal dies by its remains leaving
-      fxAsh(g, e.x, sealY - 6, 90, "#fde68a", seg(k, 0.78, 1), e.x * 0.51, 10, 44);
+      drawHolyBinding(g, e.x, e.y, e.x2, e.y2, k, now, 1 + 0.07 * (Math.max(1, e.mag ?? 1) - 1));
+      fxAsh(g, e.x, e.y + 2, 90, "#fde68a", seg(k, 0.78, 1), e.x * 0.51, 10, 44);
       return true;
     }
     case "piercecircle": {
       // the launch array at the left of the screen (see the helper)
-      drawPierceCircle(g, e.x, e.y, k, now);
+      drawPierceCircle(g, e.x, e.y, k * e.dur, now);
       return true;
     }
     case "pierce": {
@@ -1305,48 +3433,65 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       // shallow projectile arc off the staff orb: it leaves angled
       // slightly up, crests early and settles down the far end of
       // its row, nose on the tangent the whole way.
-      const travel = Math.min(1, k * 2.3);
-      const head = projArc(e.x, e.y, e.x2, e.y2, travel, 30);
-      const alpha = k < 0.55 ? 1 : 1 - (k - 0.55) * 2.2;
-      // launch beat (k < 0.1): a hard star flash at the array's
-      // mouth the instant the arrows leave it — the shot is an
-      // event, not an appearance
-      if (k < 0.1) {
-        const lp = k / 0.1;
-        fxGlow(g, e.x, e.y, 44 * (1 - lp * 0.4), "#7dd3fc", 0.8 * (1 - lp));
-        fxSprite(g, "star-burst", e.x + 14, e.y, 54 * (0.6 + lp * 0.7), 36 * (0.6 + lp * 0.7), 0.9 * (1 - lp), now / 260, "lighter");
+      // Draw, hold, loose — one arrow at a time (user 2026-12-15:
+      // 分开射出、间隔不要太大、向后拉然后射出）: piercePose stages
+      // this arrow on its own clock — nocked forward in the array,
+      // drawn BACK 58 px over 0.3 s, a held full-draw beat, then
+      // released 0.09 s after the previous shot and truly
+      // travelling the row in PIERCE_TRAVEL_T (the engine's damage
+      // delay is the same clock). The sprite is drawn at one fixed
+      // size throughout — no stretching, ever.
+      const pose = piercePose(e, k * e.dur, now);
+      if (!pose.visible) return true;
+      const head = pose.head;
+      const alpha = pose.alpha;
+      // release beat: a hard star flash at the array's mouth the
+      // instant THIS arrow is loosed — each shot is its own event
+      if (pose.flying && pose.sinceLaunch < 0.12) {
+        const lp = pose.sinceLaunch / 0.12;
+        fxGlow(g, e.x + 16, e.y, 44 * (1 - lp * 0.4), "#7dd3fc", 0.8 * (1 - lp));
+        fxSprite(g, "star-burst", e.x + 30, e.y, 54 * (0.6 + lp * 0.7), 36 * (0.6 + lp * 0.7), 0.9 * (1 - lp), now / 260, "lighter");
       }
       // SHARP, not soft (user: the arrows read too blurry): the
       // glow hugging the head is pulled in tight and faint, and the
-      // additive ghosts are thinned right down — the smear is gone
-      fxGlow(g, head.x, head.y, 32, "#7dd3fc", 0.3 * alpha);
-      // two faint ghosts close behind the head — speed, not bulk
-      for (const [gb, ga] of [
-        [0.07, 0.13],
-        [0.035, 0.22],
-      ] as Array<[number, number]>) {
-        const gp = projArc(e.x, e.y, e.x2, e.y2, Math.max(0, travel - gb), 30);
-        fxSprite(g, "pierce-arrow", gp.x - Math.cos(gp.ang) * 68, gp.y - Math.sin(gp.ang) * 68, 330, 172, alpha * ga, gp.ang, "lighter");
+      // additive ghosts are thinned right down — the smear is gone.
+      // While drawing, the head glow swells with the pull so the
+      // full-draw moment reads as stored force about to release.
+      if (pose.flying) {
+        fxGlow(g, head.x, head.y, 32, "#7dd3fc", 0.3 * alpha);
+      } else {
+        fxGlow(g, head.x, head.y, 24 + 20 * pose.drawP, "#7dd3fc", (0.16 + 0.34 * pose.drawP) * alpha);
       }
-      fxSprite(g, "pierce-arrow", head.x - Math.cos(head.ang) * 68, head.y - Math.sin(head.ang) * 68, 330, 172, alpha * 0.98, head.ang);
+      // two faint ghosts close behind the head — speed, not bulk
+      for (const [gb, ga] of (pose.flying
+        ? [
+            [0.07, 0.13],
+            [0.035, 0.22],
+          ]
+        : []) as Array<[number, number]>) {
+        const gp = projArc(pose.launchX, pose.launchY, e.x2, e.y2, Math.max(0, pose.travel - gb), 30);
+        fxSprite(g, "pierce-arrow", gp.x - Math.cos(gp.ang) * 64 * FX_SCALE, gp.y - Math.sin(gp.ang) * 64 * FX_SCALE, 310, 132, alpha * ga, gp.ang, "lighter");
+      }
+      fxSprite(g, "pierce-arrow", head.x - Math.cos(head.ang) * 64 * FX_SCALE, head.y - Math.sin(head.ang) * 64 * FX_SCALE, 310, 132, alpha * 0.98, head.ang);
       // a crisp VECTOR SPINE laid over the soft artwork in the
       // sprite's own frame (the artwork's shaft runs at local
       // y≈+3, tail ≈ −148, tip ≈ +120): a hard-edged bright shaft,
       // a faceted arrowhead and fletching fins, so the flying arrow
       // has a sharp readable silhouette instead of a glowing smudge
       g.save();
-      g.translate(head.x - Math.cos(head.ang) * 68, head.y - Math.sin(head.ang) * 68);
+      g.translate(head.x - Math.cos(head.ang) * 64 * FX_SCALE, head.y - Math.sin(head.ang) * 64 * FX_SCALE);
       g.rotate(head.ang);
+      g.scale(FX_SCALE, FX_SCALE);
       g.globalAlpha = alpha * 0.92;
       g.lineCap = "round";
-      g.strokeStyle = "rgba(56,189,248,0.8)";
-      g.lineWidth = 5.5;
+      g.strokeStyle = "rgba(34,211,238,0.85)";
+      g.lineWidth = (5.5) * FX_SCALE;
       g.beginPath();
       g.moveTo(-146, 3);
       g.lineTo(90, 3);
       g.stroke();
       g.strokeStyle = "rgba(255,255,255,0.98)";
-      g.lineWidth = 2.2;
+      g.lineWidth = (2.2) * FX_SCALE;
       g.beginPath();
       g.moveTo(-146, 3);
       g.lineTo(90, 3);
@@ -1382,8 +3527,8 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       g.fill();
       g.restore();
       // a short comet of SMALL stars strung tight along the arc
-      for (let i = 0; i < 4; i++) {
-        const gp = projArc(e.x, e.y, e.x2, e.y2, Math.max(0, travel - 0.05 - i * 0.055), 30);
+      for (let i = 0; i < (pose.flying ? 4 : 0); i++) {
+        const gp = projArc(pose.launchX, pose.launchY, e.x2, e.y2, Math.max(0, pose.travel - 0.05 - i * 0.055), 30);
         fxSprite(g, "star-burst", gp.x, gp.y - 6 + Math.sin(now / 130 + i * 2.2) * 4, 26 - i * 4, 18 - i * 3, alpha * (0.75 - i * 0.15), now / 300 + i * 1.9, "lighter");
       }
       return true;
@@ -1391,31 +3536,36 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
     case "doomarrow": {
       if (!fxReady("doom-arrow")) return false;
       // 终焉之箭 — ONE colossal MOONLIGHT arrow, the opposite of the
-      // pierce arrows in every way: a single huge silver-white shaft
-      // (drawn ~1.45x its old size), a WIDE luminous ribbon trailing
-      // the whole arc, crescent moons glinting in its wake, a heavy
-      // slow flight and a glow that spills across the road. It rides
-      // the same shallow projectile arc as any arrow shot — but at
-      // legendary scale.
+      // pierce arrows in every way: a single huge silver-white shaft,
+      // a WIDE luminous ribbon trailing the whole arc, crescent moons
+      // glinting in its wake, a heavy slow flight and a glow that
+      // spills across the road. It rides the same shallow projectile
+      // arc as any arrow shot — but at legendary scale. Sprite
+      // halved 2026-12-17 with the sequence version (user: 箭的建模
+      // 太大、没有飞行动画） so the loading fallback flies the same
+      // readable size instead of reverting to the screen-wide arrow.
       // 起势 (k < 0.07): moonlight visibly CONVERGES on the staff orb
       // and the great arrow condenses out of it — it is gathered,
       // not spawned.
-      if (k < 0.07) {
-        const gp = k / 0.07;
-        fxGather(g, e.x, e.y, 66, "#bfdbfe", gp, e.x * 0.37, 16, 0.8);
-        fxGlow(g, e.x, e.y, 26 + 66 * gp, "#bfdbfe", 0.7 * gp);
+      const chargeK = DOOM_CHARGE_T / DOOM_DUR;
+      if (k < chargeK) {
+        const gp = k / chargeK;
+        // draw-back （后拉）: the gather point pulls left as tension
+        // builds, glow kept indigo-dim (no white wash, 2026-12-17)
+        fxGather(g, e.x - 34 * gp * gp, e.y, 90, "#a5b4fc", gp, e.x * 0.37, 18, 0.85);
+        fxGlow(g, e.x - 34 * gp * gp, e.y, 30 + 90 * gp, "#818cf8", 0.38 * gp);
         return true;
       }
-      const p = seg(k, 0.07, 0.9);
+      const p = seg(k, chargeK, (DOOM_CHARGE_T + DOOM_TRAVEL_T) / DOOM_DUR);
       const head = projArc(e.x, e.y, e.x2, e.y2, p, 36);
-      const alpha = 0.97 * (k > 0.8 ? Math.max(0, 1 - (k - 0.8) * 5) : 1);
+      const alpha = 0.97 * (k > 0.87 ? Math.max(0, 1 - (k - 0.87) * 7.7) : 1);
       // the ribbon: the flown arc re-stroked as a broad moonlight
       // band — outer halo pass, then a bright core pass
       if (p > 0.02) {
         for (const [wdt, style] of [
-          [26, "rgba(147,197,253,0.30)"],
-          [9, "rgba(219,234,254,0.55)"],
-          [3, "rgba(255,255,255,0.8)"],
+          [26 * FX_SCALE, "rgba(147,197,253,0.30)"],
+          [9 * FX_SCALE, "rgba(219,234,254,0.55)"],
+          [2.2 * FX_SCALE, "rgba(224,231,255,0.45)"],
         ] as Array<[number, string]>) {
           g.save();
           g.strokeStyle = style;
@@ -1433,7 +3583,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           g.restore();
         }
       }
-      fxGlow(g, head.x, head.y, 150, "#bfdbfe", 0.6 * alpha);
+      fxGlow(g, head.x, head.y, 110, "#a5b4fc", 0.35 * alpha);
       // crescents + big stars drifting in the wake
       for (let i = 0; i < 5; i++) {
         const gp = projArc(e.x, e.y, e.x2, e.y2, Math.max(0, p - 0.06 - i * 0.09), 36);
@@ -1441,7 +3591,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
           g.save();
           g.globalAlpha = alpha * (0.75 - i * 0.11);
           g.fillStyle = "rgba(239,246,255,0.95)";
-          drawCrescent(g, gp.x, gp.y - 14 - i * 3, 8 - i, now / 900 + i);
+          drawCrescent(g, gp.x, gp.y - (14 + i * 3) * FX_SCALE, (8 - i) * FX_SCALE, now / 900 + i);
           g.restore();
         } else {
           fxSprite(g, "star-burst", gp.x, gp.y - 10, 44 - i * 5, 30 - i * 3, alpha * (0.7 - i * 0.1), now / 260 + i, "lighter");
@@ -1449,15 +3599,15 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       }
       // ghost afterimages of the great arrow itself
       for (const [gb, ga] of [
-        [0.08, 0.26],
-        [0.04, 0.42],
+        [0.08, 0.15],
+        [0.04, 0.26],
       ] as Array<[number, number]>) {
         const gp = projArc(e.x, e.y, e.x2, e.y2, Math.max(0, p - gb), 36);
-        fxSprite(g, "doom-arrow", gp.x - Math.cos(gp.ang) * 90, gp.y - Math.sin(gp.ang) * 90, 428, 760, alpha * ga, gp.ang - 2.04, "lighter");
+        fxSprite(g, "doom-arrow", gp.x - Math.cos(gp.ang) * 42 * FX_SCALE, gp.y - Math.sin(gp.ang) * 42 * FX_SCALE, 200, 355, alpha * ga, gp.ang - 2.04, "lighter");
       }
       // the sprite's arrow points down-left (head at its bottom-left,
       // ~2.04 rad); rotate that onto the flight direction
-      fxSprite(g, "doom-arrow", head.x - Math.cos(head.ang) * 90, head.y - Math.sin(head.ang) * 90, 428, 760, alpha, head.ang - 2.04);
+      fxSprite(g, "doom-arrow", head.x - Math.cos(head.ang) * 42 * FX_SCALE, head.y - Math.sin(head.ang) * 42 * FX_SCALE, 200, 355, alpha, head.ang - 2.04);
       return true;
     }
     case "doomburst": {
@@ -1481,14 +3631,14 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       }
       if (k < 0.45) {
         const fp = seg(k, 0.22, 0.45);
-        const fg = g.createRadialGradient(e.x, e.y - 8, 1, e.x, e.y - 8, 92 * rankSc);
+        const fg = g.createRadialGradient(e.x, e.y - 8, 1, e.x, e.y - 8, 92 * FX_SCALE * rankSc);
         fg.addColorStop(0, `rgba(255,255,255,${0.95 * (1 - fp)})`);
         fg.addColorStop(0.4, `rgba(191,219,254,${0.75 * (1 - fp)})`);
         fg.addColorStop(1, "rgba(147,197,253,0)");
         g.save();
         g.fillStyle = fg;
         g.beginPath();
-        g.arc(e.x, e.y - 8, 92 * rankSc, 0, Math.PI * 2);
+        g.arc(e.x, e.y - 8, 92 * FX_SCALE * rankSc, 0, Math.PI * 2);
         g.fill();
         g.restore();
       }
@@ -1505,7 +3655,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
         for (let i = 0; i < 3; i++) {
           const sd = seed + i * 13.7;
           g.globalAlpha = (1 - rp) * (0.4 + 0.4 * Math.abs(Math.sin(now / 210 + i * 2.1)));
-          drawCrescent(g, e.x + (fxHash(sd) - 0.5) * 90 * rankSc, e.y - 16 - fxHash(sd + 1) * 26, 5 - i, now / 800 + i);
+          drawCrescent(g, e.x + (fxHash(sd) - 0.5) * 90 * FX_SCALE * rankSc, e.y - (16 + fxHash(sd + 1) * 26) * FX_SCALE, (5 - i) * FX_SCALE, now / 800 + i);
         }
         g.restore();
       }
@@ -1513,150 +3663,108 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       return true;
     }
     case "fireball": {
-      if (!fxReady("fireball-ball")) return false;
-      // 爆裂火球， one continuous timeline (merged 2026-12-13):
-      //   k < 0.09   起势 — fire motes spiral into the staff orb and
-      //              the ball condenses there, swelling to full size;
-      //   0.09–0.42  过程 — the ball sails its true projectile
-      //              parabola, rolling, shedding an ember stream;
-      //   k = 0.42   命中 — the blast ignites ON the landing frame
-      //              (fxExplosionAt runs its own four beats from
-      //              there; nothing explodes before the ball lands).
-      const blastSc = 1.5 * (1 + 0.13 * ((e.mag ?? 1) - 1));
-      if (k >= 0.42) {
-        return fxExplosionAt(g, e.x2, e.y2, blastSc, 0.25 + seg(k, 0.42, 1) * 0.75, now);
+      // 爆裂火球 (fire array 2026-12-14; TRUE FLAME rework
+      // 2026-12-15 — user: 释放时是个贴图飞来飞去 / 火焰流动感):
+      // no artwork at any beat. One clock in seconds
+      // (t = k×dur, FIREBALL_DUR 2.2 s; e.x/e.y = her staff orb,
+      // the array hangs above her head from that anchor):
+      //   t 0–0.38    法阵成形 — the fire array unfolds rotating
+      //               above her head, outer band and inner
+      //               geometry counter-rotating
+      //   t 0.25–0.52 凝聚 — a true flame ball condenses in the
+      //               array's centre, its tongues swirling
+      //               tangentially with the array's rotation
+      //   t = 0.52    释放 — the ball launches OUT of the array;
+      //               the array recoils, spins down, dissolves
+      //   t 0.52–1.12 过程 — the boiling core rides its parabola,
+      //               tongues streaming backward, stretching,
+      //               necking and tearing off into the wake,
+      //               embers shedding behind it
+      //   t = 1.12    命中 — touchdown: damage/burn/sound settle
+      //               on this frame (engine FIREBALL_FLY_T), and
+      //               fxFireballBlast erupts true flame tongues
+      //               to the effect's end.
+      const rf = 1 + 0.13 * ((e.mag ?? 1) - 1);
+      const t = k * e.dur;
+      const ax = e.x - 6;
+      const ay = e.y - 104; // array centre, above her head (orb y 248 → 144)
+      // array rotation: spins up as it forms, fastest at the launch,
+      // then winds down while it dissolves
+      const rot =
+        t < FIREBALL_LAUNCH_T
+          ? 3.4 * Math.pow(t, 1.55)
+          : 3.4 * Math.pow(FIREBALL_LAUNCH_T, 1.55) + 1.9 * (1 - Math.exp(-(t - FIREBALL_LAUNCH_T) / 0.16));
+      if (t < 0.92) {
+        const form = smooth01(Math.min(1, t / 0.38));
+        const recoil = t > FIREBALL_LAUNCH_T ? seg(t, FIREBALL_LAUNCH_T, 0.92) : 0;
+        const size = 158 * rf * (0.32 + 0.68 * form) * (1 + recoil * 0.16);
+        const alpha = Math.min(1, t / 0.14) * (1 - smooth01(recoil));
+        drawFireArray(g, ax, ay, size, alpha * 0.97, rot);
+        if (t < 0.4) fxGather(g, ax, ay, 96 * rf, "#e07b2e", t / 0.4, e.x2 * 0.53, 12, 0.92);
       }
-      const lift = lobLift(e.x, e.y, e.x2, e.y2);
-      if (k < 0.09) {
-        const gp = k / 0.09;
-        fxGather(g, e.x, e.y, 54, "#fdba74", gp, e.x2 * 0.53, 14, 0.8);
-        fxGlow(g, e.x, e.y, 30 + 40 * gp, "#f97316", 0.65 * gp);
-        const bs = 93 * (0.25 + 0.75 * smooth01(gp));
-        fxSprite(g, "fireball-ball", e.x, e.y, bs, bs * 0.78, 0.97 * Math.min(1, gp * 2), now / 130);
-        return true;
-      }
-      const p = seg(k, 0.09, 0.42);
-      for (const [back, al, sz] of [
-        [0.15, 0.16, 57],
-        [0.07, 0.32, 73],
-        [0, 0.97, 93],
-      ] as Array<[number, number, number]>) {
-        const q = Math.max(0, p - back);
-        const pos = projArc(e.x, e.y, e.x2, e.y2, q, lift);
-        if (back === 0) fxGlow(g, pos.x, pos.y, 62, "#f97316", 0.55);
-        // the ball ROLLS through the air: continuous spin, and its
-        // flame skin breathes with a fast flicker
-        fxSprite(g, "fireball-ball", pos.x, pos.y, sz * (1 + 0.05 * Math.sin(now / 60 + q * 9)), sz * 0.78 * (1 + 0.05 * Math.cos(now / 55 + q * 7)), al, now / 130 + q * 2);
-      }
-      // ember stream shedding off the same parabolic flight path
-      if (p > 0.04) {
-        g.save();
-        g.fillStyle = "#fdba74";
-        for (let i = 0; i < 11; i++) {
-          const seed = e.x * 0.71 + i * 5.1;
-          const q = Math.max(0, p - 0.05 - fxHash(seed) * 0.3);
-          const pos = projArc(e.x, e.y, e.x2, e.y2, q, lift);
-          const fx = pos.x + (fxHash(seed + 1) - 0.5) * 16;
-          const fy = pos.y + (fxHash(seed + 2) - 0.5) * 14 + (p - q) * 26;
-          g.globalAlpha = 0.7 * (0.5 + 0.5 * Math.abs(Math.sin(now / 65 + i * 2.9)));
-          g.beginPath();
-          g.arc(fx, fy, 1.4 + fxHash(seed + 3) * 1.7, 0, Math.PI * 2);
-          g.fill();
+      if (t < FIREBALL_LAUNCH_T) {
+        // condensing in the array's centre: the flame ball grows
+        // out of the array's hollow, tongues swirling with its
+        // rotation and already leaning along the launch tangent;
+        // the swirl unwinds as the launch nears
+        const cp = seg(t, 0.25, FIREBALL_LAUNCH_T);
+        if (cp > 0) {
+          const lift0 = lobLift(ax, ay, e.x2, e.y2);
+          const head0 = projArc(ax, ay, e.x2, e.y2 - 38, 0.03, lift0);
+          drawTrueFlameBall(g, ax, ay, (13 + 19 * smooth01(cp)) * rf, {
+            time: now / 1000,
+            seed: e.x2 * 0.61,
+            alpha: Math.min(1, cp * 2.2),
+            angle: head0.ang,
+            swirl: 0.85 * (1 - cp * 0.75),
+            stretch: 1 + cp * 0.14,
+          });
         }
-        g.restore();
-      }
-      return true;
-    }
-    case "arcfire": {
-      if (!fxReady("fireball-small")) return false;
-      // 小火球， one continuous timeline (merged 2026-12-13):
-      //   k < 0.07   起势 — a small flame condenses at the staff orb;
-      //   0.07–0.47  过程 — the compact ball lobs over on its
-      //              parabola, embers streaming off the path;
-      //   k = 0.47   命中 — the small blast ignites on the landing
-      //              frame (fxExplosionAt, star-scaled via mag).
-      const blastSc = 0.95 * (1 + 0.13 * ((e.mag ?? 1) - 1));
-      if (k >= 0.47) {
-        return fxExplosionAt(g, e.x2, e.y2, blastSc, 0.25 + seg(k, 0.47, 1) * 0.75, now);
-      }
-      const lift = lobLift(e.x, e.y, e.x2, e.y2);
-      if (k < 0.07) {
-        const gp = k / 0.07;
-        fxGather(g, e.x, e.y, 40, "#fdba74", gp, e.x2 * 0.61, 10, 0.8);
-        const bs = 81 * (0.3 + 0.7 * smooth01(gp));
-        fxSprite(g, "fireball-small", e.x, e.y, bs, bs * 0.78, 0.97 * Math.min(1, gp * 2), now / 130);
         return true;
       }
-      const p = seg(k, 0.07, 0.47);
-      for (const [back, al, sz] of [
-        [0.13, 0.18, 49],
-        [0.06, 0.34, 63],
-        [0, 0.97, 81],
-      ] as Array<[number, number, number]>) {
-        const q = Math.max(0, p - back);
-        const pos = projArc(e.x, e.y, e.x2, e.y2, q, lift);
-        if (back === 0) fxGlow(g, pos.x, pos.y, 52, "#f97316", 0.5);
-        fxSprite(g, "fireball-small", pos.x, pos.y, sz * (1 + 0.05 * Math.sin(now / 60 + q * 9)), sz * 0.78, al, now / 130 + q * 2);
-      }
-      if (p > 0.04) {
-        g.save();
-        g.fillStyle = "#fdba74";
-        for (let i = 0; i < 10; i++) {
-          const seed = e.x * 0.71 + i * 5.7;
-          const q = Math.max(0, p - 0.05 - fxHash(seed) * 0.3);
-          const pos = projArc(e.x, e.y, e.x2, e.y2, q, lift);
-          const fx = pos.x + (fxHash(seed + 1) - 0.5) * 14;
-          const fy = pos.y + (fxHash(seed + 2) - 0.5) * 12 + (p - q) * 30;
-          g.globalAlpha = 0.65 * (0.5 + 0.5 * Math.abs(Math.sin(now / 65 + i * 3.3)));
-          g.beginPath();
-          g.arc(fx, fy, 1.3 + fxHash(seed + 3) * 1.5, 0, Math.PI * 2);
-          g.fill();
+      if (t < FIREBALL_FLY_T) {
+        const p = seg(t, FIREBALL_LAUNCH_T, FIREBALL_FLY_T);
+        const lift = lobLift(ax, ay, e.x2, e.y2);
+        // launch flare out of the array's mouth: a burst of
+        // tongues tearing off the array rim, not a light spot
+        if (p < 0.2) {
+          const headL = projArc(ax, ay, e.x2, e.y2 - 38, Math.min(1, p + 0.02), lift);
+          drawTrueFlameWake(
+            g,
+            [{ x: ax, y: ay, age: p * 0.55, ang: headL.ang }],
+            30 * rf,
+            e.x2 * 0.37,
+            0.95 * (1 - p / 0.2),
+          );
         }
-        g.restore();
-      }
-      return true;
-    }
-    case "arclight": {
-      if (!fxReady("bolt-blue")) return false;
-      // 闪电箭， staged (reworked 2026-12-13):
-      //   k < 0.12   起势 — charge crackles INTO the staff orb, the
-      //              bolt condenses there before it is loosed;
-      //   0.12–0.8   过程 — the bolt-arrow rides its parabola, a live
-      //              channel trailing back to the orb, sparks
-      //              crawling the arc behind the head;
-      //   0.8–1      命中/消散 — on arrival the head bursts into
-      //              electric shards on gravity arcs while the
-      //              trailing channel dies back and goes dark.
-      if (k < 0.12) {
-        const gp = k / 0.12;
-        fxGather(g, e.x, e.y, 46, "#c4b5fd", gp, e.x2 * 0.47, 11, 0.85);
-        fxGlow(g, e.x, e.y, 20 + 30 * gp, "#a78bfa", 0.65 * gp);
-        fxSprite(g, "star-burst", e.x, e.y, 30 + 24 * gp, 22 + 16 * gp, 0.8 * gp, now / 300, "lighter");
-        return true;
-      }
-      const lift = lobLift(e.x, e.y, e.x2, e.y2);
-      if (k < 0.8) {
-        const p = seg(k, 0.12, 0.8);
-        const head = projArc(e.x, e.y, e.x2, e.y2, p, lift);
-        fxBolt(g, e.x, e.y, head.x, head.y, 0.92, now, false, "bolt-blue");
-        // sparks crawling along the parabola behind the head,
-        // snapping on and off at mains frequency
-        for (let i = 1; i <= 3; i++) {
-          const q = Math.max(0, p - i * 0.13);
-          if (q <= 0) continue;
-          const sp = projArc(e.x, e.y, e.x2, e.y2, q, lift);
-          fxSprite(g, "star-burst", sp.x, sp.y, 34 - i * 5, 23 - i * 3, 0.65 * (0.4 + 0.6 * Math.abs(Math.sin(now / 47 + i * 2.2))), now / 300 + i, "lighter");
+        // the true flame ball on its parabola; it arrives with
+        // its centre just above the strike point so the splash
+        // in fxFireballBlast continues the motion. Core stretches
+        // along the velocity at launch and again in the dive.
+        const head = projArc(ax, ay, e.x2, e.y2 - 38, p, lift);
+        const wakePts: Array<{ x: number; y: number; age: number; ang: number }> = [];
+        for (let i = 1; i <= 7; i++) {
+          const back = i * 0.042;
+          const q = Math.max(0, p - back);
+          const wp = projArc(ax, ay, e.x2, e.y2 - 38, q, lift);
+          wakePts.push({ x: wp.x, y: wp.y, age: back * 1.15, ang: wp.ang });
         }
-        fxGlow(g, head.x, head.y, 47, "#a78bfa", 0.6);
-        fxSprite(g, "star-burst", head.x, head.y, 53, 36, 0.85, now / 400, "lighter");
+        drawTrueFlameWake(g, wakePts, 26 * rf, e.x2 * 0.61, 0.9);
+        const stretch =
+          1.06 +
+          0.22 * Math.max(0, 1 - p / 0.16) +
+          0.16 * smooth01(seg(p, 0.78, 1));
+        drawTrueFlameBall(g, head.x, head.y, 32 * rf, {
+          time: now / 1000,
+          seed: e.x2 * 0.61,
+          alpha: 1,
+          angle: head.ang,
+          stretch,
+        });
         return true;
       }
-      // 命中： the head arrives and bursts; the channel dies back
-      const ip = seg(k, 0.8, 1);
-      fxBolt(g, e.x, e.y, e.x2, e.y2, 0.92 * (1 - ip), now, false, "bolt-blue", ip);
-      fxGlow(g, e.x2, e.y2, 52, "#a78bfa", 0.65 * (1 - ip * 0.6));
-      fxSprite(g, "star-burst", e.x2, e.y2, 62 + ip * 30, 42 + ip * 20, 0.9 * (1 - ip * 0.7), now / 400, "lighter");
-      fxShards(g, e.x2, e.y2, ip, e.x2 * 0.53 + e.y2, "#ddd6fe", 11, 95, 0.4, 2.6);
+      // touchdown and after: the true-flame eruption
+      fxFireballBlast(g, e.x2, e.y2, rf, t - FIREBALL_FLY_T, now);
       return true;
     }
     case "lightning": {
@@ -1672,82 +3780,6 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       if (k > 0.2) fxBolt(g, mx, my, mx + (e.x2 - e.x) * 0.22 + jx, my + 26 + jy, (1 - k * 0.55) * 0.5, now + 300, false, "bolt", seg(k, 0.2, 1));
       return true;
     }
-    case "icefall": {
-      if (!fxReady("ice-crystal")) return false;
-      const sc = 1 + 0.15 * ((e.mag ?? e.x2 ?? 1) - 1);
-      // 冰锥术， one continuous timeline (merged 2026-12-13):
-      //   k < 0.1    起势 — frost motes gather over the strike ring
-      //              and the ring brightens as the cone forms above;
-      //   0.1–0.55   过程 — the cone dives its parabola, point on the
-      //              tangent, speed streaks tearing behind it;
-      //   k = 0.55   命中 — ice shards burst on gravity arcs and a
-      //              frost ring races across the ground;
-      //   0.55–1     余势/消散 — a crystal erupts out of the crater
-      //              (growth reveal), holds, then melts away into
-      //              drifting frost ash instead of fading whole.
-      if (k < 0.1) {
-        const gp = k / 0.1;
-        fxGather(g, e.x, e.y - 30, 60 * sc, "#bae6fd", gp, e.x * 0.83, 12, 0.7);
-        g.save();
-        g.globalAlpha = 0.25 + 0.5 * gp;
-        g.strokeStyle = "#a78bfa";
-        g.lineWidth = 2;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 10, 52 * sc, 16 * sc, 0, 0, Math.PI * 2);
-        g.stroke();
-        g.restore();
-        return true;
-      }
-      if (k < 0.55) {
-        const fk = seg(k, 0.1, 0.55);
-        const pos = projArc(e.x + 55 * sc, e.y - 300, e.x, e.y, fk, 26);
-        const cy = pos.y;
-        g.save();
-        g.globalAlpha = 0.55;
-        g.strokeStyle = "#a78bfa";
-        g.lineWidth = 2;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 10, 52 * sc, 16 * sc, 0, 0, Math.PI * 2);
-        g.stroke();
-        g.restore();
-        // speed streaks tearing along the fall line behind the spike
-        const dx = Math.cos(pos.ang);
-        const dy = Math.sin(pos.ang);
-        g.save();
-        g.strokeStyle = "rgba(199,210,254,0.6)";
-        g.lineWidth = 1.6;
-        for (let i = -1; i <= 1; i++) {
-          const bx = pos.x - dy * i * 15 * sc - dx * 62 * sc;
-          const by = cy - 32 + dx * i * 15 * sc - dy * 62 * sc;
-          const sl = (26 + ((now / 7 + i * 13) % 22)) * sc;
-          g.globalAlpha = 0.35 + 0.3 * Math.abs(Math.sin(now / 80 + i));
-          g.beginPath();
-          g.moveTo(bx, by);
-          g.lineTo(bx - dx * sl, by - dy * sl);
-          g.stroke();
-        }
-        g.restore();
-        fxGlow(g, pos.x, cy - 20, 80 * sc, "#818cf8", 0.48);
-        // the spike's point swings onto the fall line as it dives
-        const tilt = Math.max(-0.6, Math.min(0.6, pos.ang - Math.PI / 2)) + Math.sin(now / 120) * 0.02;
-        fxSprite(g, "ice-crystal", pos.x, cy - 32, 122 * sc, 143 * sc, Math.min(1, 0.45 + fk * 0.6), tilt);
-        return true;
-      }
-      // 命中 + eruption on the landing frame
-      const ip = seg(k, 0.55, 1);
-      fxShards(g, e.x, e.y + 4, seg(k, 0.55, 0.85), e.x * 0.83, "#e0f2fe", 13, 120 * sc, 0.65, 3.6);
-      fxImpactRing(g, e.x, e.y + 12, seg(k, 0.55, 0.8), 96 * sc, "rgba(165,243,252,0.9)", 2.6);
-      const grow = smooth01(seg(k, 0.55, 0.78));
-      const melt = seg(k, 0.86, 1);
-      fxGlow(g, e.x, e.y + 12, 70 * sc, "#c4b5fd", 0.46 * (1 - ip * 0.5));
-      if (!fxGrowB(g, "ice-crystal", e.x, e.y + 16, 86 * sc, 100 * sc, 1 - melt, grow, 1, true)) {
-        fxSprite(g, "ice-crystal", e.x, e.y + 16 - 50 * sc * grow, 86 * sc, 100 * sc, 1 - melt, Math.PI + Math.sin(now / 150) * 0.05);
-      }
-      fxEmbers(g, e.x, e.y + 8, 44 * sc, now, 0.6 * (1 - ip * 0.5) * (1 - melt), "#bae6fd", 9);
-      // 消散： the crystal melts into frost ash drifting off
-      fxAsh(g, e.x, e.y - 6, 52 * sc, "#e0f2fe", melt, e.x * 0.91, 10, 34);
-      return true;
-    }
     case "shatter": {
       if (!fxReady("ice-crystal")) return false;
       const sc = 1 + 0.16 * ((e.x2 || 1) - 1);
@@ -1756,7 +3788,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       // the crystal ERUPTS out of the ground: clipped growth reveal
       // instead of a whole picture scaling up
       if (!fxGrowB(g, "ice-crystal", e.x, e.y + 16, 86 * sc, 100 * sc, 1 - Math.max(0, k - 0.55) * 2, grow, 1, true)) {
-        fxSprite(g, "ice-crystal", e.x, e.y + 16 - 50 * sc * grow, 86 * sc, 100 * sc, 1 - Math.max(0, k - 0.55) * 2, Math.PI + Math.sin(now / 150) * 0.05);
+        fxSprite(g, "ice-crystal", e.x, e.y + 16 - 50 * FX_SCALE * sc * grow, 86 * sc, 100 * sc, 1 - Math.max(0, k - 0.55) * 2, Math.PI + Math.sin(now / 150) * 0.05);
       }
       fxEmbers(g, e.x, e.y + 8, 44 * sc, now, 0.6 * (1 - k * 0.5), "#bae6fd", 9);
       return true;
@@ -1774,7 +3806,7 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       const melt = seg(k, 0.8, 1);
       fxGlow(g, e.x, e.y + 10, 82 * sc, "#7dd3fc", 0.5 * (1 - k));
       if (!fxGrowB(g, "ice-crystal", e.x, e.y + 12, 78 * sc, 91 * sc, (1 - k * k) * (1 - melt * 0.5), grow, 1, true)) {
-        fxSprite(g, "ice-crystal", e.x, e.y + 12 - 39 * sc * grow, 78 * sc, 91 * sc, (1 - k * k) * (1 - melt * 0.5), Math.PI);
+        fxSprite(g, "ice-crystal", e.x, e.y + 12 - 39 * FX_SCALE * sc * grow, 78 * sc, 91 * sc, (1 - k * k) * (1 - melt * 0.5), Math.PI);
       }
       fxAsh(g, e.x, e.y - 2, 46 * sc, "#e0f2fe", melt, e.x * 0.87, 8, 26);
       return true;
@@ -1813,510 +3845,46 @@ function drawSpriteEffect(g: CanvasRenderingContext2D, e: Effect, k: number, now
       fxAsh(g, e.x, e.y - 20 * sc, 60 * sc, "#86efac", seg(k, 0.78, 1), e.x * 0.71, 9, 26);
       return true;
     }
-    case "windwave": {
-      if (!fxReady("windwall")) return false;
-      const sc = e.x2 >= 2 ? 1.45 : 1;
-      const frontX = e.x - 24 + k * 255 * sc;
-      const alpha = (1 - k * 0.45) * Math.min(1, k * 5 + 0.25);
-      // the wall STANDS on the road: anchored by its base at the
-      // ground point, not centred — its foot can no longer sink
-      // below the road surface
-      const wallH = 265 * sc;
-      const baseY = e.y + 16;
-      fxSprite(g, "windwall", frontX - 26, baseY - wallH / 2, 445 * sc, wallH, alpha);
-      // wind streaming THROUGH the wall: fast streaks and carried
-      // dust racing ahead of the front for its whole travel
-      g.save();
-      g.strokeStyle = "rgba(224,242,254,0.75)";
-      for (let i = 0; i < 12; i++) {
-        const seed = e.x * 0.97 + i * 6.9;
-        const ph = (now / (300 + fxHash(seed) * 160) + fxHash(seed + 2)) % 1;
-        const sx = frontX - 130 * sc + ph * 260 * sc;
-        const sy = baseY - wallH + 18 + fxHash(seed + 1) * (wallH - 36) + Math.sin(now / 120 + i * 2.1) * 5;
-        g.globalAlpha = alpha * Math.sin(ph * Math.PI) * 0.8;
-        g.lineWidth = 1.4 + fxHash(seed + 3) * 1.2;
-        g.beginPath();
-        g.moveTo(sx - 20 - fxHash(seed + 3) * 22, sy);
-        g.lineTo(sx, sy);
-        g.stroke();
-      }
-      g.restore();
-      // debris CARRIED by the gust (reworked 2026-12-13): leaves and
-      // grit are scooped at the wall's foot, hurled forward on real
-      // ballistic arcs — up, over, and down ahead of the front —
-      // each tumbling on its own cycle, so the wind visibly MOVES
-      // matter instead of only streaking past it
-      g.save();
-      for (let i = 0; i < 10; i++) {
-        const seed = e.x * 1.13 + i * 8.7;
-        const ph = (now / (560 + fxHash(seed) * 300) + fxHash(seed + 2)) % 1;
-        const dx = frontX - 20 + ph * 190 * sc;
-        const dy = baseY - 6 - Math.sin(ph * Math.PI) * (44 + fxHash(seed + 1) * 66) * sc + ph * ph * 30;
-        g.globalAlpha = alpha * Math.sin(ph * Math.PI) * 0.9;
-        g.fillStyle = i % 3 === 0 ? "#5eead4" : i % 3 === 1 ? "#a7f3d0" : "#d6d3d1";
-        g.save();
-        g.translate(dx, dy);
-        g.rotate(ph * (7 + fxHash(seed + 3) * 6) + i);
-        g.fillRect(-3.2, -1.4, 6.4, 2.8);
-        g.restore();
-      }
-      g.restore();
-      // 消散 (k > 0.8): the wall's leading edge frays into shards
-      // that tumble ahead and die as the gust spends itself
-      fxShards(g, frontX + 30 * sc, baseY - wallH * 0.4, seg(k, 0.8, 1), e.x * 1.31, "#99f6e4", 8, 70 * sc, 0.25, 2.6);
+    case "dragonfire":
+      // 古龙吐息： the resident dragon and its breath are drawn by
+      // drawAncientDragon after the effects pass (flame first,
+      // solid dragon over the root) — the effect itself only
+      // carries the ambient light. Always handled here so no
+      // legacy dragon ever flashes.
       return true;
-    }
-    case "stormwind": {
-      if (!fxReady("windwall")) return false;
-      const frontX = -210 + k * 1440;
-      const cy = (26 + e.y + 18) / 2;
-      fxSprite(g, "windwall", frontX - 30, cy, 930, 545, (1 - k) * 0.95);
-      // the great wind ROARS across the whole field: layered streaks
-      // at three depths all streaming the same way
-      g.save();
-      g.strokeStyle = "rgba(224,242,254,0.8)";
-      for (let i = 0; i < 24; i++) {
-        const seed = i * 8.3 + 3;
-        const ph = (now / (240 + fxHash(seed) * 200) + fxHash(seed + 2)) % 1;
-        const sx = -40 + ph * (W + 120);
-        const sy = 60 + fxHash(seed + 1) * (H - 130) + Math.sin(now / 140 + i * 1.7) * 6;
-        g.globalAlpha = (1 - k) * Math.sin(ph * Math.PI) * 0.75;
-        g.lineWidth = 1.3 + fxHash(seed + 3) * 1.6;
-        g.beginPath();
-        g.moveTo(sx - 26 - fxHash(seed + 3) * 30, sy);
-        g.lineTo(sx, sy);
-        g.stroke();
-      }
-      g.restore();
-      // debris field (reworked 2026-12-13): the gale carries real
-      // matter across the whole screen — leaves and grit tumbling
-      // on ballistic arcs at three depths, denser near the front
-      g.save();
-      for (let i = 0; i < 16; i++) {
-        const seed = i * 11.9 + 7;
-        const ph = (now / (620 + fxHash(seed) * 380) + fxHash(seed + 2)) % 1;
-        const dx = -30 + ph * (W + 90);
-        const dy = 70 + fxHash(seed + 1) * (H - 170) - Math.sin(ph * Math.PI) * 26 + ph * ph * 36;
-        g.globalAlpha = (1 - k) * Math.sin(ph * Math.PI) * 0.85;
-        g.fillStyle = i % 3 === 0 ? "#5eead4" : i % 3 === 1 ? "#a7f3d0" : "#e7e5e4";
-        g.save();
-        g.translate(dx, dy);
-        g.rotate(ph * (8 + fxHash(seed + 3) * 7) + i * 1.3);
-        const sz = 2.4 + fxHash(seed + 4) * 2.6;
-        g.fillRect(-sz, -sz * 0.42, sz * 2, sz * 0.84);
-        g.restore();
-      }
-      g.restore();
-      return true;
-    }
-    case "dragonfire": {
-      if (!fxReady("dragon-breath")) return false;
-      const len = e.x2 - e.x;
-      const alpha = (0.84 + 0.16 * Math.sin(now / 47)) * (1 - k * 0.55) * Math.min(1, k * 5);
-      // 古龙吐息： a dragon REACHES IN from off-screen left — only
-      // its head and a stretch of neck cross the screen edge. It
-      // lunges in over the first third of the cast, holds breathing
-      // fire, then withdraws back out as the cast ends. The head is
-      // the SAME selected artwork's own dragon (cropped from the
-      // breath sheet as the "dragon-head" sprite; its maw sits at
-      // ~68% of the crop's width / ~52% of its height (measured on
-      // the handbook-round sheet), and the breath sheet is aligned
-      // so its cone pours out of that maw: the sheet's own maw lies
-      // at ~30% of its width, so the sheet centre goes 0.2 sheet-
-      // widths right of the head's maw.
-      const enter = smooth01(Math.min(1, k * 3.4));
-      const out = k > 0.78 ? (k - 0.78) / 0.22 : 0;
-      const slide = (1 - enter) * -200 - out * out * 160;
-      const headH = 330;
-      const headW = headH * 0.98;
-      const hx = 66 + slide;
-      // the dragon SWIMS while it breathes (user ask, 2026-12-12):
-      // a slow wave TRAVELS along its body — the phase runs from
-      // the head (u ≈ 0.68) back down the neck (u → 0), and the
-      // amplitude grows toward the neck, so the body undulates
-      // like a swimming serpent instead of bobbing as one board.
-      // The head rides the wave's front, and the maw — and with it
-      // the whole breath cone — tracks the head's slice of the
-      // wave, so jaw and fire never part company.
-      const swim = (u: number) =>
-        Math.sin(now / 340 - u * 2.7) * 8 * Math.pow(1 - u, 1.3) + Math.sin(now / 190 + 1.3) * 2.2;
-      const hy = e.y2 - 150 + swim(0.85);
-      const mawX = hx + (0.68 - 0.5) * headW;
-      const mawY = hy + (0.52 - 0.5) * headH;
-      const surge = 1 + Math.sin(now / 130) * 0.03 + Math.sin(now / 57) * 0.015;
-      // the cone's root hangs on the maw and tilts with the head's
-      // nod (the wave's slope at the head), so the fire sways as
-      // one body with the dragon
-      const coneTilt = 0.028 * Math.sin(now / 340 - 1.8);
-      // FAN FLAME, SPLIT LAYER (user spec, 2026-12-13): the breath
-      // is no longer the still breath SHEET pasted in front of the
-      // maw. The seamless flame band UV-scrolls along +X inside a
-      // fan clip (fast main river + slower offset haze twin + a
-      // fastest white-hot core pass — see drawFlameBand), so the
-      // fire visibly ROLLS out of the mouth for the whole cast.
-      // The old sheet draws remain only as the loading fallback.
-      // Ignition / burnout staging (2026-12-13): the band does not
-      // start at full length — it IGNITES at the maw and the flame
-      // front races out to full reach over the first fifth of the
-      // cast; at the end the front dies back toward the maw as the
-      // dragon's breath runs out, instead of the whole fan fading.
-      const coneH = 330 * surge;
-      const ignite = smooth01(seg(k, 0.03, 0.22));
-      const burnout = k > 0.8 ? 1 - seg(k, 0.8, 1) * 0.88 : 1;
-      const bandLen = Math.max(30, (e.x2 - mawX) * 1.02 * ignite * burnout);
-      if (k < 0.1) {
-        // the maw CHARGES before the first flame: fire gathers in
-        // the dragon's throat, embers sucking inward toward it
-        fxGather(g, mawX + 14, mawY + 6, 52, "#fdba74", seg(k, 0, 0.1), e.x * 0.31, 10, 0.7);
-        fxGlow(g, mawX + 8, mawY + 6, 24 + 44 * seg(k, 0, 0.1), "#f97316", 0.75 * seg(k, 0, 0.1) * alpha);
-      }
-      const bandReady = fxReady("flame-band");
-      const bandOk = bandReady && ignite > 0.02 ? drawFlameBand(g, mawX, mawY + 8, bandLen, coneH, alpha, now, 0.02 + coneTilt) : false;
-      // the sheet fallback runs ONLY while the band sprite loads —
-      // during the ignition / burnout beats bandOk is false on
-      // purpose and the maw charge is the whole visual
-      if (!bandOk && !bandReady) {
-        const w = len * 1.0;
-        const sheetCx = mawX + 0.2 * w * surge;
-        fxSprite(g, "dragon-breath", sheetCx, mawY + 12, w * surge, 398 * surge, alpha, 0.05 + coneTilt);
-        fxSprite(g, "dragon-breath", sheetCx + w * 0.03, mawY + 20 + Math.sin(now / 170 + 2) * 2, w * 0.82 * (1 + Math.sin(now / 97 + 1) * 0.05), 312, alpha * 0.52, 0.03 + coneTilt, "lighter");
-        fxSprite(g, "dragon-breath", sheetCx - w * 0.03, mawY + 5 + Math.sin(now / 240 + 4) * 2, w * 0.6 * (1 + Math.sin(now / 83 + 3) * 0.06), 252, alpha * 0.48, 0.07 + coneTilt, "lighter");
-      }
-      // the dragon itself, over the sheet: head + neck at the edge,
-      // the rest of it still outside the screen — drawn in slices
-      // riding the swim wave, neck swinging widest, head steady
-      fxGlow(g, mawX, mawY, 60, "#fbbf24", 0.5 * alpha);
-      drawSwimSprite(g, "dragon-head", hx, hy, headW, headH, alpha * Math.min(1, k * 5), swim);
-      // the lower jaw WORKS on the breath (user spec: a jaw that
-      // opens and closes, not one frozen gape): the head art's jaw
-      // region (front-lower crop) is redrawn a few px lower on its
-      // own slow cycle, riding the same swim slice as the head, so
-      // the mouth visibly labours while the band pours out of it
-      {
-        const headUrl = FX_URLS["dragon-head"];
-        const headImg = headUrl ? spriteImage(headUrl) : null;
-        if (headImg && imgReady(headImg)) {
-          const jawOpen =
-            (0.5 + 0.5 * Math.sin(now / 260)) * 5.5 * Math.min(1, k * 4) * (k > 0.8 ? Math.max(0, 1 - (k - 0.8) / 0.2) : 1);
-          if (jawOpen > 0.4) {
-            const iw = headImg.naturalWidth;
-            const ih = headImg.naturalHeight;
-            g.save();
-            g.globalAlpha = Math.min(1, alpha * Math.min(1, k * 5));
-            g.drawImage(
-              headImg,
-              iw * 0.55,
-              ih * 0.56,
-              iw * 0.43,
-              ih * 0.3,
-              hx - headW / 2 + headW * 0.55,
-              hy - headH / 2 + headH * 0.56 + swim(0.75) + jawOpen,
-              headW * 0.43,
-              headH * 0.3,
-            );
-            g.restore();
-          }
-        }
-      }
-      // flame stream: bright motes racing down the cone, spawning
-      // at the dragon's maw and guttering at the fan's edge
-      g.save();
-      g.fillStyle = "rgba(254,215,170,0.9)";
-      for (let i = 0; i < 20; i++) {
-        const seed = e.x * 0.31 + i * 7.7;
-        const f = ((now / (520 + fxHash(seed) * 260) + fxHash(seed + 2)) % 1) as number;
-        g.globalAlpha = alpha * (1 - f) * 0.9;
-        g.beginPath();
-        g.arc(mawX + (e.x2 - mawX) * f, mawY + 152 - Math.sin(f * 5 + i * 9.1) * (10 + f * 22) - f * 10, (1.9 - f * 0.8) * (1 + fxHash(seed) * 0.7), 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
-      // BIG embers sprayed live from the maw (user spec): chunky
-      // sparks and cinders born at the mouth and hurled right down
-      // the cone, spreading as the fan widens, guttering at the far
-      // edge — the particle layer that keeps the scrolling band
-      // from ever reading as a moving picture
-      g.save();
-      for (let i = 0; i < 14; i++) {
-        const seed = e.x * 0.43 + i * 11.7;
-        const f = (now / (430 + fxHash(seed) * 240) + fxHash(seed + 2)) % 1;
-        const spread = (fxHash(seed + 1) - 0.5) * (14 + f * coneH * 0.44);
-        const ex = mawX + (e.x2 - mawX) * f;
-        const ey = mawY + 8 + spread + Math.sin(f * 6 + i * 7.3) * 4;
-        g.globalAlpha = alpha * (1 - f) * (0.6 + 0.4 * Math.abs(Math.sin(now / 60 + i * 2.9)));
-        g.fillStyle = i % 3 === 0 ? "#fff7ed" : i % 3 === 1 ? "#fdba74" : "#fb923c";
-        g.beginPath();
-        g.arc(ex, ey, (3.4 - f * 1.6) * (0.7 + fxHash(seed + 3) * 0.7), 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
-      return true;
-    }
     default:
       return false;
   }
 }
 
+// ---------- battle scene ----------
+// B 卡通夸张风（2026-12-17）：背景/路面由 cartoon.ts 代码绘制
+// （平涂夜空、大月亮、云团、远山城堡、墓碑枯树、大石板路），
+// 路面几何与旧版一致（standing line deckTop = ROAD_Y + 6）。
 export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: DrawAssets, now: number) {
-  // screen shake from heavy impacts (explosion / meteor / judgment…);
-  // Battle.tsx resets the canvas transform every frame, so this
-  // offset never accumulates
   if (s.shake > 0.25) {
     g.translate((Math.random() - 0.5) * s.shake * 2, (Math.random() - 0.5) * s.shake * 1.4);
   }
-  // Background painting (falls back to a gradient night sky).
-  if (assets.bg && assets.bg.complete && assets.bg.naturalWidth > 0) {
-    // Cover-fit the painting (it is wider than the world): crop the
-    // source symmetrically instead of stretching it out of shape.
-    const bg = assets.bg;
-    const scale = Math.max(W / bg.naturalWidth, H / bg.naturalHeight);
-    const sw = W / scale;
-    const sh = H / scale;
-    g.drawImage(bg, (bg.naturalWidth - sw) / 2, (bg.naturalHeight - sh) / 2, sw, sh, 0, 0, W, H);
-    // Moonlight grade over the CURRENT backdrop (battle-bg-v4,
-    // generated 2026-12-13 from the user's verbatim prompt: an EMPTY
-    // hand-painted gothic stage — deep-indigo night sky, a cold
-    // silver full moon in the UPPER RIGHT, shadowy distant gothic
-    // church ruins at the left, weathered tombstones, bare twisted
-    // trees at the right, soft ground mist, and a straight dark
-    // cobblestone road across the lower part; NO characters, NO
-    // foreground castle tower — the tower and hero are separate
-    // sprites drawn on top at the left).
-    // The grade only seats the painting into the scene: a light
-    // indigo desaturating wash, a falloff that deepens toward the
-    // lane so units and VFX carry the light, and the moon halo on
-    // the painting's actual moon (upper right, ~x 752 / y 92 in
-    // world space; the painting is exactly 2:1 so it fills the
-    // world with no crop). The ruins, graveyard and fog stay
-    // READABLE — the mid band is darkened far less than the old
-    // grade, which had crushed its backdrop into the same blue
-    // murk the user could not tell apart.
-    g.fillStyle = "rgba(15,23,48,0.12)";
-    g.fillRect(0, 0, W, H);
-    const grade = g.createLinearGradient(0, 0, 0, H);
-    grade.addColorStop(0, "rgba(148,178,226,0.03)");
-    grade.addColorStop(0.34, "rgba(9,14,34,0.20)");
-    grade.addColorStop((ROAD_Y - 70) / H, "rgba(6,9,24,0.40)");
-    grade.addColorStop((ROAD_Y + 30) / H, "rgba(4,6,18,0.56)");
-    grade.addColorStop(1, "rgba(3,4,14,0.68)");
-    g.fillStyle = grade;
-    g.fillRect(0, 0, W, H);
-    // Moon halo around the painted moon (upper right of the new
-    // backdrop art), the scene's single background light source.
-    const moonGlow = g.createRadialGradient(752, 92, 8, 752, 92, 290);
-    moonGlow.addColorStop(0, "rgba(219,234,254,0.20)");
-    moonGlow.addColorStop(0.35, "rgba(147,197,253,0.08)");
-    moonGlow.addColorStop(1, "rgba(147,197,253,0)");
-    g.fillStyle = moonGlow;
-    g.fillRect(0, 0, W, H);
-    // Low mist band hugging the lane: a horizontal blue-grey haze
-    // that melts the backdrop's fog banks into the road and
-    // separates the depth planes (ruins behind, mist, then the lane).
-    const mist = g.createLinearGradient(0, ROAD_Y - 120, 0, ROAD_Y + 10);
-    mist.addColorStop(0, "rgba(148,178,226,0)");
-    mist.addColorStop(0.75, "rgba(148,178,226,0.07)");
-    mist.addColorStop(1, "rgba(148,178,226,0)");
-    g.fillStyle = mist;
-    g.fillRect(0, ROAD_Y - 120, W, 130);
-  } else {
-    const grad = g.createLinearGradient(0, 0, 0, H);
-    grad.addColorStop(0, "#121834");
-    grad.addColorStop(0.6, "#1d2046");
-    grad.addColorStop(1, "#0b0e22");
-    g.fillStyle = grad;
-    g.fillRect(0, 0, W, H);
-    g.fillStyle = "#f5eeda";
-    g.beginPath();
-    g.arc(752, 92, 42, 0, Math.PI * 2);
-    g.fill();
-  }
-
-  // Road — optimized again (user: 「将路面再次优化」, strictly the
-  // reference image's road): a straight cobblestone pavement seen
-  // in shallow perspective across the whole width, with a darker
-  // stone-block front face under it. The previous version was one
-  // flat gradient bar with two faint seam lines — it read as a
-  // painted strip, not laid stone. This version draws the road the
-  // way the reference paints it:
-  // - pavement in THREE staggered slab rows (rows grow slightly
-  //   taller toward the viewer, selling the shallow perspective),
-  //   every slab individually shaded from a stable hash — no two
-  //   neighbouring stones share the same tone, worn faces, chipped
-  //   corners, hairline cracks and mossy seams included;
-  // - a cool moonlight wash that pools toward the moon side
-  //   (upper right) and thins into tower shadow at the far left,
-  //   with two faint wet-sheen ellipses where the moon catches
-  //   worn-smooth stone;
-  // - the front face as TWO rows of large dark blocks, bevel-lit
-  //   on their top edge only, with creeping root hairs along its
-  //   bottom rim, exactly the reference's low retaining wall;
-  // - the standing line stays at deckTop (ROAD_Y + 6): geometry,
-  //   foot lines and ground-casting are unchanged.
-  const deckTop = ROAD_Y + 6;
-  const deckH = 80;
-  const paveH = 36; // pavement (top surface) height; rest is front face
-  // Base undercoat so no gap ever shows between slabs.
-  const deckBase = g.createLinearGradient(0, deckTop, 0, deckTop + deckH);
-  deckBase.addColorStop(0, "#4b5a78");
-  deckBase.addColorStop(paveH / deckH, "#3a4763");
-  deckBase.addColorStop(1, "#1c2639");
-  g.fillStyle = deckBase;
-  g.fillRect(0, deckTop, W, deckH);
-  // ---- pavement slabs: three staggered rows, perspective heights
-  const paveRows: Array<{ y: number; h: number; w: number; off: number }> = [
-    { y: 0, h: 11, w: 52, off: 0 },
-    { y: 11, h: 12, w: 58, off: 29 },
-    { y: 23, h: 13, w: 64, off: 11 },
-  ];
-  for (let r = 0; r < paveRows.length; r++) {
-    const row = paveRows[r]!;
-    for (let x = -row.w; x < W + row.w; x += row.w) {
-      const sx = x + row.off;
-      const seed = (sx + 40) * 0.37 + r * 91.7;
-      const v = fxHash(seed); // per-slab tone 0..1
-      const v2 = fxHash(seed + 17.3);
-      // Stone tone: desaturated blue-grey, deeper in the lower rows,
-      // nudged warmer where the stone is worn pale.
-      const lBase = 34 - r * 5 + v * 13;
-      const hueShift = v2 > 0.78 ? 6 : 0;
-      g.fillStyle = `hsl(${222 + hueShift - v * 8}, ${26 - v * 7}%, ${lBase}%)`;
-      // 1.5px seam gap on every side: the dark undercoat shows
-      // through as the mortar joint.
-      g.fillRect(sx + 0.75, deckTop + row.y + 0.75, row.w - 1.5, row.h - 1.5);
-      // Bevel: moonlight catches the slab's top edge, its foot sits
-      // in its own shadow — this pair is what makes a flat rect
-      // read as a raised stone.
-      g.fillStyle = `rgba(226,240,255,${0.1 + v * 0.1})`;
-      g.fillRect(sx + 1.5, deckTop + row.y + 1, row.w - 3, 1);
-      g.fillStyle = "rgba(5,9,20,0.28)";
-      g.fillRect(sx + 1.5, deckTop + row.y + row.h - 2, row.w - 3, 1);
-      // Worn face speckle: two faint pits per slab, stable per slab.
-      g.fillStyle = "rgba(10,16,32,0.16)";
-      g.fillRect(sx + 4 + v * (row.w - 14), deckTop + row.y + 3 + v2 * (row.h - 6), 2.2, 1.2);
-      if (v2 > 0.45) g.fillRect(sx + 8 + v2 * (row.w - 18), deckTop + row.y + 2 + v * (row.h - 5), 1.6, 1);
-      // Hairline crack on a minority of slabs: a short jagged dark
-      // line that stops at the slab's own edges.
-      if (v > 0.84) {
-        g.save();
-        g.strokeStyle = "rgba(8,12,26,0.42)";
-        g.lineWidth = 0.8;
-        g.beginPath();
-        const cx0 = sx + 6 + v2 * (row.w - 16);
-        const cy0 = deckTop + row.y + 1.5;
-        g.moveTo(cx0, cy0);
-        g.lineTo(cx0 + 3 - v * 2, cy0 + row.h * 0.38);
-        g.lineTo(cx0 + 1 + v2 * 3, cy0 + row.h - 2);
-        g.stroke();
-        g.restore();
-      }
-      // Moss in the seam: a soft dark-teal smudge at some joints.
-      if (v2 > 0.86) {
-        g.fillStyle = "rgba(38,68,58,0.35)";
-        g.beginPath();
-        g.ellipse(sx + row.w - 3, deckTop + row.y + row.h - 1.5, 4.5, 1.6, 0, 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-  }
-  // Moonlight wash over the pavement: bright pool toward the moon
-  // side, tower shadow swallowing the far-left stones, and two
-  // wet-sheen spots where worn stone mirrors the moon.
-  const moonWash = g.createLinearGradient(0, 0, W, 0);
-  moonWash.addColorStop(0, "rgba(4,7,18,0.34)");
-  moonWash.addColorStop(0.22, "rgba(4,7,18,0.08)");
-  moonWash.addColorStop(0.62, "rgba(186,214,248,0.07)");
-  moonWash.addColorStop(0.85, "rgba(205,228,255,0.13)");
-  moonWash.addColorStop(1, "rgba(160,190,235,0.05)");
-  g.fillStyle = moonWash;
-  g.fillRect(0, deckTop, W, paveH);
-  for (const [px, pw] of [
-    [618, 150],
-    [838, 104],
-  ] as Array<[number, number]>) {
-    const sheen = g.createRadialGradient(px, deckTop + 17, 2, px, deckTop + 17, pw);
-    sheen.addColorStop(0, "rgba(219,236,255,0.13)");
-    sheen.addColorStop(1, "rgba(219,236,255,0)");
-    g.save();
-    g.translate(px, deckTop + 17);
-    g.scale(1, 0.22);
-    g.translate(-px, -(deckTop + 17));
-    g.fillStyle = sheen;
-    g.fillRect(px - pw, deckTop + 17 - pw, pw * 2, pw * 2);
-    g.restore();
-  }
-  // The pavement's front lip: one hard moonlit line, then the
-  // shadow it throws onto the front face just below.
-  g.fillStyle = "rgba(238,247,255,0.42)";
-  g.fillRect(0, deckTop + paveH - 1, W, 1.6);
-  const lipShadow = g.createLinearGradient(0, deckTop + paveH, 0, deckTop + paveH + 9);
-  lipShadow.addColorStop(0, "rgba(3,5,14,0.5)");
-  lipShadow.addColorStop(1, "rgba(3,5,14,0)");
-  g.fillStyle = lipShadow;
-  g.fillRect(0, deckTop + paveH, W, 9);
-  // ---- front face: two rows of large dark blocks, staggered,
-  // bevel-lit on the top edge only, seams near-black.
-  const faceRows: Array<{ y: number; h: number; w: number; off: number }> = [
-    { y: paveH, h: 22, w: 74, off: 0 },
-    { y: paveH + 22, h: deckH - paveH - 22, w: 74, off: 37 },
-  ];
-  for (let r = 0; r < faceRows.length; r++) {
-    const row = faceRows[r]!;
-    for (let x = -row.w; x < W + row.w; x += row.w) {
-      const sx = x + row.off;
-      const seed = (sx + 90) * 0.53 + r * 57.1;
-      const v = fxHash(seed);
-      g.fillStyle = `hsl(222, ${22 - v * 6}%, ${15.5 - r * 2.5 + v * 5}%)`;
-      g.fillRect(sx + 1, deckTop + row.y + 1, row.w - 2, row.h - 2);
-      g.fillStyle = `rgba(210,228,250,${0.06 + v * 0.05})`;
-      g.fillRect(sx + 2, deckTop + row.y + 1.5, row.w - 4, 1);
-      g.fillStyle = "rgba(6,10,22,0.18)";
-      g.fillRect(sx + 3 + v * (row.w - 12), deckTop + row.y + row.h * 0.55, 3 + v * 5, 1.2);
-    }
-  }
-  // Creeping roots along the front face's bottom rim (the
-  // reference's wall foot): thin dark tendrils hanging a few px,
-  // denser toward the graveyard side.
-  g.save();
-  g.strokeStyle = "rgba(10,12,20,0.55)";
-  g.lineWidth = 1.1;
-  for (let i = 0; i < 26; i++) {
-    const seed = i * 31.7 + 4.2;
-    const rx = fxHash(seed) * W;
-    const len = 3 + fxHash(seed + 2) * 7;
-    g.globalAlpha = 0.35 + fxHash(seed + 5) * 0.4;
-    g.beginPath();
-    g.moveTo(rx, deckTop + deckH - 1);
-    g.quadraticCurveTo(rx + (fxHash(seed + 3) - 0.5) * 5, deckTop + deckH + len * 0.6, rx + (fxHash(seed + 7) - 0.5) * 7, deckTop + deckH + len);
-    g.stroke();
-  }
-  g.restore();
-  // Moonlit rim on the top edge (the standing line itself).
-  g.fillStyle = "rgba(235,245,255,0.30)";
-  g.fillRect(0, deckTop, W, 2);
-  // Contact-shadow strip: the first stretch of deck under the
-  // standing line falls into soft shade, grounding every unit.
-  const contact = g.createLinearGradient(0, deckTop, 0, deckTop + 26);
-  contact.addColorStop(0, "rgba(8,13,30,0.30)");
-  contact.addColorStop(1, "rgba(8,13,30,0)");
-  g.fillStyle = contact;
-  g.fillRect(0, deckTop, W, 26);
-  // Under the road: moonlit mist deepening downward.
-  const below = g.createLinearGradient(0, deckTop + deckH, 0, H);
-  below.addColorStop(0, "rgba(23,32,64,0.5)");
-  below.addColorStop(1, "rgba(3,4,16,0.92)");
-  g.fillStyle = below;
-  g.fillRect(0, deckTop + deckH, W, H - deckTop - deckH);
-  // Corner vignette over the whole backdrop (units and effects are
-  // drawn after this, so only the scenery darkens at the edges).
-  const vig = g.createRadialGradient(W / 2, H * 0.44, H * 0.42, W / 2, H * 0.5, H * 0.98);
-  vig.addColorStop(0, "rgba(2,4,12,0)");
-  vig.addColorStop(1, "rgba(2,4,12,0.44)");
-  g.fillStyle = vig;
-  g.fillRect(0, 0, W, H);
+  void assets;
+  drawCartoonBackground(g, BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H, now);
 
   // Zones (under monsters)
-  for (const z of s.zones) drawZone(g, z.kind, z.x, z.y, z.r, z.t / z.dur, now);
+  for (const z of s.zones) {
+    // 普通卡区域（毒刺/毒雾/燃烧地面）走 normalFx 纯代码单主体，
+    // 不再用绘画贴图（2026-12-17 用户：单主体真动态不贴图）
+    if (drawNormalZone(g, z.kind, z.x, z.y, z.r, z.t / z.dur, now, z.dur - z.t, z.star ?? 1)) continue;
+    if (drawCartoonZone(g, z.kind, z.x, z.y, z.r, z.t / z.dur, now, z.dur - z.t)) continue;
+    // Gemini original paintings first (geminiFx.ts); legacy zone art
+    // only while those layers are still decoding
+    if (drawGeminiZone(g, z.kind, z.x, z.y, z.r, z.t / z.dur, now, z.dur - z.t, z.star)) continue;
+    drawZone(g, z.kind, z.x, z.y, z.r, z.t / z.dur, now, z.dur - z.t, z.star);
+  }
 
+  // 古龙吐息's resident dragon draws later, after the effects
+  // pass: it circles in front of the tower spire and its flame
+  // rakes over the monsters, head solid over the flame root
+  // (see drawAncientDragon). Nothing of the dragon is painted
+  // before drawTower, so the tower can never cut it off.
   drawTower(g, s, now);
 
   // A card is armed: a pulsing targeting halo around the elf mage
@@ -2334,53 +3902,50 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
   // Monsters sorted so flyers draw above ground units slightly;
   // banished monsters are off-field and not drawn at all.
   const sorted = [...s.monsters].filter((m) => m.banishedT <= 0).sort((a, b) => a.y - b.y);
-  for (const m of sorted) drawMonster(g, m, now);
+  const barTops = sorted.map((m) => drawMonster(g, m, now));
 
-  // Projectiles
+  // 月光藤蔓 front strands (cage artwork only) OVER the bodies
+  // (the monster shows through the gaps), then the HP bars / badges
+  // on top of everything so they stay readable inside the cage.
+  drawCartoonVineFront(g, s, now);
+  // 世界树根须： ONE keyed roots layer per bound monster, over its
+  // body (gaps show the monster), under the HP bars — drawn here
+  // with the other body-covering layers, not at the end of the
+  // scene where it used to plaster over damage numbers too. Empty
+  // road gets nothing: no monster, no roots.
+  for (const m of sorted) {
+    if (m.dead || m.rootBindT <= 0) continue;
+    drawCartoonRoots(g, m, now);
+  }
+  sorted.forEach((m, i) => drawMonsterBars(g, m, barTops[i] ?? -m.r * 2));
+
+  // Projectiles（卡通月光球 / 敌方火球血球骨头）
   for (const p of s.projectiles) {
-    if (p.hostile) {
-      g.fillStyle = p.kind === "fire" ? "#f97316" : p.kind === "blood" ? "#dc2626" : "#e7e5e4";
-      g.beginPath();
-      g.arc(p.x, p.y, p.kind === "fire" ? 7 : 4, 0, Math.PI * 2);
-      g.fill();
-    } else {
-      // Moon orb (chosen auto-attack style): a blue-white glowing sphere
-      // with a soft moon halo and three small crescents orbiting it.
-      const pulse = 1 + Math.sin(now / 90 + p.x * 0.05) * 0.08;
-      const halo = g.createRadialGradient(p.x, p.y, 1, p.x, p.y, 15 * pulse);
-      halo.addColorStop(0, "rgba(191,227,255,0.55)");
-      halo.addColorStop(0.55, "rgba(125,211,252,0.22)");
-      halo.addColorStop(1, "rgba(125,211,252,0)");
-      g.fillStyle = halo;
-      g.beginPath();
-      g.arc(p.x, p.y, 15 * pulse, 0, Math.PI * 2);
-      g.fill();
-      const core = g.createRadialGradient(p.x - 2, p.y - 2, 0.5, p.x, p.y, 6.5);
-      core.addColorStop(0, "#ffffff");
-      core.addColorStop(0.55, "#dff3ff");
-      core.addColorStop(1, "#60a5fa");
-      g.fillStyle = core;
-      g.beginPath();
-      g.arc(p.x, p.y, 6.5, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = "rgba(224,242,254,0.95)";
-      for (let i = 0; i < 3; i++) {
-        const a = now / 240 + (i * Math.PI * 2) / 3;
-        drawCrescent(g, p.x + Math.cos(a) * 11, p.y + Math.sin(a) * 11, 2.7, a + Math.PI / 2);
-      }
-    }
+    drawCartoonProjectile(g, p.x, p.y, p.hostile, p.kind, now);
   }
 
   // Demon gears （恶魔齿轮）: the demon head and its chained gears are
   // drawn from live engine state (their cycle lasts seconds, far
   // longer than a one-shot effect).
-  drawDemonGears(g, s, now);
+  drawCartoonDemon(g, s, now);
+
+  // 疾风波 4★ tornadoes travel over the road in front of the
+  // monsters they are about to catch (live engine state).
+  drawNormalTornadoes(g, s, now);
 
   // Effects
   for (const e of s.effects) {
+    if (e.delay && e.delay > 0) continue; // staggered volley beat not due yet
     const k = 1 - e.t / e.dur;
     // sprite-based card VFX first; unhandled kinds (and sprites still
     // loading) fall through to the legacy procedural branches below
+    // Gemini original paintings are every card's visual now; the
+    // sprite/procedural branches below are loading fallbacks only
+    // 普通卡六张走 normalFx 纯代码单主体四段（2026-12-17 重做），
+    // 贴图层对普通卡关闭；技能卡照旧
+    if (drawNormalEffect(g, e, k, now)) continue;
+    if (drawCartoonEffect(g, s, e, k, now)) continue;
+    if (drawGeminiEffect(g, s, e, k, now)) continue;
     if (drawSpriteEffect(g, e, k, now)) continue;
     if (e.kind === "beam") {
       g.strokeStyle = e.color;
@@ -2390,174 +3955,6 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       g.moveTo(e.x, e.y);
       g.lineTo(e.x2, e.y2);
       g.stroke();
-      g.globalAlpha = 1;
-    } else if (e.kind === "dragonfire") {
-      // 古龙吐息： a spectral dragon reaches in from off-screen
-      // left — head and a stretch of neck only — and breathes
-      // TEAL-GREEN fire across the row: layered wavy flame tongues
-      // in cyan-green pouring out of its maw.
-      const enter = smooth01(Math.min(1, k * 3.4));
-      const out = k > 0.78 ? (k - 0.78) / 0.22 : 0;
-      const slide = (1 - enter) * -200 - out * out * 160;
-      const hx = 26 + slide;
-      // the head rides a slow travelling wave (two summed sines),
-      // so it glides rather than ticking up and down
-      const hy = e.y + 58 + Math.sin(now / 300) * 4 + Math.sin(now / 173 + 1.2) * 1.8;
-      const sx0 = hx + 80; // the maw, where the breath pours out
-      const sy0 = hy + 8;
-      const len = e.x2 - sx0;
-      const flick = Math.sin(now / 45 + e.x) * 3;
-      g.globalAlpha = (1 - k * 0.7) * Math.min(1, k * 5 + 0.15);
-      // ---- the dragon: an undulating neck trailing off-screen, a
-      // pale spectral skull in profile, jaw working on the breath --
-      g.save();
-      g.translate(hx, hy);
-      // the head nods gently on the wave's slope
-      g.rotate(0.045 * Math.sin(now / 340 + 0.6));
-      // the neck: a tapering spectral ribbon SWIMMING off-screen —
-      // its centreline is a travelling sine (phase runs head →
-      // tail, amplitude growing down the neck), drawn in two
-      // passes for a ghostly body, with dorsal fins riding the
-      // wave along its top edge
-      const neckY = (f: number) => Math.sin(now / 300 - f * 3.4 + 0.4) * (4 + f * 13);
-      for (const [colA, shrink] of [
-        ["rgba(249,115,22,0.16)", 1],
-        ["rgba(253,186,116,0.30)", 0.62],
-      ] as Array<[string, number]>) {
-        g.fillStyle = colA;
-        g.beginPath();
-        const N = 12;
-        for (let i = 0; i <= N; i++) {
-          const f = i / N;
-          const th = (30 - f * 21) * shrink;
-          if (i === 0) g.moveTo(-24 - f * 185, neckY(f) - th / 2);
-          else g.lineTo(-24 - f * 185, neckY(f) - th / 2);
-        }
-        for (let i = N; i >= 0; i--) {
-          const f = i / N;
-          const th = (30 - f * 21) * shrink;
-          g.lineTo(-24 - f * 185, neckY(f) + th / 2);
-        }
-        g.closePath();
-        g.fill();
-      }
-      g.fillStyle = "rgba(253,186,116,0.5)";
-      for (let i = 0; i < 4; i++) {
-        const f = 0.18 + i * 0.2;
-        const nx = -24 - f * 185;
-        const th = 30 - f * 21;
-        g.beginPath();
-        g.moveTo(nx - 7, neckY(f) - th / 2 + 2);
-        g.lineTo(nx + 1, neckY(f) - th / 2 - 9 - i);
-        g.lineTo(nx + 8, neckY(f) - th / 2 + 2);
-        g.closePath();
-        g.fill();
-      }
-      // horns sweeping back off the cranium
-      g.strokeStyle = "rgba(255,237,213,0.75)";
-      g.lineWidth = 5;
-      g.beginPath();
-      g.moveTo(-16, -26);
-      g.quadraticCurveTo(-52, -44, -88, -40);
-      g.stroke();
-      g.lineWidth = 3.6;
-      g.beginPath();
-      g.moveTo(-4, -30);
-      g.quadraticCurveTo(-30, -52, -62, -54);
-      g.stroke();
-      // skull: cranium + snout, in translucent spectral mint
-      g.fillStyle = "rgba(255,237,213,0.30)";
-      g.strokeStyle = "rgba(253,186,116,0.8)";
-      g.lineWidth = 1.8;
-      g.beginPath();
-      g.moveTo(-58, -14);
-      g.quadraticCurveTo(-30, -38, 12, -34);
-      g.quadraticCurveTo(48, -30, 76, -8);
-      g.lineTo(84, 0);
-      g.lineTo(62, 6);
-      g.quadraticCurveTo(20, 12, -28, 8);
-      g.quadraticCurveTo(-52, 4, -58, -14);
-      g.closePath();
-      g.fill();
-      g.stroke();
-      // open lower jaw, working slowly on the breath — it drops
-      // and lifts on its own cycle instead of hanging frozen
-      const jaw = Math.sin(now / 260) * 1.8;
-      g.beginPath();
-      g.moveTo(66, 12 + jaw);
-      g.lineTo(16, 20 + jaw);
-      g.lineTo(-30, 14 + jaw * 0.6);
-      g.lineTo(8, 26 + jaw);
-      g.lineTo(58, 22 + jaw);
-      g.closePath();
-      g.fill();
-      g.stroke();
-      // teeth along the upper jaw
-      g.fillStyle = "rgba(255,247,237,0.95)";
-      for (let tIdx = 0; tIdx < 4; tIdx++) {
-        const tx = 58 - tIdx * 13;
-        g.beginPath();
-        g.moveTo(tx, 5);
-        g.lineTo(tx + 4.4, 5.6);
-        g.lineTo(tx + 1.6, 12);
-        g.closePath();
-        g.fill();
-      }
-      // the burning eye
-      fxGlow(g, 8, -14, 17, "#fdba74", 0.8 * g.globalAlpha);
-      g.fillStyle = "#fff7ed";
-      g.beginPath();
-      g.arc(8, -14, 3.1, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = "#450a0a";
-      g.beginPath();
-      g.arc(8.8, -14, 1.4, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-      // maw glow where the fire pours out
-      fxGlow(g, sx0, sy0, 44, "#fdba74", 0.5 * (1 - k * 0.7));
-      const layers: Array<[string, number, number]> = [
-        ["rgba(69,10,10,0.5)", 30, 0.92],
-        ["rgba(249,115,22,0.65)", 20, 1],
-        ["rgba(255,237,213,0.85)", 10, 0.86],
-      ];
-      g.globalAlpha = 1 - k * 0.7;
-      for (const [fill, halfW, reach] of layers) {
-        const tipX = sx0 + len * reach;
-        const wob = halfW * (1 - k * 0.3);
-        g.fillStyle = fill;
-        g.beginPath();
-        g.moveTo(sx0, sy0 - wob * 0.5);
-        g.quadraticCurveTo(sx0 + len * 0.4, sy0 - wob + flick, tipX, e.y2 + flick * 0.5);
-        g.quadraticCurveTo(sx0 + len * 0.4, sy0 + wob + flick, sx0, sy0 + wob * 0.5);
-        g.closePath();
-        g.fill();
-      }
-      // flame licks tearing off the cone's upper edge + drifting
-      // embers, so the breath reads as living dragon fire (the 古龙
-      // 吐息 card face's crimson-gold flame wave), not a smooth cone
-      g.fillStyle = "rgba(253,186,116,0.8)";
-      for (let i = 0; i < 8; i++) {
-        const f = i / 7;
-        const lx = sx0 + len * (0.12 + f * 0.8);
-        const ly = e.y2 - 16 + Math.sin(now / 60 + i * 2.6) * 5 - f * 6;
-        const hgt = 10 + Math.sin(now / 50 + i * 3.4) * 4 + (i % 3) * 4;
-        g.beginPath();
-        g.moveTo(lx - 5, ly + 6);
-        g.quadraticCurveTo(lx - 1, ly - hgt * 0.5, lx + 4 + Math.sin(i * 5.1) * 2, ly - hgt);
-        g.quadraticCurveTo(lx + 3, ly, lx + 5, ly + 6);
-        g.closePath();
-        g.fill();
-      }
-      g.fillStyle = "rgba(255,237,213,0.9)";
-      for (let i = 0; i < 7; i++) {
-        const f = ((now / 900 + i * 0.37) % 1) as number;
-        const ex = sx0 + len * f;
-        const ey = e.y2 - 6 - Math.sin(f * 5 + i * 9.1) * 14 - f * 10;
-        g.beginPath();
-        g.arc(ex, ey, 1.9 - f * 0.8, 0, Math.PI * 2);
-        g.fill();
-      }
       g.globalAlpha = 1;
     } else if (e.kind === "lightning") {
       // Jagged lightning: a seeded zigzag polyline (violet glow, element
@@ -2595,7 +3992,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       // forking side-branches off the mid joints (the card faces' bolts
       // split as they travel) and a glowing charge orb at the strike end
       g.strokeStyle = "rgba(196,181,253,0.75)";
-      g.lineWidth = 1.4;
+      g.lineWidth = (1.4) * FX_SCALE;
       for (let i = 2; i < segs - 1; i += 2) {
         const p0 = pts[i];
         if (!p0) continue;
@@ -2619,27 +4016,29 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       g.fill();
       g.globalAlpha = 1;
     } else if (e.kind === "piercecircle") {
-      drawPierceCircle(g, e.x, e.y, k, now);
+      drawPierceCircle(g, e.x, e.y, k * e.dur, now);
     } else if (e.kind === "pierce") {
       // 精灵贯穿箭， procedural twin of the sprite treatment: a SLIM
       // blue-white starlight arrow (faceted ice-blue head, moonlit
       // shaft) — one of THREE parallel arrows the cast sends down
       // neighbouring rows — with small swirling light rings and
-      // four-point star sparkles in its wake. It rides the same
-      // shallow projectile arc as the sprite version: up off the
-      // orb, cresting early, settling down the far end of its row.
-      const travel = Math.min(1, k * 2.3);
-      const head = projArc(e.x, e.y, e.x2, e.y2, travel, 30);
+      // four-point star sparkles in its wake. Same staged pose as
+      // the sprite version (piercePose): nocked forward, drawn
+      // BACK, held at full draw, then loosed 0.09 s after the
+      // previous arrow down the same shallow projectile arc.
+      const pose = piercePose(e, k * e.dur, now);
+      if (pose.visible) {
+      const head = pose.head;
       const hx = head.x;
       const hy = head.y;
       const ang = head.ang;
-      g.globalAlpha = k < 0.55 ? 1 : 1 - (k - 0.55) * 2.2;
-      for (let i = 0; i < 4; i++) {
+      g.globalAlpha = pose.alpha;
+      for (let i = 0; i < (pose.flying ? 4 : 0); i++) {
         const f = i / 4;
         const wx = hx - Math.cos(ang) * (30 + f * 90);
         const wy = hy - Math.sin(ang) * (30 + f * 90) + Math.sin(now / 130 + i * 2.2) * 5;
         g.strokeStyle = "rgba(147,197,253,0.55)";
-        g.lineWidth = 1.8;
+        g.lineWidth = (1.8) * FX_SCALE;
         g.beginPath();
         g.arc(wx, wy, 7 - f * 2.5, now / 200 + i, now / 200 + i + Math.PI * 1.4);
         g.stroke();
@@ -2700,38 +4099,30 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       g.restore();
       // a thin light trail that follows the flown ARC (not a straight
       // chalk line at row height)
-      g.strokeStyle = "rgba(191,219,254,0.5)";
-      g.lineWidth = 2.2;
-      g.beginPath();
-      for (let i = 0; i <= 10; i++) {
-        const pt = projArc(e.x, e.y, e.x2, e.y2, (travel * i) / 10, 30);
-        if (i === 0) g.moveTo(pt.x, pt.y);
-        else g.lineTo(pt.x, pt.y);
+      if (pose.flying) {
+        g.strokeStyle = "rgba(191,219,254,0.5)";
+        g.lineWidth = (2.2) * FX_SCALE;
+        g.beginPath();
+        for (let i = 0; i <= 10; i++) {
+          const pt = projArc(pose.launchX, pose.launchY, e.x2, e.y2, (pose.travel * i) / 10, 30);
+          if (i === 0) g.moveTo(pt.x, pt.y);
+          else g.lineTo(pt.x, pt.y);
+        }
+        g.stroke();
       }
-      g.stroke();
       g.globalAlpha = 1;
+      }
     } else if (e.kind === "holychain") {
-      // 圣光锁链： six golden chains fly in from DIFFERENT directions
-      // (upper-left, straight above, upper-right, both flanks) and
-      // converge on the SAME target, locking its body fast; golden
-      // RUNES burn in the air around the binding and rays of holy
-      // light fall on the spot. Anchors: e.x/e.y = the target's
-      // ground point, e.x2/e.y2 = the target itself.
+      // 圣光锁链 fallback (same staging as the sprite path): the
+      // ground formation forms, then five asset chains extend out
+      // of the GROUND and lock the SAME target; golden runes burn
+      // in the air around the binding. Nothing falls from the sky.
+      // Anchors: e.x/e.y = the target's ground point, e.x2/e.y2 =
+      // the target itself.
       const tx = e.x2;
       const ty = e.y2;
       g.globalAlpha = 1 - k * 0.5;
-      const rayGrad = g.createLinearGradient(tx, ty - 90, tx, ty + 10);
-      rayGrad.addColorStop(0, "rgba(254,240,138,0)");
-      rayGrad.addColorStop(1, "rgba(254,240,138,0.30)");
-      g.fillStyle = rayGrad;
-      g.beginPath();
-      g.moveTo(tx - 26, ty - 90);
-      g.lineTo(tx + 10, ty - 90);
-      g.lineTo(tx + 24, ty + 12);
-      g.lineTo(tx - 12, ty + 12);
-      g.closePath();
-      g.fill();
-      drawHolyChains(g, tx, ty, k, now, 1 - k * 0.5);
+      drawHolyBinding(g, e.x, e.y, tx, ty, k, now, 1 + 0.07 * (Math.max(1, e.mag ?? 1) - 1));
       // golden runes burning in a slow orbit around the bound target:
       // diamond glyphs, crosses and dot triads in hot gold
       for (let i = 0; i < 6; i++) {
@@ -2742,7 +4133,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.translate(rx, ry);
         g.rotate(a + Math.PI / 4);
         g.strokeStyle = "rgba(254,240,138,0.95)";
-        g.lineWidth = 1.6;
+        g.lineWidth = (1.6) * FX_SCALE;
         if (i % 3 === 0) {
           g.strokeRect(-3.4, -3.4, 6.8, 6.8);
         } else if (i % 3 === 1) {
@@ -2761,33 +4152,6 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
           }
         }
         g.restore();
-      }
-      // the binding rings holding it fast
-      g.strokeStyle = "#fef3c7";
-      g.lineWidth = 2.6;
-      g.beginPath();
-      g.arc(tx, ty, 16 + Math.sin(now / 130) * 1.5, 0, Math.PI * 2);
-      g.stroke();
-      g.strokeStyle = "rgba(251,191,36,0.75)";
-      g.beginPath();
-      g.arc(tx, ty, 22 + Math.sin(now / 130 + 1) * 1.5, 0, Math.PI * 2);
-      g.stroke();
-      g.fillStyle = "#fffbeb";
-      for (let i = 0; i < 4; i++) {
-        const a = (i * Math.PI) / 2 + 0.4;
-        const cx2 = tx + Math.cos(a) * 19;
-        const cy2 = ty + Math.sin(a) * 19;
-        g.beginPath();
-        g.moveTo(cx2, cy2 - 4);
-        g.lineTo(cx2 + 1.4, cy2 - 1.4);
-        g.lineTo(cx2 + 4, cy2);
-        g.lineTo(cx2 + 1.4, cy2 + 1.4);
-        g.lineTo(cx2, cy2 + 4);
-        g.lineTo(cx2 - 1.4, cy2 + 1.4);
-        g.lineTo(cx2 - 4, cy2);
-        g.lineTo(cx2 - 1.4, cy2 - 1.4);
-        g.closePath();
-        g.fill();
       }
       g.globalAlpha = 1;
     } else if (e.kind === "burst") {
@@ -2812,314 +4176,6 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.beginPath();
         g.moveTo(e.x + Math.cos(a) * r0, e.y + Math.sin(a) * r0);
         g.lineTo(e.x + Math.cos(a) * r1, e.y + Math.sin(a) * r1);
-        g.stroke();
-      }
-      g.globalAlpha = 1;
-    } else if (e.kind === "arcfire") {
-      // 小火球 B: the fireball is THROWN — it sails a true projectile
-      // parabola (arc height scaled to the throw distance) from the
-      // staff to the drop point, with a short flame tail, instead of
-      // streaking straight.
-      const p = Math.min(1, k * 1.1);
-      const lift = lobLift(e.x, e.y, e.x2, e.y2);
-      const head = projArc(e.x, e.y, e.x2, e.y2, p, lift);
-      const fx = head.x;
-      const fy = head.y;
-      const R = 9 + Math.sin(now / 60) * 1.2;
-      g.globalAlpha = 0.95;
-      for (let i = 0; i < 5; i++) {
-        const bp = Math.max(0, p - i * 0.05);
-        const bp2 = projArc(e.x, e.y, e.x2, e.y2, bp, lift);
-        const bx = bp2.x;
-        const by = bp2.y;
-        g.fillStyle = `rgba(251,146,60,${0.35 - i * 0.06})`;
-        g.beginPath();
-        g.arc(bx, by, R * (0.7 - i * 0.09), 0, Math.PI * 2);
-        g.fill();
-      }
-      const orb = g.createRadialGradient(fx - 2, fy - 2, 1, fx, fy, R * 1.8);
-      orb.addColorStop(0, "rgba(255,255,255,0.98)");
-      orb.addColorStop(0.4, "rgba(254,215,170,0.95)");
-      orb.addColorStop(0.75, "rgba(249,115,22,0.9)");
-      orb.addColorStop(1, "rgba(220,38,38,0)");
-      g.fillStyle = orb;
-      g.beginPath();
-      g.arc(fx, fy, R * 1.8, 0, Math.PI * 2);
-      g.fill();
-      g.globalAlpha = 1;
-    } else if (e.kind === "arclight") {
-      // 闪电箭 B: a crackling PURPLE lightning arrow flies the same
-      // distance-scaled projectile parabola to the first monster;
-      // the chain bolts between monsters are separate "lightning"
-      // effects.
-      const p = Math.min(1, k * 1.15);
-      const lift = lobLift(e.x, e.y, e.x2, e.y2);
-      const head = projArc(e.x, e.y, e.x2, e.y2, p, lift);
-      const fx = head.x;
-      const fy = head.y;
-      g.globalAlpha = 0.95;
-      for (let i = 0; i < 5; i++) {
-        const bp = Math.max(0, p - i * 0.045);
-        const bp2 = projArc(e.x, e.y, e.x2, e.y2, bp, lift);
-        g.fillStyle = `rgba(167,139,250,${0.4 - i * 0.07})`;
-        g.beginPath();
-        g.arc(bp2.x, bp2.y, 5.5 - i * 0.8, 0, Math.PI * 2);
-        g.fill();
-      }
-      const og = g.createRadialGradient(fx, fy, 0.5, fx, fy, 13);
-      og.addColorStop(0, "rgba(255,255,255,0.98)");
-      og.addColorStop(0.5, "rgba(196,181,253,0.8)");
-      og.addColorStop(1, "rgba(139,92,246,0)");
-      g.fillStyle = og;
-      g.beginPath();
-      g.arc(fx, fy, 13, 0, Math.PI * 2);
-      g.fill();
-      // the arrowhead, pointing along the parabola's tangent
-      const ang = head.ang;
-      g.save();
-      g.translate(fx, fy);
-      g.rotate(ang);
-      g.fillStyle = "#ede9fe";
-      g.beginPath();
-      g.moveTo(10, 0);
-      g.lineTo(-4, -4.5);
-      g.lineTo(-1.5, 0);
-      g.lineTo(-4, 4.5);
-      g.closePath();
-      g.fill();
-      g.restore();
-      g.globalAlpha = 1;
-    } else if (e.kind === "icefall") {
-      // 冰锥术 C, as its selected form shows it: a PURPLE-BLUE ice cone
-      // falls out of the moonlight — indigo crystal body, a crescent
-      // glint at its crown and star sparkles trailing it; a frost ring
-      // on the ground marks the freeze radius while it falls. e.x2
-      // carries the card's star scale.
-      const sc = 1 + 0.15 * ((e.x2 || 1) - 1);
-      // same parabola as the sprite treatment: in from close above
-      // the ring, steepening under gravity into it
-      const pos = projArc(e.x + 55 * sc, e.y - 300, e.x, e.y, k, 26);
-      const cy = pos.y;
-      g.globalAlpha = 0.5 + k * 0.4;
-      g.strokeStyle = "#a78bfa";
-      g.lineWidth = 2;
-      g.beginPath();
-      g.ellipse(e.x, e.y + 10, 34 * sc, 10 * sc, 0, 0, Math.PI * 2);
-      g.stroke();
-      // speed streaks along the fall line behind the cone
-      const dx = Math.cos(pos.ang);
-      const dy = Math.sin(pos.ang);
-      g.strokeStyle = "rgba(196,181,253,0.65)";
-      g.lineWidth = 1.6;
-      for (let i = -1; i <= 1; i++) {
-        const bx = pos.x - dy * i * 9 * sc - dx * 40 * sc;
-        const by = cy + dx * i * 9 * sc - dy * 40 * sc;
-        g.beginPath();
-        g.moveTo(bx, by);
-        g.lineTo(bx - dx * 18 * sc, by - dy * 18 * sc);
-        g.stroke();
-      }
-      // the cone itself: a faceted indigo ice spike whose point
-      // tracks the fall tangent (drawn in its own tilted frame)
-      g.save();
-      g.translate(pos.x, cy);
-      g.rotate(Math.max(-0.6, Math.min(0.6, pos.ang - Math.PI / 2)));
-      g.fillStyle = "rgba(129,140,248,0.92)";
-      g.beginPath();
-      g.moveTo(0, 16 * sc);
-      g.lineTo(-10 * sc, -18 * sc);
-      g.lineTo(10 * sc, -18 * sc);
-      g.closePath();
-      g.fill();
-      g.fillStyle = "rgba(238,242,255,0.95)";
-      g.beginPath();
-      g.moveTo(0, 16 * sc);
-      g.lineTo(-10 * sc, -18 * sc);
-      g.lineTo(1.5 * sc, -18 * sc);
-      g.closePath();
-      g.fill();
-      g.strokeStyle = "rgba(167,139,250,0.8)";
-      g.lineWidth = 1.4;
-      g.beginPath();
-      g.moveTo(-10 * sc, -18 * sc);
-      g.lineTo(10 * sc, -18 * sc);
-      g.stroke();
-      // the moonlight: a crescent glint at the cone's crown + sparkles
-      g.fillStyle = "rgba(221,214,254,0.95)";
-      drawCrescent(g, 8 * sc, -24 * sc, 3.6 * sc, 0.6);
-      for (let i = 0; i < 3; i++) {
-        const sx = Math.sin(i * 12.9898 + e.x) * 16 * sc;
-        const sy = -30 * sc - i * 9 * sc;
-        g.beginPath();
-        g.arc(sx, sy, 1.4, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.restore();
-      g.globalAlpha = 1;
-    } else if (e.kind === "windwave") {
-      // 疾风波 A (second batch, user-picked): a giant WALL of wind
-      // sweeps rightward from the drop point, crescent wind blades
-      // spinning inside it, shoving monsters back; taller and wider
-      // at 2★.
-      const sc = e.x2 >= 2 ? 1.45 : 1;
-      const wallH = 155 * sc;
-      const frontX = e.x - 24 + k * 255 * sc;
-      const backX = frontX - 66 * sc;
-      g.globalAlpha = 1 - k * 0.5;
-      // layered translucent wind sheets making up the wall's body
-      for (let i = 0; i < 4; i++) {
-        const fx = backX + ((frontX - backX) * i) / 3;
-        const grad = g.createLinearGradient(fx, e.y - wallH, fx, e.y + 16);
-        grad.addColorStop(0, "rgba(224,242,254,0)");
-        grad.addColorStop(0.5, i % 2 ? "rgba(153,246,228,0.20)" : "rgba(191,219,254,0.28)");
-        grad.addColorStop(1, "rgba(94,234,212,0.05)");
-        g.fillStyle = grad;
-        g.beginPath();
-        for (let sIdx = 0; sIdx <= 6; sIdx++) {
-          const fy = e.y + 16 - ((wallH + 16) * sIdx) / 6;
-          const wx = fx - 7 + Math.sin(fy * 0.05 + now / 110 + i * 1.7) * 4;
-          if (sIdx === 0) g.moveTo(wx, fy);
-          else g.lineTo(wx, fy);
-        }
-        for (let sIdx = 6; sIdx >= 0; sIdx--) {
-          const fy = e.y + 16 - ((wallH + 16) * sIdx) / 6;
-          g.lineTo(fx + 7 + Math.sin(fy * 0.05 + now / 110 + i * 1.7 + 1) * 4, fy);
-        }
-        g.closePath();
-        g.fill();
-      }
-      // the wall's bright leading edge
-      g.strokeStyle = "rgba(240,249,255,0.85)";
-      g.lineWidth = 2.4;
-      g.beginPath();
-      for (let sIdx = 0; sIdx <= 6; sIdx++) {
-        const fy = e.y + 16 - ((wallH + 16) * sIdx) / 6;
-        const wx = frontX + Math.sin(fy * 0.045 + now / 90) * 5;
-        if (sIdx === 0) g.moveTo(wx, fy);
-        else g.lineTo(wx, fy);
-      }
-      g.stroke();
-      // crescent wind blades spinning inside the wall
-      const blades = e.x2 >= 2 ? 5 : 3;
-      for (let i = 0; i < blades; i++) {
-        const bx = backX + (frontX - backX) * ((i * 0.37 + k * 0.7) % 1);
-        const by = e.y - 16 - ((i * 53) % Math.max(40, wallH - 26));
-        const br = (10 + (i % 3) * 4) * sc;
-        g.save();
-        g.translate(bx, by);
-        g.rotate(now / 130 + i * 2.1);
-        g.strokeStyle = "rgba(204,251,241,0.95)";
-        g.lineWidth = 3;
-        g.beginPath();
-        g.arc(0, 0, br, 0.3, Math.PI * 1.5);
-        g.stroke();
-        g.strokeStyle = "rgba(125,211,252,0.8)";
-        g.lineWidth = 2;
-        g.beginPath();
-        g.arc(0, 0, br * 0.6, Math.PI * 0.9, Math.PI * 2.2);
-        g.stroke();
-        g.restore();
-      }
-      // streaks + debris trailing behind the wall
-      g.strokeStyle = "rgba(153,246,228,0.75)";
-      g.lineWidth = 1.8;
-      for (let i = 0; i < 5; i++) {
-        const sx = backX - 8 - ((i * 29 + k * 60) % 70);
-        const sy = e.y - 30 + i * 13 + Math.sin(now / 70 + i * 2.4) * 3;
-        g.beginPath();
-        g.moveTo(sx - 24, sy);
-        g.lineTo(sx + 6, sy);
-        g.stroke();
-      }
-      g.fillStyle = "rgba(204,251,241,0.8)";
-      for (let i = 0; i < 5; i++) {
-        const dx2 = backX + ((i * 47 + k * 130) % Math.max(30, frontX - backX));
-        const dy2 = e.y - 8 - ((i * 31) % Math.max(30, wallH - 20)) + Math.sin(now / 80 + i * 3) * 3;
-        g.beginPath();
-        g.arc(dx2, dy2, 1.8, 0, Math.PI * 2);
-        g.fill();
-      }
-      g.globalAlpha = 1;
-    } else if (e.kind === "stormwind") {
-      // 疾风波 3★: the same wind WALL at full-screen scale — a towering
-      // front of wind races across the whole field pushing everything
-      // back, crescent blades spinning inside it, with big
-      // swirl arcs and huge crescent blades rolling through it.
-      const frontX = -210 + k * 1440;
-      const wallTop = 26;
-      const wallBot = e.y + 18;
-      g.globalAlpha = (1 - k) * 0.95;
-      // the wall body: layered sheets behind the leading edge
-      for (let i = 0; i < 5; i++) {
-        const fx = frontX - i * 34;
-        const grad = g.createLinearGradient(fx, wallTop, fx, wallBot);
-        grad.addColorStop(0, "rgba(224,242,254,0)");
-        grad.addColorStop(0.5, i % 2 ? "rgba(153,246,228,0.16)" : "rgba(191,219,254,0.22)");
-        grad.addColorStop(1, "rgba(94,234,212,0.04)");
-        g.fillStyle = grad;
-        g.beginPath();
-        for (let sIdx = 0; sIdx <= 8; sIdx++) {
-          const fy = wallBot - ((wallBot - wallTop) * sIdx) / 8;
-          const wx = fx - 9 + Math.sin(fy * 0.04 + now / 100 + i * 1.9) * 6;
-          if (sIdx === 0) g.moveTo(wx, fy);
-          else g.lineTo(wx, fy);
-        }
-        for (let sIdx = 8; sIdx >= 0; sIdx--) {
-          const fy = wallBot - ((wallBot - wallTop) * sIdx) / 8;
-          g.lineTo(fx + 9 + Math.sin(fy * 0.04 + now / 100 + i * 1.9 + 1) * 6, fy);
-        }
-        g.closePath();
-        g.fill();
-      }
-      // bright leading edge
-      g.strokeStyle = "rgba(240,249,255,0.9)";
-      g.lineWidth = 3;
-      g.beginPath();
-      for (let sIdx = 0; sIdx <= 8; sIdx++) {
-        const fy = wallBot - ((wallBot - wallTop) * sIdx) / 8;
-        const wx = frontX + Math.sin(fy * 0.04 + now / 80) * 7;
-        if (sIdx === 0) g.moveTo(wx, fy);
-        else g.lineTo(wx, fy);
-      }
-      g.stroke();
-      // giant crescent wind blades spinning inside the wall
-      for (let i = 0; i < 5; i++) {
-        const bx = frontX - 30 - ((i * 67 + k * 190) % 210);
-        const by = 70 + ((i * 61) % 230);
-        const br = 17 + (i % 3) * 7;
-        g.save();
-        g.translate(bx, by);
-        g.rotate(now / 120 + i * 1.8);
-        g.strokeStyle = "rgba(204,251,241,0.95)";
-        g.lineWidth = 3.6;
-        g.beginPath();
-        g.arc(0, 0, br, 0.3, Math.PI * 1.5);
-        g.stroke();
-        g.strokeStyle = "rgba(125,211,252,0.8)";
-        g.lineWidth = 2.2;
-        g.beginPath();
-        g.arc(0, 0, br * 0.6, Math.PI * 0.9, Math.PI * 2.2);
-        g.stroke();
-        g.restore();
-      }
-      // horizontal streaks racing across the whole field
-      for (let i = 0; i < 16; i++) {
-        const sy = 60 + ((i * 53) % 300) + Math.sin(now / 80 + i * 1.7) * 5;
-        const off = (now * 1.4 + i * 173) % 1160;
-        const len = 60 + (i % 4) * 26;
-        g.strokeStyle = i % 3 === 0 ? "rgba(204,251,241,0.9)" : "rgba(94,234,212,0.65)";
-        g.lineWidth = i % 3 === 0 ? 2.6 : 1.7;
-        g.beginPath();
-        g.moveTo(off - 160, sy);
-        g.lineTo(off - 160 + len, sy);
-        g.stroke();
-      }
-      for (let i = 0; i < 4; i++) {
-        const cx = 180 + i * 240 + Math.sin(now / 200 + i) * 16;
-        g.strokeStyle = "rgba(153,246,228,0.55)";
-        g.lineWidth = 3;
-        g.beginPath();
-        g.arc(cx, e.y - 60, 30 + i * 6, now / 160 + i * 1.4, now / 160 + i * 1.4 + Math.PI * 1.35);
         g.stroke();
       }
       g.globalAlpha = 1;
@@ -3158,7 +4214,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       g.fill();
       // swirl arcs rolling around the orb (the card's fire vortex)
       g.strokeStyle = "rgba(255,237,213,0.85)";
-      g.lineWidth = 1.8;
+      g.lineWidth = (1.8) * FX_SCALE;
       for (let i = 0; i < 2; i++) {
         const a0 = now / 90 + i * Math.PI;
         g.beginPath();
@@ -3177,13 +4233,13 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         // arrival warning: a tightening ring of heat cracks on the ground
         const wk = k / 0.32;
         g.globalAlpha = 0.35 + wk * 0.5;
-        g.strokeStyle = "#f97316";
-        g.lineWidth = 2;
+        g.strokeStyle = "#9c3a22";
+        g.lineWidth = (2) * FX_SCALE;
         g.beginPath();
-        g.ellipse(e.x, e.y + 14, (46 - wk * 16) * sc, (46 - wk * 16) * sc * 0.34, 0, 0, Math.PI * 2);
+        g.ellipse(e.x, e.y + 14, (46 - wk * 16) * sc * FX_SCALE * FX_SCALE, (46 - wk * 16) * sc * FX_SCALE * 0.34, 0, 0, Math.PI * 2);
         g.stroke();
         g.strokeStyle = "rgba(254,215,170,0.8)";
-        g.lineWidth = 1.4;
+        g.lineWidth = (1.4) * FX_SCALE;
         for (let i = 0; i < 5; i++) {
           const a = (i / 5) * Math.PI * 2 + e.x * 0.02;
           g.beginPath();
@@ -3209,25 +4265,25 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         // outward along the ground (and a thinner ring through the
         // air) ahead of the fire itself
         g.strokeStyle = `rgba(255,237,213,${0.95 * (1 - bk)})`;
-        g.lineWidth = 3.6 - bk * 1.8;
+        g.lineWidth = (3.6 - bk * 1.8) * FX_SCALE;
         g.beginPath();
-        g.ellipse(e.x, e.y + 13, (20 + bk * 128) * sc, (20 + bk * 128) * sc * 0.3, 0, 0, Math.PI * 2);
+        g.ellipse(e.x, e.y + 13, (20 + bk * 128) * sc * FX_SCALE * FX_SCALE, (20 + bk * 128) * sc * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
         g.stroke();
         g.strokeStyle = `rgba(251,146,60,${0.8 * (1 - bk)})`;
-        g.lineWidth = 2;
+        g.lineWidth = (2) * FX_SCALE;
         g.beginPath();
-        g.ellipse(e.x, e.y + 13, (12 + bk * 96) * sc, (12 + bk * 96) * sc * 0.3, 0, 0, Math.PI * 2);
+        g.ellipse(e.x, e.y + 13, (12 + bk * 96) * sc * FX_SCALE * FX_SCALE, (12 + bk * 96) * sc * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
         g.stroke();
         g.strokeStyle = `rgba(254,215,170,${0.55 * (1 - bk)})`;
-        g.lineWidth = 1.6;
+        g.lineWidth = (1.6) * FX_SCALE;
         g.beginPath();
-        g.arc(e.x, e.y, (18 + bk * 104) * sc, 0, Math.PI * 2);
+        g.arc(e.x, e.y, (18 + bk * 104) * sc * FX_SCALE * FX_SCALE, 0, Math.PI * 2);
         g.stroke();
         // rolling vortex: two flame arcs chasing around the dome
         for (let i = 0; i < 2; i++) {
           const a0 = now / 110 + i * Math.PI + e.x * 0.01;
           g.strokeStyle = i === 0 ? "rgba(255,237,213,0.9)" : "rgba(253,186,116,0.75)";
-          g.lineWidth = 3 - i;
+          g.lineWidth = (3 - i) * FX_SCALE;
           g.beginPath();
           g.arc(e.x, e.y, R * (0.55 + i * 0.22), a0, a0 + Math.PI * 1.15);
           g.stroke();
@@ -3254,7 +4310,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
           g.fill();
         }
         g.strokeStyle = "rgba(254,215,170,0.9)";
-        g.lineWidth = 1.6;
+        g.lineWidth = (1.6) * FX_SCALE;
         for (let i = 0; i < 4; i++) {
           const sx = e.x + Math.sin(i * 9.7 + e.x) * R * 0.5;
           g.beginPath();
@@ -3277,7 +4333,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         const hgt = (34 + (i % 3) * 16) * sc * grow;
         const sway = Math.sin(now / 160 + i * 1.7) * 4 * grow;
         g.strokeStyle = i % 2 ? "#22c55e" : "#15803d";
-        g.lineWidth = 4.5 - (i % 3) * 0.8;
+        g.lineWidth = (4.5 - (i % 3) * 0.8) * FX_SCALE;
         g.beginPath();
         g.moveTo(vx, e.y + 16);
         g.quadraticCurveTo(vx + sway - 8, e.y + 16 - hgt * 0.55, vx + sway * 1.6 + (f - 0.5) * 14, e.y + 16 - hgt);
@@ -3288,11 +4344,11 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.rotate(-0.7 + Math.sin(now / 160 + i) * 0.2);
         g.fillStyle = "rgba(134,239,172,0.95)";
         g.beginPath();
-        g.ellipse(0, 0, 7 * sc, 3 * sc, 0, 0, Math.PI * 2);
+        g.ellipse(0, 0, 7 * sc * FX_SCALE * FX_SCALE, 3 * sc * FX_SCALE * FX_SCALE, 0, 0, Math.PI * 2);
         g.fill();
         g.rotate(1.3);
         g.beginPath();
-        g.ellipse(0, 0, 5.5 * sc, 2.4 * sc, 0, 0, Math.PI * 2);
+        g.ellipse(0, 0, 5.5 * sc * FX_SCALE * FX_SCALE, 2.4 * sc * FX_SCALE * FX_SCALE, 0, 0, Math.PI * 2);
         g.fill();
         g.restore();
       }
@@ -3314,7 +4370,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       mist.addColorStop(1, "rgba(224,242,254,0)");
       g.fillStyle = mist;
       g.beginPath();
-      g.ellipse(e.x, e.y + 12, 52 * sc, 16 * sc, 0, 0, Math.PI * 2);
+      g.ellipse(e.x, e.y + 12, 52 * sc * FX_SCALE * FX_SCALE, 16 * sc * FX_SCALE * FX_SCALE, 0, 0, Math.PI * 2);
       g.fill();
       // crystal crown: shards of graded heights, light/dark facets
       for (let i = 0; i < 7; i++) {
@@ -3339,7 +4395,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       }
       // snowflake seal flashing at the base
       g.strokeStyle = "rgba(255,255,255,0.9)";
-      g.lineWidth = 1.6;
+      g.lineWidth = (1.6) * FX_SCALE;
       for (let i = 0; i < 3; i++) {
         const a = (i * Math.PI) / 3 + 0.4;
         g.beginPath();
@@ -3465,7 +4521,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       mist.addColorStop(1, "rgba(221,214,254,0)");
       g.fillStyle = mist;
       g.beginPath();
-      g.ellipse(e.x, baseY, 40 * sc, 11 * sc, 0, 0, Math.PI * 2);
+      g.ellipse(e.x, baseY, 40 * sc * FX_SCALE * FX_SCALE, 11 * sc * FX_SCALE * FX_SCALE, 0, 0, Math.PI * 2);
       g.fill();
       // crystal cluster: [x-offset, height, width] per shard
       const shards: Array<[number, number, number]> = [
@@ -3521,14 +4577,22 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       // its head, and a WIDE swirling ribbon of starlight winding
       // behind it. Deliberately far bigger and heavier than the slim
       // pierce arrows. It rides the same shallow projectile arc.
-      const p = Math.min(1, k * 1.12);
+      const tSec = k * e.dur;
+      const p = tSec < DOOM_CHARGE_T ? 0 : Math.min(1, (tSec - DOOM_CHARGE_T) / DOOM_TRAVEL_T);
       const head = projArc(e.x, e.y, e.x2, e.y2, p, 36);
-      const ax = head.x;
+      // draw-back （后拉， 2026-12-17): pulled left through the
+      // charge, released into the flight over its first third;
+      // fades in while condensing instead of popping full-white
+      const doomCp = Math.min(1, tSec / DOOM_CHARGE_T);
+      const doomPull = tSec < DOOM_CHARGE_T ? 60 * doomCp * doomCp : 60 * Math.max(0, 1 - p * 3);
+      const ax = head.x - doomPull;
       const ay = head.y;
       const ang = head.ang;
-      g.globalAlpha = 0.95;
+      g.globalAlpha = tSec < DOOM_CHARGE_T ? 0.25 + 0.6 * doomCp : 0.95;
       // moonlight trail: a broad fading ribbon following the flown
-      // arc, with four-point stars twinkling along it
+      // arc, with four-point stars twinkling along it (flight only —
+      // during the draw-back there is no trail yet)
+      if (p > 0.02) {
       for (const [wdt, style] of [
         [15, "rgba(147,197,253,0.35)"],
         [5, "rgba(219,234,254,0.65)"],
@@ -3564,11 +4628,12 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.closePath();
         g.fill();
       }
+      }
       // the giant arrow, drawn 1.75x the old doom arrow's size
       g.save();
       g.translate(ax, ay);
       g.rotate(ang);
-      g.scale(1.75, 1.75);
+      g.scale(1.75 * (tSec < DOOM_CHARGE_T ? 0.85 + 0.15 * doomCp : 1), 1.75);
       g.fillStyle = "#1d4ed8";
       g.fillRect(-32, -2.8, 28, 5.6);
       g.fillStyle = "rgba(239,246,255,0.95)";
@@ -3620,7 +4685,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         // shadow flash + moonlight core at the strike point
         g.fillStyle = "rgba(10,25,60,0.55)";
         g.beginPath();
-        g.ellipse(e.x, e.y + 12, (16 + bk * 10) * sc, 6 * sc, 0, 0, Math.PI * 2);
+        g.ellipse(e.x, e.y + 12, (16 + bk * 10) * sc * FX_SCALE * FX_SCALE, 6 * sc * FX_SCALE * FX_SCALE, 0, 0, Math.PI * 2);
         g.fill();
         const core = g.createRadialGradient(e.x, e.y, 1, e.x, e.y, 20 * sc);
         core.addColorStop(0, "rgba(255,255,255,0.95)");
@@ -3628,7 +4693,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         core.addColorStop(1, "rgba(37,99,235,0)");
         g.fillStyle = core;
         g.beginPath();
-        g.arc(e.x, e.y, 20 * sc, 0, Math.PI * 2);
+        g.arc(e.x, e.y, 20 * sc * FX_SCALE * FX_SCALE, 0, Math.PI * 2);
         g.fill();
         // the fan: moon-shards radiating upward-outward, longest at centre
         for (let i = 0; i < 11; i++) {
@@ -3642,7 +4707,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
           const x1 = e.x + cx * len;
           const y1 = e.y + 8 + sy * len;
           g.strokeStyle = "#60a5fa";
-          g.lineWidth = 2.6;
+          g.lineWidth = (2.6) * FX_SCALE;
           g.beginPath();
           g.moveTo(x0, y0);
           g.lineTo(x1, y1);
@@ -3659,112 +4724,6 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.fillStyle = "rgba(239,246,255,0.9)";
         drawCrescent(g, e.x - 14 * sc, e.y - 20 * sc * bk - 4, 4 * sc, 0.5);
         drawCrescent(g, e.x + 16 * sc, e.y - 26 * sc * bk - 2, 3.2 * sc, 0.9);
-        g.globalAlpha = 1;
-      }
-    } else if (e.kind === "meteor") {
-      // 陨星坠落： a cracked burning rock streaks in from OFF-SCREEN
-      // at the upper left — the elf's side of the sky — with a long
-      // flame tail, falling toward the target while a target ring
-      // burns on the ground; on impact a fire dome and a ring of
-      // debris erupt (the burn zone then takes over). e.x2 = rank
-      // scale.
-      const sc = 1 + 0.12 * ((e.x2 || 1) - 1);
-      if (k < 0.55) {
-        const p = k / 0.55;
-        // the same PARABOLA as the sprite treatment: in from
-        // off-screen upper-left, gravity steepening the dive into
-        // the ring
-        const msx = -110;
-        const msy = e.y - 460;
-        const pos = projArc(msx, msy, e.x, e.y, p, Math.min(70, Math.max(25, Math.hypot(e.x - msx, e.y - msy) * 0.06)));
-        const mx = pos.x;
-        const my = pos.y;
-        // target ring tightening on the ground
-        g.globalAlpha = 0.4 + p * 0.55;
-        g.strokeStyle = "#f97316";
-        g.lineWidth = 2.4;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 14, (58 - p * 20) * sc, (58 - p * 20) * sc * 0.34, 0, 0, Math.PI * 2);
-        g.stroke();
-        g.strokeStyle = "rgba(254,215,170,0.85)";
-        g.lineWidth = 1.4;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 14, (58 - p * 20) * sc * 0.62, (58 - p * 20) * sc * 0.21, 0, 0, Math.PI * 2);
-        g.stroke();
-        // flame tail: three tongues streaming back along the
-        // parabola's tangent, opposite the direction of travel
-        const tdx = Math.cos(pos.ang);
-        const tdy = Math.sin(pos.ang);
-        for (let i = 0; i < 3; i++) {
-          const len = (64 - i * 14) * (0.85 + 0.15 * Math.sin(now / 45 + i * 2));
-          const off = (i - 1) * 7;
-          g.fillStyle = i === 0 ? "rgba(220,38,38,0.5)" : i === 1 ? "rgba(249,115,22,0.6)" : "rgba(253,186,116,0.65)";
-          g.beginPath();
-          g.moveTo(mx - tdy * (8 + off) - tdx * 6, my + tdx * (8 + off) - tdy * 6);
-          g.lineTo(mx - tdx * len - tdy * off * 0.4, my - tdy * len + tdx * off * 0.4);
-          g.lineTo(mx + tdy * (8 - off) - tdx * 6, my - tdx * (8 - off) - tdy * 6);
-          g.closePath();
-          g.fill();
-        }
-        // the rock: dark cracked ball with glowing fissures
-        const rock = g.createRadialGradient(mx - 5, my - 5, 2, mx, my, 19 * sc);
-        rock.addColorStop(0, "#fdba74");
-        rock.addColorStop(0.45, "#9a3412");
-        rock.addColorStop(1, "#431407");
-        g.fillStyle = rock;
-        g.beginPath();
-        g.arc(mx, my, 17 * sc, 0, Math.PI * 2);
-        g.fill();
-        g.strokeStyle = "rgba(255,237,213,0.9)";
-        g.lineWidth = 1.4;
-        g.beginPath();
-        g.moveTo(mx - 10 * sc, my - 4 * sc);
-        g.lineTo(mx - 2 * sc, my + 1 * sc);
-        g.lineTo(mx - 6 * sc, my + 8 * sc);
-        g.moveTo(mx - 2 * sc, my + 1 * sc);
-        g.lineTo(mx + 7 * sc, my - 3 * sc);
-        g.stroke();
-        g.globalAlpha = 1;
-      } else {
-        // one fast blast beat, spent by bk = 1 (k ≈ 0.75): after
-        // the landing the ground shows only the burn zone's lava
-        const bk = Math.min(1, (k - 0.55) / 0.2);
-        const R = (18 + bk * 66) * sc;
-        g.globalAlpha = 1 - bk * bk;
-        const dome = g.createRadialGradient(e.x, e.y, 1, e.x, e.y, R);
-        dome.addColorStop(0, "rgba(255,255,255,0.95)");
-        dome.addColorStop(0.35, "rgba(254,215,170,0.9)");
-        dome.addColorStop(0.65, "#f97316");
-        dome.addColorStop(1, "rgba(154,27,27,0)");
-        g.fillStyle = dome;
-        g.beginPath();
-        g.arc(e.x, e.y, R, 0, Math.PI * 2);
-        g.fill();
-        g.strokeStyle = "rgba(254,215,170,0.9)";
-        g.lineWidth = 2.4;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 14, R * 1.05, R * 0.36, 0, 0, Math.PI * 2);
-        g.stroke();
-        // A-form signature: the burning meteor's SHOCKWAVE — a hard
-        // ring blasting outward along the ground from the crater
-        g.strokeStyle = `rgba(255,237,213,${0.95 * (1 - bk)})`;
-        g.lineWidth = 4 - bk * 2;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 14, (24 + bk * 168) * sc, (24 + bk * 168) * sc * 0.3, 0, 0, Math.PI * 2);
-        g.stroke();
-        g.strokeStyle = `rgba(249,115,22,${0.75 * (1 - bk)})`;
-        g.lineWidth = 2.2;
-        g.beginPath();
-        g.ellipse(e.x, e.y + 14, (14 + bk * 128) * sc, (14 + bk * 128) * sc * 0.3, 0, 0, Math.PI * 2);
-        g.stroke();
-        g.fillStyle = "rgba(69,26,3,0.9)";
-        for (let i = 0; i < 7; i++) {
-          const a = (i / 7) * Math.PI * 2 + e.x * 0.011;
-          const rr2 = (14 + bk * 54) * sc * (0.7 + 0.3 * Math.sin(i * 6.7));
-          g.beginPath();
-          g.arc(e.x + Math.cos(a) * rr2, e.y + Math.sin(a) * rr2 * 0.65 - bk * 18, 2.6 - bk, 0, Math.PI * 2);
-          g.fill();
-        }
         g.globalAlpha = 1;
       }
     } else if (e.kind === "hellgate") {
@@ -3789,11 +4748,11 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.restore();
       }
       g.strokeStyle = "#fbbf24";
-      g.lineWidth = 3;
+      g.lineWidth = (3) * FX_SCALE;
       g.beginPath();
       g.arc(e.x, e.y, R, 0, Math.PI * 2);
       g.stroke();
-      g.lineWidth = 1.4;
+      g.lineWidth = (1.4) * FX_SCALE;
       g.beginPath();
       g.arc(e.x, e.y, R * 0.86, 0, Math.PI * 2);
       g.stroke();
@@ -3820,12 +4779,12 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       const hA = -Math.PI / 2 + now / 9000;
       const mA = -Math.PI / 2 + now / 1500;
       g.strokeStyle = "#fff7ed";
-      g.lineWidth = 3.6;
+      g.lineWidth = (3.6) * FX_SCALE;
       g.beginPath();
       g.moveTo(e.x, e.y);
       g.lineTo(e.x + Math.cos(hA) * R * 0.42, e.y + Math.sin(hA) * R * 0.42);
       g.stroke();
-      g.lineWidth = 2.2;
+      g.lineWidth = (2.2) * FX_SCALE;
       g.beginPath();
       g.moveTo(e.x, e.y);
       g.lineTo(e.x + Math.cos(mA) * R * 0.62, e.y + Math.sin(mA) * R * 0.62);
@@ -3836,7 +4795,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       g.fill();
       // ground rune circle beneath the clock
       g.strokeStyle = "rgba(251,191,36,0.65)";
-      g.lineWidth = 1.8;
+      g.lineWidth = (1.8) * FX_SCALE;
       g.beginPath();
       g.ellipse(e.x, e.y + R * 1.28, R * 0.95, R * 0.26, 0, 0, Math.PI * 2);
       g.stroke();
@@ -3894,17 +4853,17 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.save();
         g.globalAlpha *= Math.min(1, ik * 3 + 0.25);
         g.strokeStyle = "rgba(253,230,138,0.9)";
-        g.lineWidth = 2.2;
+        g.lineWidth = (2.2) * FX_SCALE;
         for (const rr2 of [46, 34]) {
           g.beginPath();
-          g.ellipse(cx, groundY, rr2 * sc, rr2 * sc * 0.3, 0, 0, Math.PI * 2);
+          g.ellipse(cx, groundY, rr2 * sc * FX_SCALE * FX_SCALE, rr2 * sc * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
           g.stroke();
         }
         g.fillStyle = "rgba(254,249,195,0.9)";
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2 + 0.4;
           g.beginPath();
-          g.arc(cx + Math.cos(a) * 40 * sc, groundY + Math.sin(a) * 12 * sc, 1.7, 0, Math.PI * 2);
+          g.arc(cx + Math.cos(a) * 40 * sc * FX_SCALE * FX_SCALE, groundY + Math.sin(a) * 12 * sc * FX_SCALE * FX_SCALE, 1.7, 0, Math.PI * 2);
           g.fill();
         }
         g.restore();
@@ -3966,28 +4925,28 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       g.fillRect(-3.4 * sc, guardY - 22 * sc, 6.8 * sc, 11 * sc);
       g.fillStyle = "#f59e0b";
       g.beginPath();
-      g.arc(0, guardY - 26 * sc, 5 * sc, 0, Math.PI * 2);
+      g.arc(0, guardY - 26 * sc * FX_SCALE * FX_SCALE, 5 * sc * FX_SCALE * FX_SCALE, 0, Math.PI * 2);
       g.fill();
       g.fillStyle = "#fff7ed";
       g.beginPath();
-      g.arc(0, guardY - 26 * sc, 2 * sc, 0, Math.PI * 2);
+      g.arc(0, guardY - 26 * sc * FX_SCALE * FX_SCALE, 2 * sc * FX_SCALE * FX_SCALE, 0, Math.PI * 2);
       g.fill();
       g.restore();
       // ---- impact: a shock ring blasting across the WHOLE field,
       // fanned rays, debris, feathers ----
       if (impacted) {
         g.strokeStyle = `rgba(254,240,138,${0.9 * (1 - ik)})`;
-        g.lineWidth = 3.4 - ik * 1.6;
+        g.lineWidth = (3.4 - ik * 1.6) * FX_SCALE;
         g.beginPath();
-        g.ellipse(cx, groundY, (26 + ik * W * 0.58) * sc, (26 + ik * W * 0.58) * sc * 0.3, 0, 0, Math.PI * 2);
+        g.ellipse(cx, groundY, (26 + ik * W * 0.58) * sc * FX_SCALE * FX_SCALE, (26 + ik * W * 0.58) * sc * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
         g.stroke();
         g.strokeStyle = `rgba(255,255,255,${0.7 * (1 - ik)})`;
-        g.lineWidth = 1.8;
+        g.lineWidth = (1.8) * FX_SCALE;
         g.beginPath();
-        g.ellipse(cx, groundY, (14 + ik * W * 0.4) * sc, (14 + ik * W * 0.4) * sc * 0.3, 0, 0, Math.PI * 2);
+        g.ellipse(cx, groundY, (14 + ik * W * 0.4) * sc * FX_SCALE * FX_SCALE, (14 + ik * W * 0.4) * sc * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
         g.stroke();
         g.strokeStyle = "rgba(254,240,138,0.8)";
-        g.lineWidth = 2.2;
+        g.lineWidth = (2.2) * FX_SCALE;
         for (let r2 = 0; r2 < 7; r2++) {
           const a = -Math.PI * 0.92 + (r2 / 6) * Math.PI * 0.84;
           const len = (44 + ik * 66) * sc * (0.7 + 0.3 * Math.sin(r2 * 4.7));
@@ -4017,7 +4976,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         g.ellipse(0, 0, 9, 3.1, 0, 0, Math.PI * 2);
         g.fill();
         g.strokeStyle = "rgba(217,164,32,0.7)";
-        g.lineWidth = 0.9;
+        g.lineWidth = (0.9) * FX_SCALE;
         g.beginPath();
         g.moveTo(-9, 0);
         g.lineTo(9, 0);
@@ -4182,6 +5141,11 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     }
   }
 
+  // 古龙吐息 resident dragon: circling the top-left corner (or
+  // swooping in to breathe) over the field, under the float
+  // texts so damage numbers stay readable through the flame.
+  drawAncientDragon(g, s, now);
+
   // Floating texts
   g.font = "bold 15px system-ui, sans-serif";
   g.textAlign = "center";
@@ -4206,23 +5170,36 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     g.save();
     g.globalCompositeOperation = "lighter";
     for (const e of s.effects) {
+      if (e.delay && e.delay > 0) continue;
       const k = 1 - e.t / e.dur;
       const env = fxEnv(k);
       let rgb: string | null = null;
       let cx = e.x;
       let cy = e.y - 50;
       let strength = 0;
-      let radius = 760;
+      let radius = 760 * FX_SCALE;
       switch (e.kind) {
         case "explosion": rgb = "249,115,22"; strength = 0.13 * env; break;
-        case "meteor": rgb = "249,115,22"; strength = (k < 0.52 ? 0.07 : 0.2) * env; break;
+        case "meteor": {
+          // Ambient lava light builds rock by rock: dark while
+          // all five are still falling, brighter with each
+          // staggered landing (METEOR_FALLS), full once the
+          // whole road is lava.
+          rgb = "249,115,22";
+          const landed = METEOR_FALLS.filter((f) => k * e.dur >= f.landT).length;
+          strength = 0.055 * (landed / METEOR_FALLS.length) * env;
+          break;
+        }
         case "judgment": rgb = "251,191,36"; strength = k >= 0.385 ? 0.16 * env : 0; cy = e.y - 130; break;
         case "timecircle": rgb = "245,158,11"; strength = 0.13 * env; cy = e.y; pressure = Math.max(pressure, 0.45 * env); break;
         case "hellgate": rgb = "239,68,68"; strength = 0.15 * env; cy = e.y - 90; pressure = Math.max(pressure, 0.35 * env); break;
-        case "doomarrow": rgb = "147,197,253"; strength = 0.09 * env; cx = W / 2; break;
-        case "piercecircle": rgb = "147,197,253"; strength = 0.08 * env; break;
+        // doomarrow intentionally absent (user 2026-12-18: 释放开始
+        // 屏幕一阵光暗一下，去掉）: no fullscreen dim, vignette
+        // pressure or glow wash for 终焉之箭 — only the array and
+        // the arrow itself are drawn (cartoon.ts), brightness held.
+        case "piercecircle": rgb = "34,211,238"; strength = 0.07 * env; break;
         case "dragonfire": rgb = "251,146,60"; strength = 0.08 * env; cx = W / 2; cy = ROAD_Y - 70; break;
-        case "stormwind": rgb = "153,246,228"; strength = 0.07 * env; cx = W / 2; cy = ROAD_Y - 60; break;
+        case "windwave": rgb = "153,246,228"; strength = (e.x2 >= 3 ? 0.07 : 0.035) * env; cx = e.x; cy = ROAD_Y - 60; break;
         case "holychain": rgb = "251,191,36"; strength = 0.07 * env; break;
         default: break;
       }
@@ -4231,13 +5208,19 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
         grad.addColorStop(0, `rgba(${rgb},${strength})`);
         grad.addColorStop(1, `rgba(${rgb},0)`);
         g.fillStyle = grad;
-        g.fillRect(0, 0, W, H);
+        g.fillRect(BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H);
       }
       // impact flashes: one hard beat of full-frame light the moment
-      // the meteor / the judgment sword actually lands
+      // a meteor / the judgment sword actually lands — for the
+      // meteor rain, one smaller beat per staggered landing.
       let flash = 0;
       let flashRgb = "255,220,160";
-      if (e.kind === "meteor" && k >= 0.52 && k < 0.68) flash = (1 - (k - 0.52) / 0.16) * 0.22;
+      if (e.kind === "meteor") {
+        const age = k * e.dur;
+        for (const f of METEOR_FALLS)
+          if (age >= f.landT && age < f.landT + 0.14)
+            flash = Math.max(flash, (1 - (age - f.landT) / 0.14) * 0.04);
+      }
       // the judgment flash starts EXACTLY at the planting frame
       // (k = 0.385, where the sword's fall completes and the engine
       // fires the damage) — it used to start at k = 0.36, flashing
@@ -4249,26 +5232,40 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
       }
       if (flash > 0.004) {
         g.fillStyle = `rgba(${flashRgb},${flash})`;
-        g.fillRect(0, 0, W, H);
+        g.fillRect(BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H);
       }
     }
     g.restore();
+    // 迷雾领域 stage dimming (fxFlow drawLegendaryDimming,
+    // user-supplied 2026-12-13): while a mist zone holds, the whole
+    // stage sinks darker under the fog — the flat legendary dim
+    // laid once per frame at the strongest mist zone's own life
+    // envelope, so it deepens as the fog condenses and lifts as the
+    // fog thins, and never stacks when two zones overlap.
+    let mistDim = 0;
+    for (const z of s.zones) {
+      if (z.kind !== "mist") continue;
+      const zFrac = z.t / z.dur;
+      const zEnv = Math.min(1, (1 - zFrac) * 6 + 0.12) * Math.min(1, zFrac * 3.5 + 0.08);
+      mistDim = Math.max(mistDim, zEnv);
+    }
+    if (mistDim > 0.02) drawLegendaryDimming(g, BATTLE_VIEW_W, BATTLE_VIEW_H, 0.16 * mistDim, BATTLE_VIEW_X, BATTLE_VIEW_Y);
     if (pressure > 0.02) {
-      const vg = g.createRadialGradient(W / 2, H * 0.46, H * 0.42, W / 2, H * 0.46, H * 1.05);
+      const vg = g.createRadialGradient(
+        BATTLE_VIEW_X + BATTLE_VIEW_W / 2, BATTLE_VIEW_Y + BATTLE_VIEW_H * 0.46, BATTLE_VIEW_H * 0.42,
+        BATTLE_VIEW_X + BATTLE_VIEW_W / 2, BATTLE_VIEW_Y + BATTLE_VIEW_H * 0.46, BATTLE_VIEW_H * 1.05,
+      );
       vg.addColorStop(0, "rgba(3,4,14,0)");
       vg.addColorStop(1, `rgba(3,4,14,${0.4 * Math.min(1, pressure)})`);
       g.fillStyle = vg;
-      g.fillRect(0, 0, W, H);
+      g.fillRect(BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H);
     }
   }
 
-  // Time-stop / world-root tint — staged on the stop's own age
-  // (2026-12-13: the backdrop clock no longer pops in whole and
-  // turns at one speed forever): it FORMS over the first fifth of
-  // the stop (scaling down into place, tint deepening), its hand
-  // races then decelerates to the same frozen sweep as the cast
-  // effect, and in the last fifth the whole field THAWS — the
-  // clock lifts, shrinks and the tint drains before time resumes.
+  // 时间停滞只留单主体：cartoon.ts 的金色大时钟（timecircle 特效）。
+  // 旧版背景大时钟贴图层（timeclock + 扫针）已删（2026-12-17 用户：
+  // 还有一层动画没删掉），这里只保留一层淡金色全场色调表示停滞中，
+  // 随停滞形成加深、末段解冻淡出。
   if (s.timeStop > 0) {
     const tsMax = Math.max(0.01, s.timeStopMax || s.timeStop);
     const tsAge = 1 - s.timeStop / tsMax; // 0 at the cast → 1 at expiry
@@ -4276,35 +5273,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     const thaw = tsAge > 0.8 ? (tsAge - 0.8) / 0.2 : 0;
     const tintA = 0.1 * form * (1 - thaw * 0.8);
     g.fillStyle = `rgba(251,191,36,${tintA})`;
-    g.fillRect(0, 0, W, H);
-    if (fxReady("timeclock")) {
-      const bkScale = (0.82 + 0.18 * form) * (1 - thaw * 0.14);
-      const bkAlpha = 0.88 * form * (1 - thaw * 0.75);
-      fxSprite(g, "timeclock", W / 2, 192 - thaw * 22, 452 * bkScale, 362 * bkScale, bkAlpha, (now / 6000) * (1 - tsAge * 0.75));
-      // the hand sweeps on the stop's own elapsed clock, easing to
-      // a dead stop mid-dial, then twitches back as the thaw comes
-      const elapsed = tsAge * tsMax;
-      const sweep = 7.5 * (1 - Math.pow(1 - Math.min(1, elapsed / (tsMax * 0.66)), 2.2)) - thaw * 0.7;
-      g.save();
-      g.translate(W / 2, 186 - thaw * 22);
-      g.rotate(-sweep);
-      g.globalAlpha = 0.85 * form * (1 - thaw * 0.6);
-      g.strokeStyle = "#fef3c7";
-      g.lineWidth = 3.4;
-      g.beginPath();
-      g.moveTo(0, 0);
-      g.lineTo(0, -86 * bkScale);
-      g.stroke();
-      g.restore();
-    }
-  }
-  // 世界树根须： roots burst out of the ground at EACH bound
-  // monster's own feet and wrap it where it stands — empty road
-  // stays bare. Clusters grow, writhe and tighten per monster on
-  // the engine's rootBindT clock (see drawMonsterRoots).
-  for (const m of s.monsters) {
-    if (m.dead || m.banishedT > 0 || m.rootBindT <= 0) continue;
-    drawMonsterRoots(g, m, now);
+    g.fillRect(BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H);
   }
 }
 
@@ -4383,8 +5352,8 @@ function drawPortalParticles(
   g.save();
   g.lineCap = "round";
   for (const [rr2, lw, spd, dir] of [
-    [1.0, 2.2, 2400, -1],
-    [0.82, 1.5, 1700, 1],
+    [1.0, 2.2 * FX_SCALE, 2400, -1],
+    [0.82, 1.5 * FX_SCALE, 1700, 1],
   ] as Array<[number, number, number, number]>) {
     for (let a = 0; a < 3; a++) {
       const base = dir * (now / spd) + (a * Math.PI * 2) / 3 + rr2 * 2.1;
@@ -4409,139 +5378,34 @@ function drawPortalParticles(
     const px = cx + Math.cos(ang) * rx * rr3;
     const py = cy + Math.sin(ang) * ry * rr3;
     g.globalAlpha = alpha * openP * Math.sin(ph * Math.PI) * 0.9;
-    g.fillStyle = i % 3 === 0 ? "#c084fc" : i % 3 === 1 ? "#f87171" : "#fb923c";
+    g.fillStyle = i % 3 === 0 ? "#c084fc" : i % 3 === 1 ? "#f87171" : "#c96a35";
     g.beginPath();
-    g.arc(px, py, (inward ? 1.5 : 2.1) + fxHash(seed + 3) * 1.6, 0, Math.PI * 2);
+    g.arc(px, py, ((inward ? 1.5 : 2.1) + fxHash(seed + 3) * 1.6) * FX_SCALE, 0, Math.PI * 2);
     g.fill();
   }
   g.restore();
 }
 
-// TOP LAYER of the gate: one tileable chain segment (chain-link, a
-// 3-link iron run) stamped along the haul curve by arc length, and
-// the barbed hook claw (chain-claw) riding the curve's head. The
-// caller eases the head point toward the monster (shoot-out), holds
-// it on the torso (the claw turns to bite), then the whole run —
-// monster included, by the engine — is hauled back to the gate.
-function drawTiledChainRun(
-  g: CanvasRenderingContext2D,
-  ox: number,
-  oy: number,
-  mx: number,
-  my: number,
-  hx: number,
-  hy: number,
-  clawAng: number,
-  segH: number,
-  alpha: number,
-) {
-  const SEG_ASPECT = 340 / 86; // chain-link.png native w/h
-  const segW = segH * SEG_ASPECT;
-  // sample the quadratic and walk it by arc length
-  const pts: Array<{ x: number; y: number; ang: number; s: number }> = [];
-  let prevX = ox;
-  let prevY = oy;
-  let total = 0;
-  for (let i = 1; i <= 24; i++) {
-    const f = i / 24;
-    const x = (1 - f) * (1 - f) * ox + 2 * (1 - f) * f * mx + f * f * hx;
-    const y = (1 - f) * (1 - f) * oy + 2 * (1 - f) * f * my + f * f * hy;
-    total += Math.hypot(x - prevX, y - prevY);
-    const dx = 2 * (1 - f) * (mx - ox) + 2 * f * (hx - mx);
-    const dy = 2 * (1 - f) * (my - oy) + 2 * f * (hy - my);
-    pts.push({ x, y, ang: Math.atan2(dy, dx), s: total });
-    prevX = x;
-    prevY = y;
-  }
-  const step = segW * 0.88; // slight overlap so links interlock
-  const n = Math.max(1, Math.min(16, Math.floor(total / step)));
-  for (let i = 0; i < n; i++) {
-    const sMid = (i + 0.5) * step;
-    // locate the sample at arc length sMid by interpolation
-    let lo = pts[0]!;
-    let hi = pts[pts.length - 1]!;
-    for (let j = 0; j < pts.length; j++) {
-      if (pts[j]!.s >= sMid) {
-        hi = pts[j]!;
-        lo = j > 0 ? pts[j - 1]! : pts[j]!;
-        break;
-      }
-    }
-    const span = hi.s - lo.s || 1;
-    const t = Math.min(1, Math.max(0, (sMid - lo.s) / span));
-    fxSprite(g, "chain-link", lo.x + (hi.x - lo.x) * t, lo.y + (hi.y - lo.y) * t, segW, segH, alpha, hi.ang);
-  }
-  // the hook claw at the head: its base (left edge of the art) sits
-  // on the chain's last link, talons fanning toward clawAng
-  const clawW = segH * 2.35;
-  const clawH = clawW * (260 / 340); // chain-claw.png native h/w
-  const ccx = hx + Math.cos(clawAng) * clawW * 0.4;
-  const ccy = hy + Math.sin(clawAng) * clawW * 0.4;
-  fxSprite(g, "chain-claw", ccx, ccy, clawW, clawH, alpha, clawAng);
-}
-
-// The dragon's fan flame as a SCROLLING TEXTURE, not a still sheet:
-// the seamless flame band (flame-band, wrap-blended so it tiles)
-// streams along +X inside a fan clip at high speed, its blurred
-// haze twin (flame-haze) streams slower and offset above it as heat
-// shimmer, and a third tight pass of the band runs fastest down the
-// core. UV scroll = the draw offset advances with `now`; the clip
-// gives the band its fan silhouette (narrow at the maw, wide at the
-// far edge) and a destination-out gradient melts the far tip.
-function drawFlameBand(
-  g: CanvasRenderingContext2D,
-  mawX: number,
-  mawY: number,
-  len: number,
-  coneH: number,
-  alpha: number,
-  now: number,
-  tilt: number,
-): boolean {
-  const bandUrl = FX_URLS["flame-band"];
-  if (!bandUrl) return false;
-  const band = spriteImage(bandUrl);
-  if (!imgReady(band)) return false;
-  const hazeUrl = FX_URLS["flame-haze"];
-  const haze = hazeUrl ? spriteImage(hazeUrl) : null;
-  const TILE_ASPECT = 3; // flame-band.png is 900x300
-  const tileW = coneH * TILE_ASPECT;
-  g.save();
-  g.globalAlpha = Math.min(1, Math.max(0, alpha));
-  g.translate(mawX, mawY);
-  g.rotate(tilt);
-  // fan clip: a cone from the maw, flaring with distance
-  g.beginPath();
-  g.moveTo(0, 0);
-  g.lineTo(len, -coneH * 0.52);
-  g.lineTo(len, coneH * 0.52);
-  g.closePath();
-  g.clip();
-  const drawTiles = (img: HTMLImageElement, off: number, hh: number, a: number, comp?: GlobalCompositeOperation) => {
-    g.save();
-    g.globalAlpha = Math.min(1, Math.max(0, alpha * a));
-    if (comp) g.globalCompositeOperation = comp;
-    const start = -((off % tileW) + tileW) % tileW;
-    for (let x = start - tileW; x < len + tileW; x += tileW) {
-      g.drawImage(img, x, -hh / 2, tileW, hh);
-    }
-    g.restore();
-  };
-  // heat haze first (behind, slower, offset, taller and dimmer)
-  if (haze && imgReady(haze)) drawTiles(haze, now * 0.16 + tileW * 0.37, coneH * 1.3, 0.5);
-  // the main flame river (fast)
-  drawTiles(band, now * 0.52, coneH * 1.06, 0.96);
-  // the white-hot core stream (fastest, tightest, additive)
-  drawTiles(band, now * 0.78 + tileW * 0.55, coneH * 0.58, 0.6, "lighter");
-  // melt the far tip so the fan ends in licking tongues, not a cut
-  const fade = g.createLinearGradient(len * 0.55, 0, len, 0);
-  fade.addColorStop(0, "rgba(0,0,0,0)");
-  fade.addColorStop(1, "rgba(0,0,0,0.6)");
-  g.globalCompositeOperation = "destination-out";
-  g.fillStyle = fade;
-  g.fillRect(len * 0.5, -coneH * 0.6, len * 0.5, coneH * 1.2);
-  g.restore();
-  return true;
+// The dragon breath's fan profile at distance fraction u: the
+// cone flares from a narrow root at the maw, but its top and
+// bottom edges BILLOW on travelling waves (amplitude growing
+// downstream, top licking higher than the bottom), and the whole
+// centreline sways and rises like hot gas. This organic
+// silhouette is what the old straight triangle clip lacked —
+// straight clip edges were the main reason the flame read stiff.
+function flameProfile(u: number, now: number, coneH: number): { cy: number; top: number; bot: number } {
+  const billow =
+    1 +
+    (0.1 * Math.sin(now / 210 - u * 9) + 0.07 * Math.sin(now / 137 - u * 17 + 2)) *
+      (0.35 + 0.65 * u);
+  const halfH = coneH * 0.5 * (0.22 + 0.78 * Math.pow(u, 0.55)) * billow;
+  const cy =
+    Math.sin(now / 300 - u * 6.5) * (3 + 13 * u) +
+    Math.sin(now / 173 - u * 11 + 1.7) * (1.5 + 5 * u) -
+    u * u * 13;
+  const top = halfH * (1.07 + 0.09 * Math.sin(now / 260 - u * 7.3));
+  const bot = halfH * (0.93 - 0.05 * Math.sin(now / 230 - u * 6.1 + 2));
+  return { cy, top, bot };
 }
 
 // ---- Hell-chain drawing kit （放逐之门锁链重做， user: 粗重暗铁
@@ -4693,7 +5557,7 @@ function drawHellClaw(
 // e.y2 = rank.
 function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k: number, now: number) {
   const isReturn = e.x2 < 0;
-  const sc = 1 + 0.1 * ((e.y2 || 1) - 1);
+  const sc = (1 + 0.1 * ((e.y2 || 1) - 1)) * FX_SCALE;
   const gx = e.x;
   const baseY = e.y + 16;
   const gw = 200 * sc;
@@ -4716,17 +5580,17 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
 
   // ---- ground: hell-light pooled on the road and glowing cracks
   // radiating from the gate's foot ----
-  fxGlow(g, gx, baseY - 4, 165 * sc, "#ef4444", 0.4 * alpha * (0.45 + 0.55 * openP));
+  fxGlow(g, gx, baseY - 4, (120 * sc) / FX_SCALE, "#8f2f1d", 0.22 * alpha * (0.45 + 0.55 * openP));
   g.save();
   for (let i = 0; i < 5; i++) {
     const seed = gx * 0.29 + i * 11.1;
     const dir = i % 2 === 0 ? 1 : -1;
     const len = (44 + fxHash(seed) * 52) * sc;
     g.globalAlpha = alpha * (0.4 + 0.4 * Math.abs(Math.sin(now / 260 + i * 2.1)));
-    g.strokeStyle = "rgba(249,115,22,0.75)";
-    g.lineWidth = 1.6;
+    g.strokeStyle = "rgba(222,92,36,0.7)";
+    g.lineWidth = 1.6 * FX_SCALE;
     g.beginPath();
-    g.moveTo(gx + dir * 8, baseY + 4);
+    g.moveTo(gx + dir * 8 * FX_SCALE, baseY + 4);
     g.lineTo(gx + dir * len * 0.5, baseY + 8 + fxHash(seed + 1) * 5);
     g.lineTo(gx + dir * len, baseY + 5 + fxHash(seed + 2) * 7);
     g.stroke();
@@ -4737,9 +5601,9 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
   // spreads across the road as the ground strains to open
   if (k < 0.12 && !isReturn) {
     const gp = k / 0.12;
-    fxGather(g, gx, baseY - 10, 130 * sc, "#fca5a5", gp, gx * 0.31, 15, 0.35);
-    fxImpactRing(g, gx, baseY + 6, gp, 150 * sc, "rgba(239,68,68,0.65)", 2.2);
-    fxGlow(g, gx, baseY - 6, 90 * sc * gp, "#ef4444", 0.5 * gp * alpha);
+    fxGather(g, gx, baseY - 10, (130 * sc) / FX_SCALE, "#e07b2e", gp, gx * 0.31, 11, 0.35);
+    fxImpactRing(g, gx, baseY + 6, gp, (150 * sc) / FX_SCALE, "rgba(196,70,34,0.5)", 1.8);
+    fxGlow(g, gx, baseY - 6, (62 * sc * gp) / FX_SCALE, "#8f2f1d", 0.26 * gp * alpha);
   }
 
   // ---- the gate body: the generated obsidian hell-gate artwork
@@ -4781,16 +5645,16 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
     // flow layer: embers + violet arcs sprayed over the seams
     drawPortalParticles(g, gx, cyGate, fw * 1.06, fh * 0.98, alpha, now, Math.max(openP, crackP * 0.85));
     if (openP > 0.05) {
-      fxFlames(g, gx, by - 2, 74 * sc, now, 0.7 * alpha * openP, 7);
-      fxEmbers(g, gx, by - gh * 0.3, 66 * sc, now, 0.75 * alpha * openP, "#fca5a5", 10);
+      fxFlames(g, gx, by - 2, (74 * sc) / FX_SCALE, now, 0.7 * alpha * openP, 7);
+      fxEmbers(g, gx, by - gh * 0.3, (66 * sc) / FX_SCALE, now, 0.65 * alpha * openP, "#f09a44", 8);
     }
   } else if (useSprite) {
-    const sw = gw * 1.14 * (0.9 + 0.1 * rise);
+    const sw = (gw * 1.14 * (0.9 + 0.1 * rise)) / FX_SCALE;
     const sh = sw * (560 / 360);
-    fxSprite(g, "portal-rift", gx, by - sh / 2 + 4, sw, sh, alpha * (0.6 + 0.4 * openP), 0);
+    fxSprite(g, "portal-rift", gx, by - (sh * FX_SCALE) / 2 + 4, sw, sh, alpha * (0.6 + 0.4 * openP), 0);
     if (openP > 0.05) {
-      fxFlames(g, gx, by - 2, 74 * sc, now, 0.7 * alpha * openP, 7);
-      fxEmbers(g, gx, by - gh * 0.3, 66 * sc, now, 0.75 * alpha * openP, "#fca5a5", 10);
+      fxFlames(g, gx, by - 2, (74 * sc) / FX_SCALE, now, 0.7 * alpha * openP, 7);
+      fxEmbers(g, gx, by - gh * 0.3, (66 * sc) / FX_SCALE, now, 0.65 * alpha * openP, "#f09a44", 8);
     }
   }
 
@@ -4812,7 +5676,7 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
   hell.addColorStop(0, "#170404");
   hell.addColorStop(0.45, "#450a0a");
   hell.addColorStop(0.78, "#991b1b");
-  hell.addColorStop(1, "#f97316");
+  hell.addColorStop(1, "#9c3a22");
   g.fillStyle = hell;
   g.fill();
   g.clip();
@@ -4827,8 +5691,8 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
   g.restore();
   // living flames and embers inside the doorway, under the doors
   if (openP > 0.05) {
-    fxFlames(g, gx, by - 2, 74 * sc, now, 0.85 * alpha * openP, 8);
-    fxEmbers(g, gx, by - gh * 0.3, 66 * sc, now, 0.75 * alpha * openP, "#fca5a5", 10);
+    fxFlames(g, gx, by - 2, (74 * sc) / FX_SCALE, now, 0.85 * alpha * openP, 8);
+    fxEmbers(g, gx, by - gh * 0.3, (66 * sc) / FX_SCALE, now, 0.65 * alpha * openP, "#f09a44", 8);
   }
 
   // ---- the doors: two iron slabs hinged on the pillars, swung by
@@ -4854,7 +5718,7 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
     g.fill();
     // iron bands and studs on the slab
     g.strokeStyle = "rgba(120,113,140,0.5)";
-    g.lineWidth = 1.4;
+    g.lineWidth = 1.4 * FX_SCALE;
     for (const fy of [0.3, 0.62]) {
       g.beginPath();
       g.moveTo(hx, by - (by - slabTop) * fy);
@@ -4864,13 +5728,13 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
     g.fillStyle = "rgba(190,180,210,0.55)";
     for (let i2 = 0; i2 < 3; i2++) {
       g.beginPath();
-      g.arc(hx + side * slabW * (0.25 + i2 * 0.25), by - (by - slabTop) * 0.45, 1.8, 0, Math.PI * 2);
+      g.arc(hx + side * slabW * (0.25 + i2 * 0.25), by - (by - slabTop) * 0.45, 1.8 * FX_SCALE, 0, Math.PI * 2);
       g.fill();
     }
     // hell-light leaking along the free edge while the door hangs open
     if (openP > 0.1) {
       g.strokeStyle = `rgba(251,146,60,${0.75 * openP})`;
-      g.lineWidth = 2.2;
+      g.lineWidth = 2.2 * FX_SCALE;
       g.beginPath();
       g.moveTo(fx2, slabTop + 16 * sc);
       g.lineTo(fx2, by);
@@ -4916,7 +5780,7 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
   }
   // lava cracks in the stonework
   g.strokeStyle = "rgba(239,68,68,0.65)";
-  g.lineWidth = 1.5;
+  g.lineWidth = 1.5 * FX_SCALE;
   for (const side of [-1, 1]) {
     const px = gx + side * (gw / 2 - ft / 2);
     g.beginPath();
@@ -5028,20 +5892,31 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
           g.strokeStyle = "rgba(10,8,16,0.55)";
           g.lineWidth = linkSize * 1.2;
           g.stroke();
-          if (fxReady("chain-link") && fxReady("chain-claw")) {
-            // SPLIT TOP LAYER (user spec): the tileable chain
-            // segment stamps along the curve by arc length and the
-            // barbed hook claw rides its head — flying along the
-            // tangent while the chain shoots out (the head point
-            // itself is the time-interpolated `reach` easing
-            // above), then turning to bite into the torso once it
-            // lands. The haul back needs no new math here: the
-            // engine drags the monster, the anchors follow it, and
-            // the tiled run re-lays itself along the shrinking
-            // curve every frame.
-            const headTang = Math.atan2(ey - my, ex - mx);
-            const clawAng = reach > 0.9 ? Math.atan2(torsoY - ay, tx - ax) : headTang;
-            drawTiledChainRun(g, ox, oy, mx, my, ex, ey, clawAng, linkSize * 2.4, alpha);
+          const linkUrl = FX_URLS["chain-link"];
+          const clawUrl = FX_URLS["chain-claw"];
+          const linkImg = linkUrl ? spriteImage(linkUrl) : null;
+          const clawImg = clawUrl ? spriteImage(clawUrl) : null;
+          if (linkImg && imgReady(linkImg)) {
+            // STRETCHED CHAIN (fxFlow, user-supplied 2026-12-13):
+            // each haul chain is two drawStretchedChain runs laid
+            // over the SAME quadratic the under-glow strokes follow
+            // — origin -> curve midpoint (no claw), then midpoint
+            // -> head with the barbed hook claw riding the end — so
+            // the auto-tiled links hug the sagging / straining arc
+            // exactly, and fxFlow's own mid-run wobble trembles on
+            // top of the strain shake baked into the control point.
+            // The head point is the time-interpolated `reach`
+            // easing above while the chain shoots out; the haul
+            // back needs no new math here either — the engine
+            // drags the monster, the anchors follow it, and the
+            // runs re-lay themselves along the shrinking curve
+            // every frame.
+            const qx = 0.25 * ox + 0.5 * mx + 0.25 * ex;
+            const qy = 0.25 * oy + 0.5 * my + 0.25 * ey;
+            const chainH = (linkSize * 2.4) / FX_SCALE;
+            const wob = dragging ? 2.5 : 5;
+            drawStretchedChain(g, linkImg, null, ox, oy, qx, qy, chainH, now / 1000, wob);
+            drawStretchedChain(g, linkImg, clawImg && imgReady(clawImg) ? clawImg : null, qx, qy, ex, ey, chainH, now / 1000, wob);
           } else {
             const links = Math.max(3, Math.floor(Math.hypot(ex - ox, ey - oy) / (linkSize * 1.45)));
             for (let i = 0; i <= links; i++) {
@@ -5067,103 +5942,60 @@ function drawHellGate(g: CanvasRenderingContext2D, s: BattleState, e: Effect, k:
     // the return: a burst of hell-light and embers as the gate
     // spits the monster back onto the road
     const bk = k / 0.45;
-    fxGlow(g, gx, by - gh * 0.4, 190 * sc, "#f97316", 0.55 * (1 - bk) * alpha);
+    fxGlow(g, gx, by - gh * 0.4, (120 * sc) / FX_SCALE, "#8f2f1d", 0.26 * (1 - bk) * alpha);
     g.save();
     g.globalAlpha = (1 - bk) * 0.8 * alpha;
-    g.strokeStyle = "#fdba74";
-    g.lineWidth = 2.4;
+    g.strokeStyle = "#e07b2e";
+    g.lineWidth = 1.8 * FX_SCALE;
     g.beginPath();
     g.ellipse(gx, baseY + 6, (20 + bk * 120) * sc, (20 + bk * 120) * sc * 0.3, 0, 0, Math.PI * 2);
     g.stroke();
     g.restore();
-    fxEmbers(g, gx, by - 30, 90 * sc, now, 0.8 * (1 - bk) * alpha, "#fdba74", 12);
+    fxEmbers(g, gx, by - 30 * FX_SCALE, (90 * sc) / FX_SCALE, now, 0.7 * (1 - bk) * alpha, "#f09a44", 9);
   }
 }
 
-// 世界树根须 at ONE monster: thick brown roots burst out of the
-// ground at the monster's own feet, coil up its body and bind it
-// fast. The cluster grows in on the engine's rootBindT clock,
-// keeps writhing and tightening while held, and retracts when the
-// hold ends. The selected roots artwork forms the root mass at
-// the base (reaching up from the road for fliers); the wrapping
-// strands are drawn around the body either way.
+// 世界树根须 at ONE monster (reworked 2026-12-14 — user: 特效重叠，
+// 优化成一层）: exactly ONE layer — the keyed roots artwork
+// (rootsKeyedSprite) bursting out of the road at this monster's own
+// feet and covering its body, the monster visible through the gaps
+// between strands. The old stack (full opaque sprite + three
+// code-drawn coiling strands + leaves + dirt clods + a life-light
+// dot + 破土 shards/ring, all at r*5.6 wide) is deleted whole; no
+// second visual rides on the roots. The cluster is sized to the
+// monster (r*4.1 wide, tendrils reaching its chest/head sides), so
+// neighbouring empty road stays bare. Growth is the artwork itself
+// revealed bottom-up by clip on the engine's rootBindT clock: the
+// roots visibly climb the body over WORLDROOT_GROW_T (0.45 s) and
+// the binding only starts once they have formed (engine
+// worldRootQueue — unchanged); on expiry rootBindT retracts and the
+// same clip lowers the roots back into the road. While held, a
+// slow squeeze pulse tightens the grip; alternate monsters mirror
+// the artwork so a bound row does not read as identical clones.
 function drawMonsterRoots(g: CanvasRenderingContext2D, m: Monster, now: number) {
   const grow = smooth01(Math.min(1, m.rootBindT / 0.45));
   if (grow <= 0.01) return;
-  const squeeze = 1 - 0.04 * (0.5 + 0.5 * Math.sin(now / 230 + m.uid * 1.3));
-  const groundY = m.fly ? ROAD_Y + 16 : m.y + m.r * 0.85;
-  // 破土 beat: while the cluster is still bursting in (grow < 0.5),
-  // dirt shards fly off the break point and a dust ring spreads —
-  // the roots punch OUT of the road, they do not fade in. (On the
-  // retract pass the same range reads as the soil crumbling back.)
-  if (grow > 0.03 && grow < 0.5) {
-    const bp = grow / 0.5;
-    fxShards(g, m.x, groundY + 4, bp, m.uid * 3.7, "#a16207", 8, m.r * 2.2, 0.8, 2.6);
-    fxShards(g, m.x, groundY + 4, bp, m.uid * 3.7 + 13, "#65a30d", 5, m.r * 1.6, 0.85, 2);
-    fxImpactRing(g, m.x, groundY + 6, bp, m.r * 2.6, "rgba(190,160,110,0.6)", 2);
-  }
-  const baseW = m.r * 5.6 * (0.3 + 0.7 * grow) * squeeze;
-  if (fxReady("roots")) {
-    const spriteH = Math.max(baseW * 0.72, (groundY - (m.y - m.r * 0.3)) * (0.3 + 0.7 * grow));
-    fxSpriteB(g, "roots", m.x, groundY + 8, baseW, spriteH, 0.95 * grow, Math.sin(now / 1500 + m.uid) * 0.01);
-  }
+  const roots = rootsKeyedSprite();
+  if (!roots) return; // artwork still decoding: no stand-in layer
+  const bottomY = m.fly ? ROAD_Y + 18 : m.y + m.r + 14;
+  const w = m.r * 4.1 * FX_SCALE;
+  // Ground units: tendrils climb to chest/head height. Flyers: the
+  // same artwork stretches from the road up past the airborne body,
+  // so the roots visibly reach and hold it instead of pooling below.
+  const h = m.fly ? Math.max(m.r * 3.7 * FX_SCALE, bottomY - (m.y - m.r * 1.5)) : m.r * 3.7 * FX_SCALE;
+  const squeeze = 1 - 0.035 * (0.5 + 0.5 * Math.sin(now / 260 + m.uid * 1.3));
+  const breathe = 1 + 0.012 * Math.sin(now / 700 + m.uid);
   g.save();
-  g.globalAlpha = Math.min(1, grow * 1.7);
-  // torn dirt clods where the roots break the surface
-  g.fillStyle = "rgba(59,40,20,0.9)";
-  for (let d = 0; d < 4; d++) {
-    const dx = m.x + (fxHash(m.uid * 3.1 + d * 7.7) - 0.5) * m.r * 2.1;
-    g.beginPath();
-    g.arc(dx, groundY + 5 - (d % 2) * 3, 2.8 - (d % 3) * 0.6, 0, Math.PI * 2);
-    g.fill();
-  }
-  // three strands coiling from the base up around the body; each is
-  // drawn along its quadratic up to the growth fraction, so the
-  // tips visibly climb as the binding takes hold
-  for (let i = 0; i < 3; i++) {
-    const side = i === 1 ? 1 : -1;
-    const bx = m.x + side * m.r * (0.9 - i * 0.2);
-    const tipX = m.x - side * m.r * (0.42 - i * 0.07);
-    const tipY = m.y - m.r * (0.05 + i * 0.16);
-    const cpx = m.x + side * m.r * 1.3;
-    const cpy = (groundY + tipY) / 2 + Math.sin(now / 640 + m.uid + i * 2.1) * 2.5;
-    for (const [style, wdt] of [
-      ["rgba(43,28,14,0.95)", m.r * 0.34],
-      ["rgba(146,104,52,0.85)", m.r * 0.15],
-    ] as Array<[string, number]>) {
-      g.strokeStyle = style;
-      g.lineWidth = Math.max(1.2, wdt);
-      g.beginPath();
-      const segs = 8;
-      for (let sIdx = 0; sIdx <= segs; sIdx++) {
-        const f = (sIdx / segs) * grow;
-        const px = (1 - f) * (1 - f) * bx + 2 * (1 - f) * f * cpx + f * f * tipX;
-        const py = (1 - f) * (1 - f) * (groundY + 3) + 2 * (1 - f) * f * cpy + f * f * tipY;
-        if (sIdx === 0) g.moveTo(px, py);
-        else g.lineTo(px, py);
-      }
-      g.stroke();
-    }
-    // a leaf sprouting at each strand's tip once it has climbed
-    if (grow > 0.75) {
-      g.save();
-      g.translate(tipX, tipY - 3);
-      g.rotate(Math.sin(now / 500 + m.uid + i) * 0.2 - 0.4 * side);
-      g.fillStyle = "rgba(120,150,70,0.8)";
-      g.beginPath();
-      g.ellipse(0, 0, 5.4, 2.3, 0, 0, Math.PI * 2);
-      g.fill();
-      g.restore();
-    }
-  }
-  // life-light pulsing up the first strand
-  const ph = ((now / 620 + m.uid * 0.37) % 1) * grow;
-  const lx = (1 - ph) * (1 - ph) * (m.x - m.r * 0.9) + 2 * (1 - ph) * ph * (m.x - m.r * 1.3) + ph * ph * (m.x + m.r * 0.42);
-  const ly = (1 - ph) * (1 - ph) * (groundY + 3) + 2 * (1 - ph) * ph * ((groundY + m.y) / 2) + ph * ph * (m.y - m.r * 0.05);
-  g.fillStyle = "rgba(187,247,208,0.9)";
+  g.globalAlpha = 0.97 * Math.min(1, grow * 1.6);
+  // growth reveal: only the lower `grow` fraction is unclipped, so
+  // the roots punch up out of the road and climb — never a fade-in
+  // of the whole picture, and the retract pass sinks them the same way
   g.beginPath();
-  g.arc(lx, ly, 2.2, 0, Math.PI * 2);
-  g.fill();
+  g.rect(m.x - w / 2 - 6, bottomY - h * grow, w + 12, h * grow + 3);
+  g.clip();
+  g.translate(m.x, bottomY);
+  g.scale((m.uid % 2 === 0 ? 1 : -1) * squeeze, breathe);
+  g.drawImage(roots, -w / 2, -h, w, h);
   g.restore();
 }
 
@@ -5196,8 +6028,8 @@ function drawDemonGears(g: CanvasRenderingContext2D, s: BattleState, now: number
     const age = s.elapsed - demon.born;
     const appear = age >= 0.5 ? 1 : Math.max(0, age / 0.5);
     if (age < 0.5) {
-      fxGather(g, demon.x, demon.mouthY - 40, 120, "#c4b5fd", age / 0.5, demon.x * 0.47, 18, 0.85);
-      fxImpactRing(g, demon.x, demon.mouthY + 30, age / 0.5, 130, "rgba(167,139,250,0.55)", 2);
+      fxGather(g, demon.x, demon.mouthY - 40 * FX_SCALE, 120, "#c4b5fd", age / 0.5, demon.x * 0.47, 18, 0.85);
+      fxImpactRing(g, demon.x, demon.mouthY + 30 * FX_SCALE, age / 0.5, 130, "rgba(167,139,250,0.55)", 2);
     }
     drawDemonHead(g, demon.x, demon.mouthY, now, appear, spitting, gears.length === 0);
   }
@@ -5219,16 +6051,17 @@ function drawDemonHead(g: CanvasRenderingContext2D, hx: number, mouthY: number, 
   // smaller and dimmer, mouth-glow banked — present, just resting.
   const headAlpha = alpha * (idle ? 0.92 : 1);
   const cy = mouthY - 48 + Math.sin(now / 700) * 2; // the head hovers, breathing slightly
+  const auraY = mouthY - 48 * FX_SCALE + Math.sin(now / 700) * 2;
   g.save();
   g.globalAlpha = headAlpha;
   // violet aura
-  const aura = g.createRadialGradient(hx, cy, 6, hx, cy, 150);
+  const aura = g.createRadialGradient(hx, auraY, 6, hx, auraY, 150 * FX_SCALE);
   aura.addColorStop(0, "rgba(124,58,237,0.34)");
   aura.addColorStop(0.6, "rgba(76,29,149,0.16)");
   aura.addColorStop(1, "rgba(76,29,149,0)");
   g.fillStyle = aura;
   g.beginPath();
-  g.arc(hx, cy, 150, 0, Math.PI * 2);
+  g.arc(hx, auraY, 150 * FX_SCALE, 0, Math.PI * 2);
   g.fill();
   // the selected demon-head artwork itself (spectral icy-blue head,
   // frost glow in its open maw); its mouth lands on mouthY where the
@@ -5238,7 +6071,7 @@ function drawDemonHead(g: CanvasRenderingContext2D, hx: number, mouthY: number, 
   // flares with each spit.
   const rear = spitting ? 1 + 0.05 * Math.abs(Math.sin(now / 120)) : 1;
   const restScale = idle ? 0.94 : 1;
-  if (fxSprite(g, "demon-head", hx, mouthY - 38 + Math.sin(now / 700) * 2, 206 * rear * restScale, 167 * rear * restScale, headAlpha)) {
+  if (fxSprite(g, "demon-head", hx, mouthY - 42 * FX_SCALE + Math.sin(now / 700) * 2, 228 * rear * restScale, 185 * rear * restScale, headAlpha)) {
     if (spitting) {
       const mawPulse = 0.55 + 0.4 * Math.abs(Math.sin(now / 120));
       fxGlow(g, hx, mouthY - 2, 50, "#38bdf8", mawPulse * alpha);
@@ -5246,6 +6079,10 @@ function drawDemonHead(g: CanvasRenderingContext2D, hx: number, mouthY: number, 
     g.restore();
     return;
   }
+  // procedural fallback grows around the mouth anchor like the sprite
+  g.translate(hx, mouthY);
+  g.scale(FX_SCALE, FX_SCALE);
+  g.translate(-hx, -mouthY);
   // horns: two great curved horns sweeping up-out
   for (const side of [-1, 1]) {
     g.fillStyle = "#22103f";
@@ -5360,7 +6197,7 @@ function drawDemonHead(g: CanvasRenderingContext2D, hx: number, mouthY: number, 
 }
 
 function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number, mouthY: number, now: number) {
-  const R = gear.contactR * 0.57;
+  const R = gear.contactR * 0.79 * FX_SCALE; // enlarged with the gemini gear disc (2026-12-17)
   const gx = gear.x;
   const gy = gear.y;
   // --- the glowing ice chain from the demon's mouth to the gear ---
@@ -5369,13 +6206,13 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
   const dist = Math.hypot(tx - headX, ty - mouthY);
   if (dist > 12) {
     const ang = Math.atan2(ty - mouthY, tx - headX);
-    const links = Math.max(2, Math.floor(dist / 9));
+    const links = Math.max(2, Math.floor(dist / (9 * FX_SCALE)));
     // while the gear falls or is reeled back, the links themselves
     // TRAVEL along the chain (flowing phase); at rest they settle
     const flow = gear.phase === "stay" ? 0 : (now / 110) % 1;
     for (const [style, wdt] of [
-      ["rgba(125,211,252,0.35)", 3.6],
-      ["#bae6fd", 1.9],
+      ["rgba(125,211,252,0.35)", 3.6 * FX_SCALE],
+      ["#bae6fd", 1.9 * FX_SCALE],
     ] as Array<[string, number]>) {
       g.strokeStyle = style;
       g.lineWidth = wdt;
@@ -5385,7 +6222,7 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
         g.translate(headX + (tx - headX) * f, mouthY + (ty - mouthY) * f);
         g.rotate(ang + (i % 2 === 0 ? 0 : Math.PI / 2));
         g.beginPath();
-        g.ellipse(0, 0, 4.8, 2.8, 0, 0, Math.PI * 2);
+        g.ellipse(0, 0, 4.8 * FX_SCALE, 2.8 * FX_SCALE, 0, 0, Math.PI * 2);
         g.stroke();
         g.restore();
       }
@@ -5405,26 +6242,26 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
   }
   // --- frost field while the gear rests on the ground ---
   if (gear.phase === "stay") {
-    const mist = g.createRadialGradient(gx, gear.groundY + 12, 2, gx, gear.groundY + 12, gear.contactR * 1.05);
+    const mist = g.createRadialGradient(gx, gear.groundY + 12, 2, gx, gear.groundY + 12, gear.contactR * 1.05 * FX_SCALE);
     mist.addColorStop(0, "rgba(224,242,254,0.4)");
     mist.addColorStop(1, "rgba(224,242,254,0)");
     g.fillStyle = mist;
     g.beginPath();
-    g.ellipse(gx, gear.groundY + 12, gear.contactR * 1.05, gear.contactR * 0.34, 0, 0, Math.PI * 2);
+    g.ellipse(gx, gear.groundY + 12, gear.contactR * 1.05 * FX_SCALE, gear.contactR * 0.34 * FX_SCALE, 0, 0, Math.PI * 2);
     g.fill();
     g.strokeStyle = "rgba(186,230,253,0.75)";
-    g.lineWidth = 1.8;
+    g.lineWidth = 1.8 * FX_SCALE;
     g.beginPath();
-    g.ellipse(gx, gear.groundY + 12, gear.contactR * 0.85, gear.contactR * 0.27, 0, 0, Math.PI * 2);
+    g.ellipse(gx, gear.groundY + 12, gear.contactR * 0.85 * FX_SCALE, gear.contactR * 0.27 * FX_SCALE, 0, 0, Math.PI * 2);
     g.stroke();
     g.fillStyle = "rgba(165,243,252,0.9)";
     for (let i = 0; i < 4; i++) {
-      const fx = gx - gear.contactR * 0.7 + (i * gear.contactR * 1.4) / 3;
-      const hgt = 9 + (i % 3) * 5;
+      const fx = gx - gear.contactR * 0.7 * FX_SCALE + (i * gear.contactR * 1.4 * FX_SCALE) / 3;
+      const hgt = (9 + (i % 3) * 5) * FX_SCALE;
       g.beginPath();
-      g.moveTo(fx - 3.6, gear.groundY + 14);
+      g.moveTo(fx - 3.6 * FX_SCALE, gear.groundY + 14);
       g.lineTo(fx, gear.groundY + 14 - hgt);
-      g.lineTo(fx + 3.6, gear.groundY + 14);
+      g.lineTo(fx + 3.6 * FX_SCALE, gear.groundY + 14);
       g.closePath();
       g.fill();
     }
@@ -5434,11 +6271,11 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
     for (let i = 0; i < 8; i++) {
       const seed = gear.x * 0.47 + i * 8.9;
       const ph = (now / (1300 + fxHash(seed) * 800) + fxHash(seed + 2)) % 1;
-      const mx = gx + (fxHash(seed + 1) - 0.5) * gear.contactR * 1.5 + Math.sin(now / 400 + i * 2.3) * 4;
+      const mx = gx + (fxHash(seed + 1) - 0.5) * gear.contactR * 1.5 * FX_SCALE + Math.sin(now / 400 + i * 2.3) * 4;
       const my = gy - R * 0.4 + ph * (gear.groundY - gy + R * 0.4 + 8);
       g.globalAlpha = 0.65 * Math.sin(ph * Math.PI);
       g.beginPath();
-      g.arc(mx, my, 1.2 + fxHash(seed + 3) * 1.3, 0, Math.PI * 2);
+      g.arc(mx, my, (1.2 + fxHash(seed + 3) * 1.3) * FX_SCALE, 0, Math.PI * 2);
       g.fill();
     }
     g.globalAlpha = 1;
@@ -5446,12 +6283,12 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
   // --- motion streaks while falling / rising ---
   if (gear.phase !== "stay") {
     g.strokeStyle = "rgba(186,230,253,0.55)";
-    g.lineWidth = 1.6;
+    g.lineWidth = 1.6 * FX_SCALE;
     const dir = gear.phase === "drop" ? -1 : 1;
     for (let i = -1; i <= 1; i++) {
       g.beginPath();
       g.moveTo(gx + i * R * 0.55, gy + dir * (R + 4));
-      g.lineTo(gx + i * R * 0.55, gy + dir * (R + 22));
+      g.lineTo(gx + i * R * 0.55, gy + dir * (R + 22 * FX_SCALE));
       g.stroke();
     }
   }
@@ -5463,14 +6300,14 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
   g.beginPath();
   g.arc(gx, gy, R * 1.9, 0, Math.PI * 2);
   g.fill();
-  const spinSpeed = gear.phase === "stay" ? 2600 : gear.phase === "rise" ? -320 : 340;
-  const ang = gear.spin + now / spinSpeed;
+  // spin 已由引擎逐帧累加（含阶段转速），这里直接用，不再叠时间项
+  const ang = gear.spin;
   g.save();
   g.translate(gx, gy);
   g.rotate(ang);
   // the selected ice-chain gear artwork, spinning as one piece; the
   // procedural gear below only shows while the sprite is loading
-  const gearSpriteDrawn = fxSprite(g, "demon-gear", 0, 0, R * 2.55, R * 2.55, 0.98);
+  const gearSpriteDrawn = fxSprite(g, "demon-gear", 0, 0, (R * 2.55) / FX_SCALE, (R * 2.55) / FX_SCALE, 0.98);
   if (!gearSpriteDrawn) {
   // teeth
   for (let i = 0; i < 8; i++) {
@@ -5495,10 +6332,10 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
   g.arc(0, 0, R, 0, Math.PI * 2);
   g.fill();
   g.strokeStyle = "rgba(240,249,255,0.9)";
-  g.lineWidth = 1.4;
+  g.lineWidth = 1.4 * FX_SCALE;
   g.stroke();
   g.strokeStyle = "#075985";
-  g.lineWidth = 3.6;
+  g.lineWidth = 3.6 * FX_SCALE;
   g.beginPath();
   g.arc(0, 0, R * 0.64, 0, Math.PI * 2);
   g.stroke();
@@ -5508,7 +6345,7 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
   g.fill();
   // snowflake core
   g.strokeStyle = "#e0f2fe";
-  g.lineWidth = 1.8;
+  g.lineWidth = 1.8 * FX_SCALE;
   for (let i = 0; i < 3; i++) {
     const a = (i * Math.PI) / 3;
     g.beginPath();
@@ -5524,9 +6361,9 @@ function drawOneGear(g: CanvasRenderingContext2D, gear: DemonGear, headX: number
     for (let i = -1; i <= 1; i++) {
       const ix = gx + i * R * 0.55;
       g.beginPath();
-      g.moveTo(ix - 2.6, gy + R * 0.82);
-      g.lineTo(ix + 2.6, gy + R * 0.82);
-      g.lineTo(ix, gy + R * 0.82 + 9 + (i === 0 ? 3 : 0));
+      g.moveTo(ix - 2.6 * FX_SCALE, gy + R * 0.82);
+      g.lineTo(ix + 2.6 * FX_SCALE, gy + R * 0.82);
+      g.lineTo(ix, gy + R * 0.82 + (9 + (i === 0 ? 3 : 0)) * FX_SCALE);
       g.closePath();
       g.fill();
     }
@@ -5546,115 +6383,119 @@ function drawCrescent(g: CanvasRenderingContext2D, x: number, y: number, r: numb
   g.restore();
 }
 
-// 陨星坠落's burn zone is LAVA, not fire (user rule, 2026-12-12):
-// after the meteor lands, the ground shows ONLY a molten pool — a
-// dark cracked crust around a glowing magma core that breathes,
-// bright cracks crawling over the crust, and bubbles swelling and
-// popping on the surface. Everything stays FLAT on the road: no
-// flame tongues, no ember fountain, no wall of fire. (The zone's
-// damage is the engine's business and is unchanged.)
+// 陨星坠落's residual burn zone (user prompt 4, 2026-12-14):
+// the 业火池 painting hugging the road — a wide pool of crimson /
+// golden karmic fire rippling over jagged scorched cracks, low
+// flame tongues licking its surface and embers drifting up. Two
+// split layers of the painting, both mesh-warped so the surface
+// ripples unevenly and the tongues sway from planted roots, over
+// a standing light pool + contact shadow; a low live plume and
+// rising embers stitch the pool's edges into the deck and night.
 function drawLavaPool(g: CanvasRenderingContext2D, x: number, y: number, r: number, now: number, alpha: number) {
   if (alpha <= 0.01) return;
-  const cy = y + 16;
-  const pulse = 1 + Math.sin(now / 300) * 0.03 + Math.sin(now / 97) * 0.012;
-  // heat light pooled on the road around the crust
-  fxGlow(g, x, cy - 2, r * 1.35, "#ea580c", 0.3 * alpha * pulse);
-  g.save();
-  g.globalAlpha = alpha;
-  // the pool body: the handbook's meteor-lava artwork as a whole-frame
-  // overlay (handbook section 4.1), lying flat on the road; the
-  // procedural crust + core below are the loading fallback, and the
-  // cracks / bubbles further down animate on top of either.
-  const lavaDrawn = fxSprite(g, "lava-pool", x, cy, r * 2.15 * pulse, r * 0.8 * pulse, alpha, 0, "lighter");
-  if (!lavaDrawn) {
-    // the scorched crust: two rough dark ellipses, slightly offset,
-    // so the rim reads as broken rock rather than a clean disc
-    g.fillStyle = "#180a06";
-    g.beginPath();
-    g.ellipse(x, cy, r * 1.04, r * 0.37, 0, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = "#241009";
-    g.beginPath();
-    g.ellipse(x - r * 0.08, cy - 1, r * 0.94, r * 0.33, 0.06, 0, Math.PI * 2);
-    g.fill();
-    // the magma core: white-hot heart cooling out to deep red at
-    // the crust line, breathing on a slow cycle
-    g.save();
-    g.translate(x, cy);
-    g.scale(1, 0.36);
-    const core = g.createRadialGradient(0, 0, 1, 0, 0, r * 0.82 * pulse);
-    core.addColorStop(0, "#fef3c7");
-    core.addColorStop(0.3, "#fbbf24");
-    core.addColorStop(0.62, "#f97316");
-    core.addColorStop(0.88, "#dc2626");
-    core.addColorStop(1, "rgba(153,27,27,0)");
-    g.fillStyle = core;
-    g.beginPath();
-    g.arc(0, 0, r * 0.82 * pulse, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-  }
-  // glowing cracks crawling across the crust: jagged two-segment
-  // lines radiating from the core, flickering on their own phases
-  for (let i = 0; i < 7; i++) {
-    const seed = x * 0.31 + i * 9.7;
-    const a = (i / 7) * Math.PI * 2 + fxHash(seed) * 0.7;
-    const flick = 0.55 + 0.45 * Math.abs(Math.sin(now / 210 + i * 1.9));
-    const x1 = x + Math.cos(a) * r * 0.3;
-    const y1 = cy + Math.sin(a) * r * 0.11;
-    const xm = x + Math.cos(a + 0.35) * r * (0.55 + fxHash(seed + 1) * 0.18);
-    const ym = cy + Math.sin(a + 0.35) * r * (0.2 + fxHash(seed + 1) * 0.07);
-    const x2 = x + Math.cos(a) * r * (0.86 + fxHash(seed + 2) * 0.16);
-    const y2 = cy + Math.sin(a) * r * (0.31 + fxHash(seed + 2) * 0.05);
-    g.strokeStyle = `rgba(249,115,22,${0.75 * flick})`;
-    g.lineWidth = 2.6;
-    g.beginPath();
-    g.moveTo(x1, y1);
-    g.lineTo(xm, ym);
-    g.lineTo(x2, y2);
-    g.stroke();
-    g.strokeStyle = `rgba(255,228,181,${0.85 * flick})`;
-    g.lineWidth = 1.1;
-    g.beginPath();
-    g.moveTo(x1, y1);
-    g.lineTo(xm, ym);
-    g.lineTo(x2, y2);
-    g.stroke();
-  }
-  // bubbles swelling and popping ON the surface — squashed flat,
-  // never rising off the pool
-  for (let i = 0; i < 6; i++) {
-    const seed = x * 0.47 + i * 15.3;
-    const ph = (now / (1500 + fxHash(seed) * 900) + fxHash(seed + 4)) % 1;
-    const bx = x + (fxHash(seed + 1) - 0.5) * r * 1.15;
-    const by = cy + (fxHash(seed + 2) - 0.5) * r * 0.34;
-    const br = (1.2 + ph * 3.6) * (0.7 + fxHash(seed + 3) * 0.5);
-    if (ph < 0.82) {
-      g.fillStyle = `rgba(251,191,36,${0.5 * Math.sin((ph / 0.82) * Math.PI)})`;
-      g.beginPath();
-      g.ellipse(bx, by, br, br * 0.5, 0, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = "rgba(255,247,237,0.85)";
-      g.beginPath();
-      g.ellipse(bx - br * 0.25, by - br * 0.16, br * 0.32, br * 0.18, 0, 0, Math.PI * 2);
-      g.fill();
-    } else {
-      // the pop: a thin ring collapsing on the surface
-      const pp = (ph - 0.82) / 0.18;
-      g.strokeStyle = `rgba(253,186,116,${0.7 * (1 - pp)})`;
-      g.lineWidth = 1.2;
-      g.beginPath();
-      g.ellipse(bx, by, br * (0.6 + pp * 0.9), br * (0.6 + pp * 0.9) * 0.5, 0, 0, Math.PI * 2);
-      g.stroke();
-    }
-  }
-  g.restore();
+  const t = now / 1000;
+  const w = r * 2.62;
+  const pulse = 1 + Math.sin(now / 300) * 0.02 + Math.sin(now / 97) * 0.008;
+  fxGroundContact(g, x, y, 1, alpha * 0.8, 9, r / 132, now);
+  fxGlow(g, x, y + 12, r * 1.05, "#8f1d12",
+    0.11 * alpha * pulse * (0.85 + 0.15 * Math.sin(now / 67)));
+  fxLayer(g, "user-pool-surface", x, y + 14, w * pulse, 0.96 * alpha,
+    {
+      ax: 0.5, ay: 0.5, sy: 0.62, feather: "ground", breathe: 0.09,
+      flow: { t, ampX: 6, ampY: 2.4, speed: 3.9, phase: x * 0.13, pin: "center", bulge: 0.045 },
+    });
+  fxLayer(g, "user-pool-tongues", x, y + 30, w,
+    (0.86 + 0.1 * Math.sin(now / 340) + 0.04 * Math.sin(now / 131)) * alpha,
+    {
+      ax: 0.5, ay: 0.943,
+      sy: 0.98 + 0.07 * Math.sin(now / 260) + 0.03 * Math.sin(now / 113),
+      feather: "soft", breathe: 0.12,
+      flow: { t, ampX: 9, ampY: 4, speed: 6.1, phase: x * 0.17 + 1.8, pin: "bottom", bulge: 0.04 },
+    });
+  drawFlamePlume(g, x, y + 18, {
+    width: w * 0.74,
+    height: 52,
+    time: t,
+    seed: x * 0.47,
+    alpha: 0.34 * alpha,
+    count: 62,
+    palette: "crimson",
+    baseSquash: 0.14,
+  });
+  fxGroundLip(g, x, y + 26, w * 0.82, "#fb923c", alpha, now, x * 0.47);
+  fxEmberRise(g, x, y - 6, w * 0.82, 105, now, alpha * 0.9, x * 0.57, 20);
 }
 
-function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: number, r: number, frac: number, now: number) {
+// 月光藤蔓 FRONT layer (user 2026-12-14): drawn after the monster
+// bodies, before their HP bars. Asset only — the luminance-keyed
+// vinecage artwork (vineCageFrontSprite): the same vines as the back
+// wall, but only the strands survive, so they cross IN FRONT of
+// every monster in the zone while the monster stays visible through
+// the clear gaps. No code-drawn wrap vines: the per-monster diagonal
+// blue strands added earlier read as flat blue bars across the body
+// (user screenshot 2026-12-14) and were removed; the cage artwork's
+// own front strands are the only thing covering the monsters.
+function drawVineCageFront(g: CanvasRenderingContext2D, s: BattleState, now: number) {
+  for (const z of s.zones) {
+    if (z.kind !== "vinecage") continue;
+    const frac = z.t / z.dur;
+    const zA = Math.min(1, (1 - frac) * 6 + 0.12) * Math.min(1, frac * 3.5 + 0.08);
+    const zAge = 1 - frac;
+    const zGrow = smooth01(Math.min(1, zAge / 0.16));
+    const squeeze = (1 - 0.05 * (0.5 + 0.5 * Math.sin(now / 230))) * (1 + Math.sin(now / 900) * 0.006);
+    // keyed strand artwork over the monsters, growing from the
+    // ground in step with the back wall
+    const front = vineCageFrontSprite();
+    if (!front) continue;
+    const w = z.r * 2.62 * FX_SCALE;
+    const h = z.r * 3.32 * FX_SCALE;
+    const bottomY = z.y + 30;
+    g.save();
+    g.globalAlpha = Math.min(1, zA * 0.8);
+    g.beginPath();
+    g.rect(z.x - w / 2 - 6, bottomY - h * Math.max(0.03, zGrow), w + 12, h * Math.max(0.03, zGrow) + 3);
+    g.clip();
+    g.translate(z.x, bottomY - h / 2);
+    g.scale(squeeze, 1);
+    g.drawImage(front, -w / 2, -h / 2, w, h);
+    g.restore();
+    // A flyer inside the cage column gets a second, mirrored pass of
+    // the same keyed artwork clipped to the cage's upper band: the
+    // vines visibly reach up and cross IN FRONT of the airborne
+    // body (still the cage asset only, gaps still show the monster),
+    // while ground units below the band keep the single pass and
+    // are never buried under a double layer. The pass grows with
+    // the cage, so strands only cover the flyer once the vines have
+    // actually grown up to it (root starts at armT 0.7s, after the
+    // growth front has passed the flying lane).
+    const flyerInCage = s.monsters.some(
+      (m) => m.fly && m.banishedT <= 0 && Math.abs(m.x - z.x) <= z.r + m.r * 0.4 && m.y < z.y - 40,
+    );
+    if (flyerInCage) {
+      const bandBottom = z.y - 70;
+      const bandTop = bottomY - h * Math.max(0.03, zGrow);
+      if (bandBottom > bandTop) {
+        g.save();
+        g.globalAlpha = Math.min(1, zA * 0.55);
+        g.beginPath();
+        g.rect(z.x - w / 2 - 6, bandTop, w + 12, bandBottom - bandTop);
+        g.clip();
+        g.translate(z.x, bottomY - h / 2);
+        g.scale(-squeeze, 1);
+        g.drawImage(front, -w / 2, -h / 2, w, h);
+        g.restore();
+      }
+    }
+  }
+}
+
+function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: number, r: number, frac: number, now: number, ageSec = 0, star = 1) {
+  void star;
   const colors: Record<string, string> = {
     vine: "rgba(34,140,60,0.4)",
-    vinecage: "rgba(34,140,60,0.4)",
+    // 月光藤蔓 is blue-white only (user 2026-12-14): no green ground
+    // pool under the cage; the green pool stays with 藤蔓束缚.
+    vinecage: "rgba(56,150,220,0.32)",
     trap: "rgba(125,211,252,0.30)",
     mist: "rgba(167,139,250,0.46)",
     arrowrain: "rgba(139,92,246,0.22)",
@@ -5662,10 +6503,17 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     burn: "rgba(234,88,12,0.24)",
     poison: "rgba(101,163,13,0.38)",
   };
-  g.fillStyle = colors[kind] ?? "rgba(255,255,255,0.2)";
-  g.beginPath();
-  g.ellipse(x, y + 16, r, r * 0.36, 0, 0, Math.PI * 2);
-  g.fill();
+  // arrowrain draws its own ground rune array (fxArrowRainGround);
+  // the shared flat ellipse under it is gone (2026-12-15 ground rework)
+  if (kind !== "burn" && kind !== "arrowrain" && kind !== "thorn" && kind !== "firepatch") {
+    g.fillStyle = colors[kind] ?? "rgba(255,255,255,0.2)";
+    g.beginPath();
+    g.ellipse(x, y + 16, r * FX_SCALE, r * FX_SCALE * 0.36, 0, 0, Math.PI * 2);
+    g.fill();
+  }
+  // thorn / firepatch / poison （普通卡区域）由 normalFx 在上游绘制，
+  // 不会走到这里；保留空分支防旧存档区域种类直达时报错。
+  if (kind === "thorn" || kind === "firepatch") return;
   // ---- sprite zones: the selected card artwork itself standing on
   // the road (fade in on cast, fade out as the zone expires). Kinds
   // whose sprite has not decoded yet fall through to the procedural
@@ -5676,24 +6524,30 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
   const zAge = 1 - frac;
   const zGrow = smooth01(Math.min(1, zAge / 0.16));
   if (kind === "vinecage" && fxReady("vinecage")) {
+    // BACK wall of the cage only (user 2026-12-14): this full
+    // artwork is drawn under the monsters and dimmed, and the
+    // luminance-keyed strand layer is
+    // drawn OVER them in drawVineCageFront, so the cage visibly
+    // covers/wraps each monster while the monster shows through
+    // the gaps between the front strands.
     // the cage GROWS bar by bar out of the soil, then keeps CINCHING:
     // a slow squeeze pulse runs the whole hold, vines straining in
     const squeeze = (1 - 0.05 * (0.5 + 0.5 * Math.sin(now / 230))) * (1 + Math.sin(now / 900) * 0.006);
-    if (!fxGrowB(g, "vinecage", x, y + 30, r * 2.62, r * 3.32, zA * 0.97, zGrow, squeeze)) {
-      fxSpriteB(g, "vinecage", x, y + 30, r * 2.62, r * 3.32, zA * 0.97, Math.sin(now / 900) * 0.008);
+    if (!fxGrowB(g, "vinecage", x, y + 30, r * 2.62, r * 3.32, zA * 0.5, zGrow, squeeze)) {
+      fxSpriteB(g, "vinecage", x, y + 30, r * 2.62, r * 3.32, zA * 0.5, Math.sin(now / 900) * 0.008);
     }
-    fxMotes(g, x, y - 30, r * 0.9, now, 0.55 * zA, "#bbf7d0", 10);
+    fxMotes(g, x, y - 30, r * 0.9, now, 0.55 * zA, "#bae6fd", 10);
     // birth beat (first ~0.7 s of the zone): the soil BURSTS as the
     // bars punch out — dirt shards and a ground ring, not a fade-in
     if (zAge < 0.14) {
       fxShards(g, x, y + 24, zAge / 0.14, x * 0.59, "#a16207", 10, r * 0.8, 0.8, 2.6);
-      fxShards(g, x, y + 24, zAge / 0.14, x * 0.59 + 23, "#84cc16", 7, r * 0.6, 0.85, 2.2);
-      fxImpactRing(g, x, y + 26, zAge / 0.14, r * 1.05, "rgba(134,239,172,0.7)", 2.4);
+      fxShards(g, x, y + 24, zAge / 0.14, x * 0.59 + 23, "#7dd3fc", 7, r * 0.6, 0.85, 2.2);
+      fxImpactRing(g, x, y + 26, zAge / 0.14, r * 1.05, "rgba(186,230,253,0.7)", 2.4);
     }
-    // death beat: the cage WITHERS — leaves brown off and fall
+    // death beat: the cage WITHERS — pale shards drift down
     // (negative rise = downward drift) as the hold expires
     if (frac < 0.16) {
-      fxAsh(g, x, y - 10, r * 0.9, "#a3a380", (0.16 - frac) / 0.16, x * 0.66, 10, -34);
+      fxAsh(g, x, y - 10, r * 0.9, "#a8bdd4", (0.16 - frac) / 0.16, x * 0.66, 10, -34);
     }
     return;
   }
@@ -5726,33 +6580,61 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     for (let i = 0; i < 6; i++) {
       const bx = x + Math.sin(now / (2600 - i * 320) + i * 1.9) * r * (0.3 + i * 0.07) * bankSpread + Math.sin(now / 900 + i * 2.2) * r * 0.14 * (1 - mistBirth);
       const by = y + 8 + Math.cos(now / (1900 + i * 260) + i) * 5;
-      const fog = g.createRadialGradient(bx, by, 2, bx, by, r * (0.66 + 0.06 * Math.sin(now / 1500 + i * 2.3)) * bankThin);
+      const fog = g.createRadialGradient(bx, by, 2, bx, by, r * FX_SCALE * (0.66 + 0.06 * Math.sin(now / 1500 + i * 2.3)) * bankThin);
       fog.addColorStop(0, "rgba(167,139,250,0.52)");
       fog.addColorStop(1, "rgba(167,139,250,0)");
       g.fillStyle = fog;
       g.beginPath();
-      g.arc(bx, by, r * 0.72, 0, Math.PI * 2);
+      g.arc(bx, by, r * FX_SCALE * 0.72, 0, Math.PI * 2);
       g.fill();
     }
     // the deep core: darker, denser violet pooled in the middle
-    const core = g.createRadialGradient(x, y + 2, 2, x, y + 2, r * 0.85);
+    const core = g.createRadialGradient(x, y + 2, 2, x, y + 2, r * FX_SCALE * 0.85);
     core.addColorStop(0, `rgba(109,64,196,${0.42 * zA})`);
     core.addColorStop(1, "rgba(109,64,196,0)");
     g.fillStyle = core;
     g.beginPath();
-    g.ellipse(x, y + 2, r * 0.85, r * 0.5, 0, 0, Math.PI * 2);
+    g.ellipse(x, y + 2, r * FX_SCALE * 0.85, r * FX_SCALE * 0.5, 0, 0, Math.PI * 2);
     g.fill();
     // the low heavy bank: a thick layer crawling along the ground
-    const low = g.createRadialGradient(x, y + 18, 2, x, y + 18, r * 1.05);
+    const low = g.createRadialGradient(x, y + 18, 2, x, y + 18, r * FX_SCALE * 1.05);
     low.addColorStop(0, `rgba(196,181,253,${0.4 * zA})`);
     low.addColorStop(1, "rgba(196,181,253,0)");
     g.fillStyle = low;
     g.beginPath();
-    g.ellipse(x + Math.sin(now / 2900) * r * 0.12, y + 18, r * 1.05, r * 0.34, 0, 0, Math.PI * 2);
+    g.ellipse(x + Math.sin(now / 2900) * r * FX_SCALE * 0.12, y + 18, r * FX_SCALE * 1.05, r * FX_SCALE * 0.34, 0, 0, Math.PI * 2);
     g.fill();
     // a second pass of the artwork drifting against the first, so
-    // the mist reads as layered weather, not one picture
-    fxSprite(g, "fog-eyes", x - Math.sin(now / 3400) * r * 0.22, y - 2 + Math.cos(now / 2600) * 3, r * 3.6, r * 1.8, zA * 0.58);
+    // the mist reads as layered weather, not one picture — and the
+    // pass itself now FLOWS (fxFlow drawFlowingWaveSprite,
+    // user-supplied 2026-12-13): the fog bank is sliced into thin
+    // strips whose source scrolls slowly sideways while each strip
+    // rides a gentle sine, so the whole bank rolls and billows
+    // instead of sliding as one stiff picture. Plain blending (no
+    // additive) keeps it smoky violet, and the slow scroll keeps
+    // the painted eyes from ever racing across the zone.
+    const fogUrl = FX_URLS["fog-eyes"];
+    const fogImg = fogUrl ? spriteImage(fogUrl) : null;
+    if (fogImg && imgReady(fogImg)) {
+      drawFlowingWaveSprite(
+        g,
+        fogImg,
+        x - Math.sin(now / 3400) * r * 0.22 - r * 1.8,
+        y - 2 + Math.cos(now / 2600) * 3 - r * 0.9,
+        r * 3.6,
+        r * 1.8,
+        {
+          time: now / 1000,
+          scrollSpeed: 30,
+          slices: 20,
+          amplitude: 4,
+          frequency: 0.5,
+          waveSpeed: 1.6,
+          alpha: zA * 0.58,
+          additive: false,
+        },
+      );
+    }
     // the ghost eyes BLINK: the artwork's height collapses to a slit
     // for a beat every few seconds (abs(sin)^24 is ~1 almost always,
     // with a sharp dip at each cycle's turn)
@@ -5764,36 +6646,16 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     return;
   }
   if (kind === "arrowrain") {
-    // 奥术箭雨： the volley is shot by the ELF from the far LEFT —
-    // every arrow leaves her staff orb and arcs into this zone (see
-    // fxArrowRain). The prompt-regenerated backdrop artwork streams
-    // its painted volley from the LEFT edge down-right — the same
-    // direction as the real shots — so it is back as a faint
-    // additive layer BEHIND the flying arrows (the old sky-rain art,
-    // whose arrows poured out of the sky, stays retired). A violet
-    // light pool and sifting star dust keep the impact area
-    // luminous under the incoming fire.
-    fxGlow(g, x, y - 18, r * 1.55, "#8b5cf6", 0.3 * zA * (0.85 + 0.15 * Math.sin(now / 160)));
-    if (fxReady("arrowrain")) {
-      fxSprite(g, "arrowrain", x - r * 0.3, y - r * 0.5, r * 3.6, r * 2.3, zA * 0.38, 0, "lighter");
-    }
-    // birth beat: the target circle IGNITES — a violet ring races
-    // out and star motes gather before the first arrows arrive
-    if (zAge < 0.12) {
-      fxImpactRing(g, x, y + 16, zAge / 0.12, r * 1.1, "rgba(196,181,253,0.85)", 2.6);
-      fxGather(g, x, y + 4, r * 1.15, "#ddd6fe", zAge / 0.12, x * 0.49, 12, 0.4);
-    }
-    fxArrowRain(g, x, y + 14, r, now, zA);
-    fxMotes(g, x, y - 20, r * 0.95, now, 0.5 * zA, "#ddd6fe", 10);
-    g.save();
-    g.strokeStyle = "rgba(196,181,253,0.55)";
-    g.lineWidth = 1.6;
-    g.setLineDash([6, 7]);
-    g.lineDashOffset = -now / 14;
-    g.beginPath();
-    g.ellipse(x, y + 16, r * 0.96, r * 0.34, 0, 0, Math.PI * 2);
-    g.stroke();
-    g.restore();
+    // 奥术箭雨 (2026-12-14 — user: 删掉贴图那层，只留逐支箭；
+    // 2026-12-15 — user: 只需改地面特效）: the volley above the
+    // road is unchanged — arrows loosed one by one from the elf's
+    // orb, arcing into the zone and sticking where they land
+    // (fxArrowRain, on the exact schedule the engine deals each
+    // arrow's damage). The ground under it is now its own rune
+    // array lying on the road plane (fxArrowRainGround) with
+    // per-landing ripples, cracks and lingering puncture runes,
+    // replacing the shared flat ellipse + star-burst sprite.
+    fxArrowRain(g, x, y, r, now, zA, ageSec);
     return;
   }
   if (kind === "eclipse" && fxReady("eclipse-moon")) {
@@ -5802,29 +6664,29 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     // Birth beat: the black moon DESCENDS into place over the first
     // ~16% of the zone's life, corona flaring as it locks in — it
     // arrives, it does not fade in.
-    const moonDrop = (1 - smooth01(Math.min(1, zAge / 0.16))) * -58;
+    const moonDrop = (1 - smooth01(Math.min(1, zAge / 0.16))) * -58 * FX_SCALE;
     const pulse = 1 + Math.sin(now / 720) * 0.13 + Math.sin(now / 233) * 0.04;
-    fxGlow(g, x, y - 100 + moonDrop, r * 1.5 * pulse, "#7c3aed", 0.36 * zA * (0.8 + 0.2 * Math.sin(now / 720)));
+    fxGlow(g, x, y - 100 * FX_SCALE + moonDrop, r * 1.5 * pulse, "#7c3aed", 0.36 * zA * (0.8 + 0.2 * Math.sin(now / 720)));
     fxSprite(g, "eclipse-circle", x, y + 16, r * 2.9, r * 0.82, zA * 0.9);
     // the black moon itself: the artwork only kept its bright rim
     // (a black disc keys out), so the disc is laid in solid — an
     // eclipsed moon hanging over the zone, rimmed in violet corona
     g.save();
     g.globalAlpha = zA;
-    const mg = g.createRadialGradient(x, y - 96 + moonDrop, r * 0.1, x, y - 96 + moonDrop, r * 0.68 * pulse);
+    const mg = g.createRadialGradient(x, y - 96 * FX_SCALE + moonDrop, r * 0.1 * FX_SCALE, x, y - 96 * FX_SCALE + moonDrop, r * 0.68 * FX_SCALE * pulse);
     mg.addColorStop(0, "rgba(24,12,44,0.98)");
     mg.addColorStop(0.82, "rgba(18,9,36,0.97)");
     mg.addColorStop(0.94, "rgba(88,48,160,0.55)");
     mg.addColorStop(1, "rgba(124,58,237,0)");
     g.fillStyle = mg;
     g.beginPath();
-    g.arc(x, y - 96 + moonDrop, r * 0.68 * pulse, 0, Math.PI * 2);
+    g.arc(x, y - 96 * FX_SCALE + moonDrop, r * 0.68 * FX_SCALE * pulse, 0, Math.PI * 2);
     g.fill();
     g.restore();
-    fxSprite(g, "eclipse-moon", x, y - 100 + moonDrop, r * 2.05 * pulse, r * 0.72 * pulse, zA * 0.97);
+    fxSprite(g, "eclipse-moon", x, y - 100 * FX_SCALE + moonDrop, r * 2.05 * pulse, r * 0.72 * pulse, zA * 0.97);
     if (zAge < 0.16) {
       // star dust streams INTO the descending moon as it forms
-      fxGather(g, x, y - 96 + moonDrop, r * 1.1, "#ddd6fe", zAge / 0.16, x * 0.57, 13, 0.8);
+      fxGather(g, x, y - 96 * FX_SCALE + moonDrop, r * 1.1, "#ddd6fe", zAge / 0.16, x * 0.57, 13, 0.8);
       fxGlow(g, x, y + 14, r * 1.2, "#7c3aed", 0.3 * (zAge / 0.16));
     }
     // star dust sifting down through the moon's shadow, and a slow
@@ -5836,7 +6698,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       const a = now / 2100 + (i * Math.PI * 2) / 8;
       g.globalAlpha = zA * (0.4 + 0.35 * Math.abs(Math.sin(now / 300 + i * 1.4)));
       g.beginPath();
-      g.arc(x + Math.cos(a) * r * 0.8, y - 96 + moonDrop + Math.sin(a) * r * 0.38, 1.9, 0, Math.PI * 2);
+      g.arc(x + Math.cos(a) * r * 0.8 * FX_SCALE, y - 96 * FX_SCALE + moonDrop + Math.sin(a) * r * 0.38 * FX_SCALE, 1.9 * FX_SCALE, 0, Math.PI * 2);
       g.fill();
     }
     g.restore();
@@ -5867,15 +6729,15 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       g.fillStyle = "rgba(190,242,100,0.9)";
       g.globalAlpha = zA * (ph < 0.85 ? 0.85 : 0.85 * (1 - (ph - 0.85) / 0.15));
       g.beginPath();
-      g.ellipse(dx, dy, 2, 2 + ph * 2.6, 0, 0, Math.PI * 2);
+      g.ellipse(dx, dy, 2 * FX_SCALE, (2 + ph * 2.6) * FX_SCALE, 0, 0, Math.PI * 2);
       g.fill();
       if (ph > 0.85) {
         const sp = (ph - 0.85) / 0.15;
         g.strokeStyle = "rgba(217,249,157,0.8)";
         g.globalAlpha = zA * (1 - sp) * 0.7;
-        g.lineWidth = 1.2;
+        g.lineWidth = 1.2 * FX_SCALE;
         g.beginPath();
-        g.ellipse(dx, y + 16, sp * 10, sp * 3.4, 0, 0, Math.PI * 2);
+        g.ellipse(dx, y + 16, sp * 10 * FX_SCALE, sp * 3.4 * FX_SCALE, 0, 0, Math.PI * 2);
         g.stroke();
       }
     }
@@ -5885,41 +6747,48 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       const bx = x + (fxHash(seed + 1) - 0.5) * r * 1.6;
       g.strokeStyle = "rgba(217,249,157,0.75)";
       g.globalAlpha = zA * Math.sin(ph * Math.PI) * 0.8;
-      g.lineWidth = 1.1;
+      g.lineWidth = 1.1 * FX_SCALE;
       g.beginPath();
-      g.arc(bx, y + 14 - ph * 5, 1.2 + Math.sin(ph * Math.PI) * 3.2, 0, Math.PI * 2);
+      g.arc(bx, y + 14 - ph * 5 * FX_SCALE, (1.2 + Math.sin(ph * Math.PI) * 3.2) * FX_SCALE, 0, Math.PI * 2);
       g.stroke();
     }
     g.restore();
     return;
   }
   if (kind === "burn") {
-    // after the meteor lands the ground shows ONLY lava (user
-    // rule): a molten pool lying flat on the road — no explosion
-    // artwork, no flame tongues, no rising embers.
-    // Birth beat: the pool SPREADS from the impact point over the
-    // first ~12% of its life instead of appearing at full size.
-    const lavaSpread = 0.3 + 0.7 * smooth01(Math.min(1, zAge / 0.12));
+    // after the meteor lands the ground shows only the 业火池
+    // pool (user prompt 4): the karmic-fire pool painting hugging
+    // the road, low tongues and embers over scorched cracks.
+    // Birth beat: the pool spreads under the settling vortex and
+    // reaches full size as the vortex dies (~0.9 s), so the
+    // ground hands over from vortex to pool without a pop.
+    const lavaSpread = 0.34 + 0.66 * smooth01(Math.min(1, ageSec / 0.9));
     drawLavaPool(g, x, y, r * lavaSpread, now, zA);
     return;
   }
-  if (kind === "vine" || kind === "vinecage") {
-    // 月光藤蔓 / 藤蔓束缚, as the card faces show them: THICK vines
-    // with leaf pairs writhe out of a root mat, moon crescents glint
-    // in the tangle, and root arcs stitch the ground at the rim.
-    g.strokeStyle = "rgba(21,101,52,0.8)";
-    g.lineWidth = 3;
+  if (kind === "vinecage") {
+    // Sprite not decoded yet: draw nothing but the ground pool
+    // above. 月光藤蔓 is the cage artwork's front/back layers only
+    // (user 2026-12-14) — no code-drawn blue vines standing in for
+    // it, not even as a loading fallback.
+    return;
+  }
+  if (kind === "vine") {
+    // Procedural fallback (sprite not decoded yet), 藤蔓束缚 only.
+    const cage = false;
+    g.strokeStyle = cage ? "rgba(56,130,200,0.8)" : "rgba(21,101,52,0.8)";
+    g.lineWidth = (3) * FX_SCALE;
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.5;
       g.beginPath();
-      g.ellipse(x, y + 18, r * (0.55 + (i % 2) * 0.2), r * 0.2, 0, a, a + Math.PI * 0.9);
+      g.ellipse(x, y + 18, r * FX_SCALE * (0.55 + (i % 2) * 0.2), r * FX_SCALE * 0.2, 0, a, a + Math.PI * 0.9);
       g.stroke();
     }
     for (let i = 0; i < 6; i++) {
       const vx = x - r * 0.85 + (i * r * 1.7) / 5 + Math.sin(now / 300 + i) * 3;
       const hgt = 24 + (i % 3) * 10;
-      g.strokeStyle = i % 2 ? "#22c55e" : "#15803d";
-      g.lineWidth = 4.2 - (i % 3) * 0.7;
+      g.strokeStyle = cage ? (i % 2 ? "#7dd3fc" : "#38bdf8") : i % 2 ? "#22c55e" : "#15803d";
+      g.lineWidth = (4.2 - (i % 3) * 0.7) * FX_SCALE;
       g.beginPath();
       g.moveTo(vx, y + 26);
       g.quadraticCurveTo(vx + 9, y + 4, vx - 5, y + 22 - hgt);
@@ -5928,69 +6797,19 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       g.save();
       g.translate(vx - 5, y + 22 - hgt);
       g.rotate(-0.6 + Math.sin(now / 300 + i) * 0.15);
-      g.fillStyle = "rgba(134,239,172,0.9)";
+      g.fillStyle = cage ? "rgba(186,230,253,0.9)" : "rgba(134,239,172,0.9)";
       g.beginPath();
-      g.ellipse(0, 0, 6.4, 2.9, 0, 0, Math.PI * 2);
+      g.ellipse(0, 0, 6.4 * FX_SCALE, 2.9 * FX_SCALE, 0, 0, Math.PI * 2);
       g.fill();
       g.rotate(1.25);
       g.beginPath();
-      g.ellipse(0, 0, 5, 2.3, 0, 0, Math.PI * 2);
+      g.ellipse(0, 0, 5 * FX_SCALE, 2.3 * FX_SCALE, 0, 0, Math.PI * 2);
       g.fill();
       g.restore();
     }
-    g.fillStyle = "rgba(220,252,231,0.85)";
+    g.fillStyle = cage ? "rgba(224,242,254,0.85)" : "rgba(220,252,231,0.85)";
     drawCrescent(g, x - r * 0.4, y - 16, 3.8, 0.5);
     drawCrescent(g, x + r * 0.45, y - 24, 3, 0.9);
-    // 月光藤蔓 B — the 藤蔓牢笼 (skill card only; the normal 藤蔓束缚
-    // zone stays a plain tangle): thick vine BARS rise around the
-    // zone's rim and bend inward to a top knot, with two vine hoops
-    // laced around them, so the zone reads as a living cage holding
-    // everything inside.
-    if (kind === "vinecage") {
-    const cageH = r * 0.62;
-    g.strokeStyle = "rgba(20,83,45,0.9)";
-    for (let i = 0; i < 6; i++) {
-      const f = i / 5;
-      const bx = x - r * 0.82 + f * r * 1.64;
-      const topX = x + (bx - x) * 0.35;
-      g.lineWidth = 5 - Math.abs(f - 0.5) * 2;
-      g.beginPath();
-      g.moveTo(bx, y + 26);
-      g.quadraticCurveTo(bx + Math.sin(now / 400 + i * 1.8) * 2.5, y - cageH * 0.4, topX, y - cageH);
-      g.stroke();
-      g.strokeStyle = "rgba(74,222,128,0.5)";
-      g.lineWidth = 1.6;
-      g.beginPath();
-      g.moveTo(bx - 1.5, y + 26);
-      g.quadraticCurveTo(bx - 1.5 + Math.sin(now / 400 + i * 1.8) * 2.5, y - cageH * 0.4, topX - 1, y - cageH);
-      g.stroke();
-      g.strokeStyle = "rgba(20,83,45,0.9)";
-    }
-    // the two hoops laced around the bars
-    for (const [hf, wf] of [
-      [0.45, 0.78],
-      [0.8, 0.52],
-    ] as Array<[number, number]>) {
-      g.strokeStyle = "rgba(22,101,52,0.85)";
-      g.lineWidth = 3.4;
-      g.beginPath();
-      g.ellipse(x, y + 24 - cageH * hf, r * wf, r * wf * 0.24, 0, 0, Math.PI * 2);
-      g.stroke();
-    }
-    // the top knot where the bars meet, with a leaf tuft
-    g.fillStyle = "#14532d";
-    g.beginPath();
-    g.arc(x, y - cageH, 5.5, 0, Math.PI * 2);
-    g.fill();
-    g.save();
-    g.translate(x, y - cageH - 4);
-    g.rotate(Math.sin(now / 350) * 0.15 - 0.5);
-    g.fillStyle = "rgba(134,239,172,0.9)";
-    g.beginPath();
-    g.ellipse(0, 0, 7, 3, 0, 0, Math.PI * 2);
-    g.fill();
-    g.restore();
-    }
   }
   if (kind === "mist") {
     // 迷雾领域 B, as its selected form shows it: thick PURPLE fog
@@ -6001,28 +6820,28 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     for (let i = 0; i < 6; i++) {
       const bx = x + Math.sin(now / 2400 + i * 1.9) * r * 0.4;
       const by = y + 10 + Math.cos(now / 3100 + i * 2.6) * 6;
-      const fog = g.createRadialGradient(bx, by, 2, bx, by, r * 0.68);
+      const fog = g.createRadialGradient(bx, by, 2, bx, by, r * FX_SCALE * 0.68);
       fog.addColorStop(0, "rgba(196,181,253,0.5)");
       fog.addColorStop(1, "rgba(196,181,253,0)");
       g.fillStyle = fog;
       g.beginPath();
-      g.ellipse(bx, by, r * 0.68, r * 0.3, 0, 0, Math.PI * 2);
+      g.ellipse(bx, by, r * FX_SCALE * 0.68, r * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
       g.fill();
     }
-    const core = g.createRadialGradient(x, y + 4, 2, x, y + 4, r * 0.85);
+    const core = g.createRadialGradient(x, y + 4, 2, x, y + 4, r * FX_SCALE * 0.85);
     core.addColorStop(0, "rgba(139,92,246,0.4)");
     core.addColorStop(1, "rgba(139,92,246,0)");
     g.fillStyle = core;
     g.beginPath();
-    g.ellipse(x, y + 4, r * 0.85, r * 0.48, 0, 0, Math.PI * 2);
+    g.ellipse(x, y + 4, r * FX_SCALE * 0.85, r * FX_SCALE * 0.48, 0, 0, Math.PI * 2);
     g.fill();
     g.strokeStyle = "rgba(221,214,254,0.5)";
-    g.lineWidth = 2.4;
+    g.lineWidth = (2.4) * FX_SCALE;
     for (let i = 0; i < 2; i++) {
       const a0 = now / 1900 + (i * Math.PI * 2) / 3;
       const rr = 0.45 + i * 0.25;
       g.beginPath();
-      g.ellipse(x, y + 14, r * rr, r * 0.36 * rr, 0, a0, a0 + Math.PI * 1.2);
+      g.ellipse(x, y + 14, r * FX_SCALE * rr, r * FX_SCALE * 0.36 * rr, 0, a0, a0 + Math.PI * 1.2);
       g.stroke();
     }
     // spectre wisps: translucent ghost silhouettes drifting slowly
@@ -6031,7 +6850,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       const wy = y - 12 - i * 13 + Math.sin(now / 1400 + i * 3.1) * 3;
       g.fillStyle = "rgba(237,233,254,0.26)";
       g.beginPath();
-      g.arc(wx, wy, 8, Math.PI, 0);
+      g.arc(wx, wy, 8 * FX_SCALE, Math.PI, 0);
       g.lineTo(wx + 8, wy + 10);
       for (let wv = 0; wv < 4; wv++) {
         g.quadraticCurveTo(wx + 6 - wv * 4, wy + 13 + (wv % 2) * 2.5, wx + 4 - wv * 4, wy + 10);
@@ -6054,12 +6873,12 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
         eg.addColorStop(1, "rgba(139,92,246,0)");
         g.fillStyle = eg;
         g.beginPath();
-        g.ellipse(eyeX, ey, 4.6, 3.4 * blink, 0, 0, Math.PI * 2);
+        g.ellipse(eyeX, ey, 4.6 * FX_SCALE, 3.4 * FX_SCALE * blink, 0, 0, Math.PI * 2);
         g.fill();
         if (blink > 0.5) {
           g.fillStyle = "rgba(46,16,101,0.9)";
           g.beginPath();
-          g.arc(eyeX, ey, 1.4, 0, Math.PI * 2);
+          g.arc(eyeX, ey, 1.4 * FX_SCALE, 0, Math.PI * 2);
           g.fill();
         }
       }
@@ -6067,7 +6886,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     // the dark heart of the fog
     g.fillStyle = "rgba(76,29,149,0.35)";
     g.beginPath();
-    g.ellipse(x, y + 14, r * 0.16, r * 0.06, 0, 0, Math.PI * 2);
+    g.ellipse(x, y + 14, r * FX_SCALE * 0.16, r * FX_SCALE * 0.06, 0, 0, Math.PI * 2);
     g.fill();
   }
   if (kind === "trap") {
@@ -6077,7 +6896,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     // crystals waiting to snap shut.
     // hexagonal plate (squashed by the ground perspective)
     g.strokeStyle = "rgba(224,242,254,0.9)";
-    g.lineWidth = 2.2;
+    g.lineWidth = (2.2) * FX_SCALE;
     g.beginPath();
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
@@ -6089,7 +6908,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     g.closePath();
     g.stroke();
     g.strokeStyle = "rgba(125,211,252,0.55)";
-    g.lineWidth = 1.2;
+    g.lineWidth = (1.2) * FX_SCALE;
     g.beginPath();
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
@@ -6122,7 +6941,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     }
     // snowflake seal: six branches with side barbs, slowly turning
     g.strokeStyle = "rgba(255,255,255,0.85)";
-    g.lineWidth = 1.6;
+    g.lineWidth = (1.6) * FX_SCALE;
     for (let i = 0; i < 6; i++) {
       const a = (i * Math.PI) / 3 + now / 2400;
       const ex = x + Math.cos(a) * r * 0.42;
@@ -6147,14 +6966,14 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     // drifts and twinkles through the whole domain.
     g.strokeStyle = "rgba(196,181,253,0.8)";
     g.setLineDash([8, 7]);
-    g.lineWidth = 2;
+    g.lineWidth = (2) * FX_SCALE;
     g.beginPath();
-    g.ellipse(x, y + 16, r * 0.92, r * 0.33, 0, now / 900, now / 900 + Math.PI * 2);
+    g.ellipse(x, y + 16, r * FX_SCALE * 0.92, r * FX_SCALE * 0.33, 0, now / 900, now / 900 + Math.PI * 2);
     g.stroke();
     g.setLineDash([]);
     // inscribed star polygon in the ground circle
     g.strokeStyle = "rgba(167,139,250,0.6)";
-    g.lineWidth = 1.4;
+    g.lineWidth = (1.4) * FX_SCALE;
     g.beginPath();
     for (let i = 0; i <= 5; i++) {
       const a = -Math.PI / 2 + (i * 4 * Math.PI) / 5;
@@ -6166,7 +6985,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     g.stroke();
     // dark tendrils at the rim
     g.strokeStyle = "rgba(88,28,135,0.7)";
-    g.lineWidth = 2.4;
+    g.lineWidth = (2.4) * FX_SCALE;
     for (let i = 0; i < 5; i++) {
       const vx = x - r + (i * r * 2) / 4 + Math.sin(now / 300 + i) * 3;
       g.beginPath();
@@ -6185,7 +7004,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     g.fill();
     // corona rays flickering around the disc
     g.strokeStyle = "rgba(196,181,253,0.65)";
-    g.lineWidth = 1.6;
+    g.lineWidth = (1.6) * FX_SCALE;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2 + now / 1800;
       const r0 = er * 1.12;
@@ -6200,7 +7019,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     g.arc(x, ey, er, 0, Math.PI * 2);
     g.fill();
     g.strokeStyle = "rgba(237,233,254,0.95)";
-    g.lineWidth = 2;
+    g.lineWidth = (2) * FX_SCALE;
     g.beginPath();
     g.arc(x, ey, er, -2.4, -0.7);
     g.stroke();
@@ -6210,7 +7029,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       const sx = x + Math.sin(i * 12.9898 + 2) * er * 1.9;
       const sy = ey + Math.cos(i * 7.7) * er * 1.2;
       g.beginPath();
-      g.arc(sx, sy, 1.4, 0, Math.PI * 2);
+      g.arc(sx, sy, 1.4 * FX_SCALE, 0, Math.PI * 2);
       g.fill();
     }
     // B-form stardust: fine violet-white dust drifting down through
@@ -6235,7 +7054,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
         g.fill();
       } else {
         g.beginPath();
-        g.arc(sx, sy, 1 + (i % 3) * 0.4, 0, Math.PI * 2);
+        g.arc(sx, sy, (1 + (i % 3) * 0.4) * FX_SCALE, 0, Math.PI * 2);
         g.fill();
       }
     }
@@ -6248,22 +7067,22 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     for (let i = 0; i < 4; i++) {
       const bx = x + Math.sin(now / 2600 + i * 2.1) * r * 0.35;
       const by = y + 2 + Math.cos(now / 3300 + i * 1.7) * 4;
-      const cloud = g.createRadialGradient(bx, by, 2, bx, by, r * 0.5);
+      const cloud = g.createRadialGradient(bx, by, 2, bx, by, r * FX_SCALE * 0.5);
       cloud.addColorStop(0, i % 2 ? "rgba(250,204,21,0.26)" : "rgba(163,230,53,0.34)");
       cloud.addColorStop(1, "rgba(132,204,22,0)");
       g.fillStyle = cloud;
       g.beginPath();
-      g.ellipse(bx, by, r * 0.5, r * 0.3, 0, 0, Math.PI * 2);
+      g.ellipse(bx, by, r * FX_SCALE * 0.5, r * FX_SCALE * 0.3, 0, 0, Math.PI * 2);
       g.fill();
     }
     // the puddle of poison liquid spreading on the ground
     g.fillStyle = "rgba(132,204,22,0.32)";
     g.beginPath();
-    g.ellipse(x, y + 20, r * 0.72, r * 0.17, 0, 0, Math.PI * 2);
+    g.ellipse(x, y + 20, r * FX_SCALE * 0.72, r * FX_SCALE * 0.17, 0, 0, Math.PI * 2);
     g.fill();
     g.fillStyle = "rgba(217,249,157,0.5)";
     g.beginPath();
-    g.ellipse(x - r * 0.2, y + 18, r * 0.3, r * 0.06, 0, 0, Math.PI * 2);
+    g.ellipse(x - r * FX_SCALE * 0.2, y + 18, r * FX_SCALE * 0.3, r * FX_SCALE * 0.06, 0, 0, Math.PI * 2);
     g.fill();
     // drips: thick droplets stretch off the cloud's underside, fall,
     // and splash into the puddle
@@ -6274,13 +7093,13 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       const stretch = cycle < 0.4 ? 2 + cycle * 9 : 5 - (cycle - 0.4) * 4;
       g.fillStyle = "rgba(190,242,100,0.85)";
       g.beginPath();
-      g.ellipse(dx2, dy2, 2.1, Math.max(1.6, stretch), 0, 0, Math.PI * 2);
+      g.ellipse(dx2, dy2, 2.1 * FX_SCALE, Math.max(1.6, stretch) * FX_SCALE, 0, 0, Math.PI * 2);
       g.fill();
       if (cycle > 0.85) {
         g.strokeStyle = "rgba(217,249,157,0.7)";
-        g.lineWidth = 1.1;
+        g.lineWidth = (1.1) * FX_SCALE;
         g.beginPath();
-        g.ellipse(dx2, y + 20, 3 + (cycle - 0.85) * 26, (3 + (cycle - 0.85) * 26) * 0.35, 0, 0, Math.PI * 2);
+        g.ellipse(dx2, y + 20, (3 + (cycle - 0.85) * 26) * FX_SCALE, (3 + (cycle - 0.85) * 26) * FX_SCALE * 0.35, 0, 0, Math.PI * 2);
         g.stroke();
       }
     }
@@ -6288,8 +7107,8 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     const skullY = y - 6 + Math.sin(now / 1800) * 1.5;
     g.fillStyle = "rgba(38,66,10,0.5)";
     g.beginPath();
-    g.arc(x - 8, skullY, 4.4, 0, Math.PI * 2);
-    g.arc(x + 8, skullY, 4.4, 0, Math.PI * 2);
+    g.arc(x - 8 * FX_SCALE, skullY, 4.4 * FX_SCALE, 0, Math.PI * 2);
+    g.arc(x + 8 * FX_SCALE, skullY, 4.4 * FX_SCALE, 0, Math.PI * 2);
     g.fill();
     g.beginPath();
     g.moveTo(x, skullY + 4);
@@ -6298,7 +7117,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
     g.closePath();
     g.fill();
     g.strokeStyle = "rgba(38,66,10,0.45)";
-    g.lineWidth = 1.4;
+    g.lineWidth = (1.4) * FX_SCALE;
     for (let i = -1; i <= 1; i++) {
       g.beginPath();
       g.moveTo(x + i * 4, skullY + 12);
@@ -6311,7 +7130,7 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
       const by = y + 22 - ((now / 26 + i * 17) % 32);
       g.fillStyle = "rgba(163,230,53,0.3)";
       g.strokeStyle = "rgba(190,242,100,0.8)";
-      g.lineWidth = 1.2;
+      g.lineWidth = (1.2) * FX_SCALE;
       g.beginPath();
       g.arc(bx, by, 2.5 + (i % 3), 0, Math.PI * 2);
       g.fill();
@@ -6328,14 +7147,8 @@ function drawZone(g: CanvasRenderingContext2D, kind: string, x: number, y: numbe
 // (0, 0) and scales it; `r` is the display radius. The sprite is fitted
 // inside a box around the centre, keeping its aspect ratio.
 export function drawMonsterPortrait(g: CanvasRenderingContext2D, type: string, r: number) {
-  const url = SPRITE_URLS[type];
-  if (!url) return;
-  const img = spriteImage(url);
-  if (!imgReady(img)) return;
-  const scale = Math.min((r * 2.4) / img.naturalHeight, (r * 2.7) / img.naturalWidth);
-  const w = img.naturalWidth * scale;
-  const h = img.naturalHeight * scale;
-  g.drawImage(img, -w / 2, -h / 2, w, h);
+  // B 卡通夸张风图鉴立绘：与战斗同一套卡通怪物。
+  drawCartoonMonsterPortrait(g, type, r * 2.6, performance.now());
 }
 
 // ---------- Elf casting blend (masked, ghost-free) ----------
@@ -6460,60 +7273,51 @@ function getElfBlendCanvas(slot: "a" | "b", w: number, h: number): HTMLCanvasEle
   return c;
 }
 
-// The left tower + the elf's standing ground (user correction,
-// 2026-12-13: NO self-invented differences from the reference image
-// — the earlier elevated terrace, its code-drawn pier base and the
-// whole raised-deck layout are GONE). Exactly as the user described
-// the reference tower and confirmed ("按你描述的做"):
-// - the tower hugs the far-left edge with only PART of its body on
-//   screen — the left third is cut off by the screen edge;
-// - grey stone-brick body, battlements across the top with a small
-//   pointed spire turret in the middle, a silver crescent crest on
-//   the body above an arched door, pale-blue wall torches on both
-//   sides of the door;
-// - the doorway is BIG (user, 2026-12-13 late: the old door was too
-//   small — the elf and her future pet must be able to WALK OUT of
-//   it). The artwork itself carries only an enlarged EMPTY pointed
-//   arch (dark interior, no door leaf baked in); the door leaves
-//   are drawn in code below (drawTowerDoor) so they can swing open
-//   and closed, ready for the walk-out entrance;
-// - its foot sits flat ON the cobblestone road — no pier, no
-//   steps, no raised platform;
-// - the elf stands ON THE SAME ROAD as the monsters, on their own
-//   foot line, just right of the tower;
-// - the pet moon-rune circle lies flat on the road BESIDE her
-//   (between the tower foot and her boots) — not in front of her,
-//   not on any deck.
-// The tower artwork (TOWER_TALL_URL) was generated to that exact
-// description on pitch black and border flood-fill keyed to
-// transparency: in game it is a transparent sprite over the stage
-// background. Display height ≈ 325 (base 347 → spire tip ≈ y 22);
-// TOWER_X0 pushes the left ~27% of the body off-screen — enough
-// that the tower reads as cut by the screen edge, while the door's
-// left torch (artwork frac ≈ 0.346 → screen x ≈ 11) stays visible.
-// The enlarged empty doorway was cut into that artwork in post
-// (arch opening 168–384 × 745–1294 of the 564×1299 sprite, stone
-// arch frame redrawn around it, torches shifted outward to flank
-// the wider arch) — everything else is the approved tower, pixel
-// for pixel.
+// The left tower + the elf's standing ground. The tower artwork
+// (TOWER_TALL_URL) is the approved tall moonstone tower — grey
+// stone brick, battlements with a pointed spire, silver crescent
+// crest, pale-blue wall torches — standing at the far-left edge
+// with part of its body cut off by the screen, its foot flat ON
+// the cobblestone road: no pier, no steps, no raised deck. The
+// elf stands on the same road just right of the tower, and the
+// pet moon-rune circle lies flat beside her.
+//
+// The door (user, 2026-12-14, gatehouse rebuilt the same day
+// after the first version read as a box stuck onto the tower):
+// it must FACE THE BATTLEFIELD so the elf and her pet can walk
+// out of it toward the monsters, yet the player must still SEE
+// the door — so the gate is a shallow gabled portal grown out
+// of the tower's RIGHT flank, not a separate gatehouse block:
+// its wall plane turns between the battlefield (right) and the
+// player, the gable slopes die into the tower wall, the side
+// face turns the corner toward the battlefield, and the brick
+// courses run at the tower's own scale from the same base line.
+// The doorway is 134 tall (the elf is 124) and 62 wide along
+// its plane, wide enough for elf + pet side by side. The
+// artwork's old front-facing arch is sealed over with code-drawn
+// stonework (drawSealedFrontArch) so no second door reads on the
+// tower front; the gatehouse, its stone arch frame and both door
+// leaves are drawn in code (drawTowerGate / drawDoorLeaf) — the
+// leaves are independent, swing outward toward the battlefield,
+// and are driven by battle-elapsed time (one open/close cycle at
+// battle start) or pinned by s.doorOverride for the future
+// walk-out entrance (engine TOWER_DOOR_MOUTH → TOWER_DOOR_EXIT).
 const TOWER_W = 141;
 const TOWER_X0 = -38;
 
-// ---- The big door: leaves drawn in code over the empty arch ----
-// Opening on screen ≈ 54 wide × 137 tall — taller than the 124px
-// elf, wide enough for her and a pet to walk out side by side
-// later. The leaves are hinged at the two jambs and swing INWARD
-// (perspective squeeze + darkening as they turn into the shadowed
-// interior). One full open/close cycle plays at battle start,
-// driven by battle-elapsed time so pause / speed apply: shut until
-// 0.6s, swinging open to 2.0s, held open to 3.4s, closed by 4.8s.
-// The future walk-out entrance only needs to drive the same
-// open amount (or hold it at 1 while someone crosses).
-const DOOR_FX_L = 168 / 564;
-const DOOR_FX_R = 384 / 564;
-const DOOR_FY_APEX = 745 / 1299;
-const DOOR_FY_SPRING = 1005 / 1299;
-const DOOR_FY_BOT = 1294 / 1299;
+// Portal geometry, in world px. The gate wall plane runs along
+// GATE_U (right and slightly down as it turns toward the
+// battlefield/viewer); verticals stay vertical. Door jambs:
+// left (47, 338), right (97, 345); apex (72, 207).
+const GATE_U = { x: 0.8, y: 0.11 };
+// Screen direction of the door's outward normal (toward the
+// battlefield and the viewer): leaves swing along it, light
+// spills along it, the threshold extends along it.
+const GATE_N = { x: 0.44, y: 0.3 };
+const DOOR_L = { x: 47, y: 338 };
+const DOOR_W = 62;
+const DOOR_H = 134;
+const DOOR_SPRING_H = 98;
 
 function doorOpenAmount(elapsed: number): number {
   if (elapsed < 0.6) return 0;
@@ -6522,7 +7326,6 @@ function doorOpenAmount(elapsed: number): number {
   if (elapsed < 4.8) return 1 - smooth01((elapsed - 3.4) / 1.4);
   return 0;
 }
-
 // One door leaf in local space: hinge at (0, 0), leaf extends to
 // (lw, dh). Rebuilt to the highest spec (2026-12-13, user: "门做得
 // 很烂"): real plank construction — each board carries its own tone,
@@ -6538,10 +7341,10 @@ function doorOpenAmount(elapsed: number): number {
 function drawDoorLeaf(g: CanvasRenderingContext2D, lw: number, dh: number, shade: number, seed: number, sway: number) {
   // ---- timber body: vertical aged-oak gradient + foot wear ----
   const wood = g.createLinearGradient(0, 0, 0, dh);
-  wood.addColorStop(0, "#86613c");
-  wood.addColorStop(0.45, "#715231");
-  wood.addColorStop(0.8, "#5d4227");
-  wood.addColorStop(1, "#4a331e");
+  wood.addColorStop(0, "#71604c");
+  wood.addColorStop(0.45, "#5f4f3d");
+  wood.addColorStop(0.8, "#4c3e30");
+  wood.addColorStop(1, "#3d3126");
   g.fillStyle = wood;
   g.fillRect(0, 0, lw, dh);
   // Planks: three boards, each with its own tone shift so the leaf
@@ -6612,7 +7415,7 @@ function drawDoorLeaf(g: CanvasRenderingContext2D, lw: number, dh: number, shade
   g.fillRect(0, 0, lw, 1.6);
 
   // ---- forged ironwork: three bands + hinge straps + rivets ----
-  const bandH = Math.max(5.5, dh * 0.052);
+  const bandH = Math.max(4.6, dh * 0.04);
   for (const bf of [0.16, 0.5, 0.84]) {
     const by = dh * bf - bandH / 2;
     const iron = g.createLinearGradient(0, by, 0, by + bandH);
@@ -6684,88 +7487,656 @@ function drawDoorLeaf(g: CanvasRenderingContext2D, lw: number, dh: number, shade
   g.arc(0, 4.6, 4.3, Math.PI * 1.15, Math.PI * 1.55);
   g.stroke();
   g.restore();
-  // Swing shade: the leaf darkens as it turns into the interior,
-  // deepest at the free edge (a horizontal falloff, not a flat wash)
+  // Keyhole under the ring: a small iron escutcheon slot the
+  // player can read at a glance.
+  g.fillStyle = "#0a0c10";
+  g.beginPath();
+  g.arc(hx, hy + 7, 1.5, 0, Math.PI * 2);
+  g.fill();
+  g.fillRect(hx - 0.8, hy + 7, 1.6, 3.6);
+  g.fillStyle = "rgba(196,220,244,0.35)";
+  g.fillRect(hx - 0.8, hy + 7, 0.6, 3.6);
+  // Iron shoe along the foot: the leaf's bottom edge is armoured
+  // where boots and paws kick it, with its own rivet row.
+  const shoeH = Math.max(4.5, dh * 0.04);
+  const shoe = g.createLinearGradient(0, dh - shoeH, 0, dh);
+  shoe.addColorStop(0, "#2c3138");
+  shoe.addColorStop(1, "#07090c");
+  g.fillStyle = shoe;
+  g.fillRect(0, dh - shoeH, lw, shoeH);
+  g.fillStyle = "rgba(190,215,240,0.22)";
+  g.fillRect(0, dh - shoeH, lw, 0.8);
+  for (const rx of [0.18, 0.5, 0.82]) {
+    g.fillStyle = "#05070a";
+    g.beginPath();
+    g.arc(lw * rx, dh - shoeH / 2 + 0.4, 1.3, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = "rgba(215,232,248,0.6)";
+    g.beginPath();
+    g.arc(lw * rx - 0.4, dh - shoeH / 2 - 0.2, 0.55, 0, Math.PI * 2);
+    g.fill();
+  }
+  // Moonlight wash: a cold veil over the timber so the door
+  // sits in the same blue night light as the stone around it.
+  g.fillStyle = "rgba(110,150,205,0.09)";
+  g.fillRect(0, 0, lw, dh);
+  // Swing shading: positive shade darkens the leaf as it turns
+  // away from the light, deepest at the free edge; negative shade
+  // is the opposite — the outward-swinging leaf catches cold
+  // moonlight on its face, brightest at the free edge.
   if (shade > 0) {
     const sh = g.createLinearGradient(0, 0, lw, 0);
     sh.addColorStop(0, `rgba(2,4,10,${shade * 0.35})`);
     sh.addColorStop(1, `rgba(2,4,10,${shade})`);
     g.fillStyle = sh;
     g.fillRect(0, 0, lw, dh);
+  } else if (shade < 0) {
+    const li = g.createLinearGradient(0, 0, lw, 0);
+    li.addColorStop(0, `rgba(165,205,255,${-shade * 0.1})`);
+    li.addColorStop(1, `rgba(190,222,255,${-shade * 0.34})`);
+    g.fillStyle = li;
+    g.fillRect(0, 0, lw, dh);
   }
 }
 
-function drawTowerDoor(g: CanvasRenderingContext2D, s: BattleState, top: number, th: number, now: number) {
-  const x0 = TOWER_X0 + DOOR_FX_L * TOWER_W;
-  const x1 = TOWER_X0 + DOOR_FX_R * TOWER_W;
-  const cx = (x0 + x1) / 2;
-  const topY = top + DOOR_FY_APEX * th;
-  const springY = top + DOOR_FY_SPRING * th;
-  const botY = top + DOOR_FY_BOT * th;
-  const dh = botY - topY;
-  const lw = (x1 - x0) / 2;
-  // The walk-out hook: a pinned doorOverride (future elf/pet
-  // entrance) wins over the battle-start open/close cycle.
+// ---- Stonework painter shared by the sealed front arch and the
+// gatehouse wall: painted blue-grey bricks to match the tower
+// artwork — per-brick tone, bevel light on top, shade below,
+// speckle, the odd mossy or warm brick. Draws in the caller's
+// current transform over the rect (0, 0, w, h), y downward.
+function paintStoneBricks(
+  g: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  rowH: number,
+  brickL: number,
+  seed: number,
+  bright: number,
+) {
+  g.fillStyle = "#272e35";
+  g.fillRect(0, 0, w, h);
+  const rows = Math.ceil(h / rowH);
+  for (let r = 0; r < rows; r++) {
+    const y = r * rowH;
+    const off = (r % 2) * brickL * 0.5 + fxHash(seed + r * 3.7) * 4;
+    for (let x = -off; x < w; x += brickL) {
+      const t = fxHash(seed * 1.3 + r * 17.1 + x * 0.37);
+      const t2 = fxHash(seed * 2.9 + r * 7.3 + x * 0.53);
+      // Base blue-grey, shifted per brick: some cooler, some
+      // warmer, a few moss-tinted near the foot.
+      const moss = y > h * 0.72 && t2 > 0.78;
+      const warm = t2 < 0.14;
+      const l = (0.82 + t * 0.36) * bright;
+      const base: [number, number, number] = moss
+        ? [86, 104, 92]
+        : warm
+          ? [112, 104, 94]
+          : [100, 112, 122];
+      const top = `rgb(${Math.round(base[0] * l * 1.22)},${Math.round(base[1] * l * 1.22)},${Math.round(base[2] * l * 1.22)})`;
+      const mid = `rgb(${Math.round(base[0] * l)},${Math.round(base[1] * l)},${Math.round(base[2] * l)})`;
+      const bot = `rgb(${Math.round(base[0] * l * 0.62)},${Math.round(base[1] * l * 0.62)},${Math.round(base[2] * l * 0.66)})`;
+      const grad = g.createLinearGradient(0, y, 0, y + rowH);
+      grad.addColorStop(0, top);
+      grad.addColorStop(0.45, mid);
+      grad.addColorStop(1, bot);
+      g.fillStyle = grad;
+      g.beginPath();
+      g.roundRect(x + 1, y + 1, brickL - 2, rowH - 2, 2.2);
+      g.fill();
+      // bevel: moonlight hairline on the top edge, shade below
+      g.fillStyle = "rgba(215,232,248,0.16)";
+      g.fillRect(x + 2, y + 1.2, brickL - 4, 1);
+      g.fillStyle = "rgba(5,8,14,0.28)";
+      g.fillRect(x + 2, y + rowH - 2.2, brickL - 4, 1.1);
+      // speckle so the stone is not flat
+      for (let sp = 0; sp < 3; sp++) {
+        const sx = x + 3 + fxHash(seed + r * 31 + x + sp * 7.7) * (brickL - 6);
+        const sy = y + 2.5 + fxHash(seed + r * 13 + x * 1.7 + sp * 3.1) * (rowH - 5);
+        g.fillStyle = sp === 0 ? "rgba(220,235,250,0.13)" : "rgba(8,12,18,0.18)";
+        g.fillRect(sx, sy, 1.4, 1.1);
+      }
+    }
+  }
+}
+
+// The artwork's old front-facing doorway, sealed: stonework in
+// the tower's own brick scale over the arch's visible left part
+// (the gatehouse covers the rest), feathered at the top so it
+// melts into the painted wall, with the small arched window and
+// the blue wall torch redrawn over it where the artwork had
+// them. Cached on an offscreen canvas; only the torch flame and
+// window glow animate per frame.
+let sealedArchCanvas: HTMLCanvasElement | null = null;
+function drawSealedFrontArch(g: CanvasRenderingContext2D, now: number) {
+  if (!sealedArchCanvas) {
+    const c = document.createElement("canvas");
+    c.width = 84;
+    c.height = 324;
+    const cg = c.getContext("2d");
+    if (cg) {
+      cg.scale(2, 2);
+      paintStoneBricks(cg, 42, 162, 10, 23, 41, 0.86);
+      // ambient occlusion pooling toward the foot and the
+      // gatehouse junction on the right
+      const ao = cg.createLinearGradient(0, 96, 0, 162);
+      ao.addColorStop(0, "rgba(4,8,16,0)");
+      ao.addColorStop(1, "rgba(4,8,16,0.42)");
+      cg.fillStyle = ao;
+      cg.fillRect(0, 96, 42, 66);
+      const jn = cg.createLinearGradient(24, 0, 42, 0);
+      jn.addColorStop(0, "rgba(4,8,16,0)");
+      jn.addColorStop(1, "rgba(4,8,16,0.38)");
+      cg.fillStyle = jn;
+      cg.fillRect(24, 0, 18, 162);
+      // feather the top edge into the painted tower wall (one
+      // destination-in pass over the whole patch: transparent at
+      // the very top, solid from 26px down)
+      cg.globalCompositeOperation = "destination-in";
+      const feather = cg.createLinearGradient(0, 0, 0, 162);
+      feather.addColorStop(0, "rgba(0,0,0,0)");
+      feather.addColorStop(26 / 162, "rgba(0,0,0,1)");
+      feather.addColorStop(1, "rgba(0,0,0,1)");
+      cg.fillStyle = feather;
+      cg.fillRect(0, 0, 42, 162);
+      cg.globalCompositeOperation = "source-over";
+    }
+    sealedArchCanvas = c;
+  }
+  g.drawImage(sealedArchCanvas, -2, 186, 42, 162);
+  // The small arched window, redrawn where the artwork had it.
+  g.save();
+  const wx = 7;
+  const wy = 196;
+  const ww = 13;
+  const wh = 36;
+  g.beginPath();
+  g.moveTo(wx - ww / 2, wy + wh);
+  g.lineTo(wx - ww / 2, wy + 12);
+  g.quadraticCurveTo(wx - ww / 2, wy + 2, wx, wy);
+  g.quadraticCurveTo(wx + ww / 2, wy + 2, wx + ww / 2, wy + 12);
+  g.lineTo(wx + ww / 2, wy + wh);
+  g.closePath();
+  const glass = g.createLinearGradient(0, wy, 0, wy + wh);
+  glass.addColorStop(0, "#1d2f4a");
+  glass.addColorStop(0.6, "#101d30");
+  glass.addColorStop(1, "#0a1424");
+  g.fillStyle = glass;
+  g.fill();
+  g.strokeStyle = "#7d8a94";
+  g.lineWidth = 2.4;
+  g.stroke();
+  g.strokeStyle = "rgba(10,16,26,0.85)";
+  g.lineWidth = 1.4;
+  g.beginPath();
+  g.moveTo(wx, wy + 3);
+  g.lineTo(wx, wy + wh);
+  g.moveTo(wx - ww / 2 + 1, wy + 16);
+  g.lineTo(wx + ww / 2 - 1, wy + 16);
+  g.moveTo(wx - ww / 2 + 1, wy + 25);
+  g.lineTo(wx + ww / 2 - 1, wy + 25);
+  g.stroke();
+  // cold moonlight sheen + sill
+  g.fillStyle = "rgba(165,205,255,0.16)";
+  g.beginPath();
+  g.moveTo(wx - 4, wy + wh);
+  g.lineTo(wx + 1, wy + 6);
+  g.lineTo(wx + 4.5, wy + 6);
+  g.lineTo(wx - 0.5, wy + wh);
+  g.closePath();
+  g.fill();
+  g.fillStyle = "#5d6871";
+  g.fillRect(wx - ww / 2 - 2, wy + wh, ww + 4, 3);
+  g.fillStyle = "rgba(215,232,248,0.35)";
+  g.fillRect(wx - ww / 2 - 2, wy + wh, ww + 4, 1);
+  g.restore();
+  drawWallTorch(g, 8, 284, now, 1);
+}
+
+// A blue-flame wall torch: iron bracket and cup, a teardrop
+// flame flickering on seeded phases, and its cold glow pooling
+// on the wall behind. (x, y) is the cup.
+function drawWallTorch(g: CanvasRenderingContext2D, x: number, y: number, now: number, seed: number) {
+  const flick = 0.86 + Math.sin(now / 130 + seed * 7) * 0.08 + Math.sin(now / 57 + seed * 3) * 0.06;
+  g.save();
+  const glow = g.createRadialGradient(x, y - 8, 2, x, y - 8, 34);
+  glow.addColorStop(0, `rgba(125,190,255,${0.34 * flick})`);
+  glow.addColorStop(1, "rgba(125,190,255,0)");
+  g.fillStyle = glow;
+  g.fillRect(x - 36, y - 44, 72, 72);
+  // bracket + cup
+  g.strokeStyle = "#14181e";
+  g.lineWidth = 2.4;
+  g.beginPath();
+  g.moveTo(x, y + 16);
+  g.lineTo(x, y + 2);
+  g.stroke();
+  g.fillStyle = "#1d232b";
+  g.beginPath();
+  g.moveTo(x - 5.5, y - 2);
+  g.lineTo(x + 5.5, y - 2);
+  g.lineTo(x + 3, y + 4);
+  g.lineTo(x - 3, y + 4);
+  g.closePath();
+  g.fill();
+  g.fillStyle = "rgba(196,220,244,0.4)";
+  g.fillRect(x - 5.5, y - 2.6, 11, 1);
+  // flame: true blue particle fire — particles born in the cup,
+  // rising, curling and cooling (2026-12-14; was two teardrop
+  // paths leaning with the flicker)
+  drawFlamePlume(g, x, y - 2, {
+    width: 12,
+    height: 19 * flick,
+    time: now / 1000,
+    seed: seed * 37.7,
+    alpha: 0.95,
+    count: 46,
+    palette: "blue",
+    lean: Math.sin(now / 210 + seed * 5) * 2.2,
+    baseSquash: 0.3,
+  });
+  g.restore();
+}
+
+// The gabled portal + battlefield-facing door, grown out of the
+// tower sprite's right flank (rebuilt 2026-12-14: the first
+// gatehouse was a rectangular box with a flat cap slab pasted
+// over the tower front and read as stuck on). Now the portal
+// front is one house-shaped stone face whose gable slopes die
+// into the tower wall, its side face turns the corner toward
+// the battlefield, brick courses run at the tower's own scale
+// from the tower's base line, and a low plinth + threshold tie
+// it to the road. Order: sealed front arch, contact shadow,
+// side face, portal front, gable coping, plinth, threshold,
+// interior, arch frame, leaves swinging outward, hinges, torch,
+// light spill.
+function drawTowerGate(g: CanvasRenderingContext2D, s: BattleState, now: number) {
+  drawSealedFrontArch(g, now);
   const open = s.doorOverride ?? doorOpenAmount(s.elapsed);
-  // Leaf stagger: a real double door never moves as one slab — the
-  // left leaf breaks away first, the right follows a beat behind,
-  // and they settle back together at both ends of the travel.
+  // Leaf stagger: a real double door never moves as one slab —
+  // the left leaf breaks away first, the right follows a beat
+  // behind, and they settle back together at both ends.
   const openL = Math.min(1, open * 1.12);
   const openR = Math.max(0, Math.min(1, (open - 0.09) / 0.91));
-  const archPath = () => {
+  const doorR = { x: DOOR_L.x + GATE_U.x * DOOR_W, y: DOOR_L.y + GATE_U.y * DOOR_W };
+  const apex = { x: (DOOR_L.x + doorR.x) / 2, y: (DOOR_L.y + doorR.y) / 2 - DOOR_H };
+  const springL = { x: DOOR_L.x, y: DOOR_L.y - DOOR_SPRING_H };
+  const springR = { x: doorR.x, y: doorR.y - DOOR_SPRING_H };
+
+  // Portal silhouette. Front face (the diagonal plane the door
+  // sits in): tapered sides, gable shoulders and apex. The side
+  // face is the same silhouette shifted by the depth vector —
+  // right and up, turning away toward the battlefield.
+  const FL = { x: 32, y: 340 };
+  const FR = { x: 110, y: 349 };
+  const TR = { x: 108, y: 224 };
+  const SR = { x: 102, y: 202 };
+  const GA = { x: 72, y: 186 };
+  const SL = { x: 38, y: 198 };
+  const TL = { x: 36, y: 216 };
+  const DEPTH = { x: 17, y: -9 };
+  const frontPath = () => {
     g.beginPath();
-    g.moveTo(x0, springY);
-    g.quadraticCurveTo(x0, topY + (springY - topY) * 0.18, cx, topY);
-    g.quadraticCurveTo(x1, topY + (springY - topY) * 0.18, x1, springY);
-    g.lineTo(x1, botY);
-    g.lineTo(x0, botY);
+    g.moveTo(FL.x, FL.y);
+    g.lineTo(FR.x, FR.y);
+    g.lineTo(TR.x, TR.y);
+    g.lineTo(SR.x, SR.y);
+    g.lineTo(GA.x, GA.y);
+    g.lineTo(SL.x, SL.y);
+    g.lineTo(TL.x, TL.y);
     g.closePath();
   };
+
+  // Contact shadow where the portal meets the road, cast toward
+  // the battlefield and pooling under the threshold.
   g.save();
-  archPath();
+  g.translate(80, 353);
+  g.scale(1, 0.11);
+  g.translate(-80, -353);
+  const gShadow = g.createRadialGradient(80, 353, 6, 80, 353, 60);
+  gShadow.addColorStop(0, "rgba(2,6,18,0.52)");
+  gShadow.addColorStop(1, "rgba(2,6,18,0)");
+  g.fillStyle = gShadow;
+  g.fillRect(16, 293, 128, 120);
+  g.restore();
+
+  // Side face: darker stone turning the corner toward the
+  // battlefield. Courses follow the depth direction (rising to
+  // the right) at the same row height as the front, so the two
+  // faces share one masonry rhythm around the corner.
+  g.save();
+  g.beginPath();
+  g.moveTo(FR.x, FR.y);
+  g.lineTo(FR.x + DEPTH.x, FR.y + DEPTH.y);
+  g.lineTo(TR.x + DEPTH.x, TR.y + DEPTH.y);
+  g.lineTo(SR.x + DEPTH.x, SR.y + DEPTH.y);
+  g.lineTo(SR.x, SR.y);
+  g.lineTo(TR.x, TR.y);
+  g.closePath();
   g.clip();
-  // Interior depth: a near-black hall that falls away in three
-  // planes — back wall, side shade, and the floor the light pools
-  // on — so the doorway has somewhere INSIDE it to walk out of.
-  const inner = g.createLinearGradient(0, topY, 0, botY);
+  const sideGrad = g.createLinearGradient(FR.x, 0, FR.x + DEPTH.x, 0);
+  sideGrad.addColorStop(0, "#55626c");
+  sideGrad.addColorStop(0.35, "#46525c");
+  sideGrad.addColorStop(1, "#333e47");
+  g.fillStyle = sideGrad;
+  g.fillRect(FR.x - 2, SR.y + DEPTH.y - 4, DEPTH.x + 6, FR.y - SR.y + 16);
+  g.strokeStyle = "rgba(8,12,18,0.55)";
+  g.lineWidth = 1.1;
+  for (let y = FR.y - 10.5; y > SR.y - 12; y -= 10.5) {
+    g.beginPath();
+    g.moveTo(FR.x - 2, y);
+    g.lineTo(FR.x + DEPTH.x + 2, y + DEPTH.y);
+    g.stroke();
+  }
+  // staggered vertical joints on the side courses
+  g.strokeStyle = "rgba(8,12,18,0.4)";
+  for (let r = 0; r < 14; r++) {
+    const y = FR.y - 10.5 * r;
+    const jx = FR.x + 4 + (r % 2) * 6;
+    g.beginPath();
+    g.moveTo(jx, y);
+    g.lineTo(jx + DEPTH.x * 0.28, y - 10.5 + DEPTH.y * 0.28);
+    g.stroke();
+  }
+  // moonlight catches the corner arris, the far edge falls dark
+  const sideLight = g.createLinearGradient(FR.x, 0, FR.x + DEPTH.x, 0);
+  sideLight.addColorStop(0, "rgba(190,222,255,0.20)");
+  sideLight.addColorStop(0.3, "rgba(190,222,255,0)");
+  sideLight.addColorStop(1, "rgba(2,6,14,0.38)");
+  g.fillStyle = sideLight;
+  g.fillRect(FR.x - 2, SR.y + DEPTH.y - 4, DEPTH.x + 6, FR.y - SR.y + 16);
+  const sideFoot = g.createLinearGradient(0, FR.y - 44, 0, FR.y + 4);
+  sideFoot.addColorStop(0, "rgba(3,7,15,0)");
+  sideFoot.addColorStop(1, "rgba(3,7,15,0.45)");
+  g.fillStyle = sideFoot;
+  g.fillRect(FR.x - 2, FR.y - 44, DEPTH.x + 6, 50);
+  g.restore();
+
+  // Portal front: bricks painted in the wall plane's own
+  // transform (across along GATE_U, up vertical), clipped to
+  // the gabled silhouette. Row height and brick length match
+  // the tower artwork's masonry and courses start at the base
+  // line, so they line up with the tower's own courses at the
+  // junction instead of floating at their own rhythm.
+  g.save();
+  frontPath();
+  g.clip();
+  g.transform(GATE_U.x, GATE_U.y, 0, -1, FL.x, FL.y);
+  paintStoneBricks(g, 102, 164, 10.5, 21, 7, 0.85);
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // Light modelling: junction shadow where the portal leaves
+  // the tower front, moonlight gathering toward the battlefield
+  // corner, occlusion pooling at the foot.
+  const jShade = g.createLinearGradient(FL.x, 0, FL.x + 22, 0);
+  jShade.addColorStop(0, "rgba(3,7,15,0.46)");
+  jShade.addColorStop(1, "rgba(3,7,15,0)");
+  g.fillStyle = jShade;
+  g.fillRect(FL.x - 2, GA.y - 4, 26, FL.y - GA.y + 16);
+  const cornerLight = g.createLinearGradient(FR.x - 36, 0, FR.x, 0);
+  cornerLight.addColorStop(0, "rgba(165,205,255,0)");
+  cornerLight.addColorStop(1, "rgba(165,205,255,0.15)");
+  g.fillStyle = cornerLight;
+  g.fillRect(FR.x - 38, GA.y - 4, 40, FR.y - GA.y + 16);
+  const footAo = g.createLinearGradient(0, FL.y - 48, 0, FR.y + 4);
+  footAo.addColorStop(0, "rgba(3,7,15,0)");
+  footAo.addColorStop(1, "rgba(3,7,15,0.42)");
+  g.fillStyle = footAo;
+  g.fillRect(FL.x - 2, FL.y - 50, FR.x - FL.x + 6, 62);
+  g.restore();
+
+  // Quoins climb the battlefield corner; the tower-side junction
+  // is left to the shadow gradient and matched brick courses, so
+  // no hard seam line runs down the tower front.
+  g.save();
+  for (let i = 0; i < 11; i++) {
+    const cy = 336 - i * 10.5;
+    const cx = 104.5 + (336 - cy) * 0.012;
+    g.fillStyle = i % 2 ? "#5b6771" : "#6d7a84";
+    g.fillRect(cx, cy, 6, 9.4);
+    g.fillStyle = "rgba(215,232,248,0.24)";
+    g.fillRect(cx, cy, 6, 1.1);
+    g.fillStyle = "rgba(5,8,14,0.3)";
+    g.fillRect(cx, cy + 8.3, 6, 1.1);
+  }
+  // lit arris down the battlefield corner
+  g.strokeStyle = "rgba(215,235,252,0.42)";
+  g.lineWidth = 1.5;
+  g.beginPath();
+  g.moveTo(TR.x, TR.y);
+  g.lineTo(FR.x, FR.y);
+  g.stroke();
+  g.restore();
+
+  // Gable coping: a stone cap following both slopes, with its
+  // depth showing on the battlefield slope — the roof edge that
+  // replaces the old flat slab. A small finial stone crowns the
+  // apex where the slopes meet the tower.
+  g.save();
+  g.beginPath();
+  g.moveTo(GA.x, GA.y);
+  g.lineTo(SR.x, SR.y);
+  g.lineTo(SR.x + DEPTH.x * 0.62, SR.y + DEPTH.y * 0.62);
+  g.lineTo(GA.x + DEPTH.x * 0.62, GA.y + DEPTH.y * 0.62);
+  g.closePath();
+  const roofSide = g.createLinearGradient(GA.x, GA.y, SR.x, SR.y);
+  roofSide.addColorStop(0, "#7c8a94");
+  roofSide.addColorStop(1, "#525f69");
+  g.fillStyle = roofSide;
+  g.fill();
+  g.strokeStyle = "#76838d";
+  g.lineWidth = 3.6;
+  g.lineCap = "round";
+  g.beginPath();
+  g.moveTo(SL.x - 1, SL.y + 1);
+  g.lineTo(GA.x, GA.y);
+  g.lineTo(SR.x + 1, SR.y + 1);
+  g.stroke();
+  g.strokeStyle = "rgba(225,242,255,0.34)";
+  g.lineWidth = 1.3;
+  g.beginPath();
+  g.moveTo(SL.x - 1, SL.y - 1.2);
+  g.lineTo(GA.x, GA.y - 2.2);
+  g.lineTo(SR.x + 1, SR.y - 1.2);
+  g.stroke();
+  g.strokeStyle = "rgba(5,8,14,0.4)";
+  g.lineWidth = 1.2;
+  g.beginPath();
+  g.moveTo(SL.x - 1, SL.y + 3.4);
+  g.lineTo(GA.x, GA.y + 2.4);
+  g.lineTo(SR.x + 1, SR.y + 3.4);
+  g.stroke();
+  // coping joints across the cap
+  g.strokeStyle = "rgba(12,18,26,0.5)";
+  g.lineWidth = 1;
+  for (const t of [0.25, 0.5, 0.75]) {
+    for (const [p0, p1] of [
+      [SL, GA],
+      [GA, SR],
+    ] as const) {
+      const px = p0.x + (p1.x - p0.x) * t;
+      const py = p0.y + (p1.y - p0.y) * t;
+      g.beginPath();
+      g.moveTo(px - 1.2, py - 2.4);
+      g.lineTo(px + 1.2, py + 2.4);
+      g.stroke();
+    }
+  }
+  // finial: a small crescent-crowned stone at the apex
+  g.fillStyle = "#77858f";
+  g.beginPath();
+  g.moveTo(GA.x - 3.4, GA.y - 1);
+  g.lineTo(GA.x + 3.4, GA.y - 1);
+  g.lineTo(GA.x + 1.8, GA.y - 8);
+  g.lineTo(GA.x - 1.8, GA.y - 8);
+  g.closePath();
+  g.fill();
+  g.fillStyle = "rgba(226,242,255,0.8)";
+  g.beginPath();
+  g.arc(GA.x, GA.y - 10.5, 3, Math.PI * 0.35, Math.PI * 1.65);
+  g.arc(GA.x + 1.5, GA.y - 10.5, 2.4, Math.PI * 1.55, Math.PI * 0.45, true);
+  g.closePath();
+  g.fill();
+  g.restore();
+
+  // Plinth: a low, slightly proud stone base running around
+  // the portal foot and turning the side corner — the portal
+  // stands on it, flat on the road like the tower itself.
+  g.save();
+  g.beginPath();
+  g.moveTo(30, 341);
+  g.lineTo(112, 350);
+  g.lineTo(110.5, 336);
+  g.lineTo(32, 327);
+  g.closePath();
+  const plinth = g.createLinearGradient(0, 327, 0, 350);
+  plinth.addColorStop(0, "#5d6973");
+  plinth.addColorStop(1, "#39434c");
+  g.fillStyle = plinth;
+  g.fill();
+  g.beginPath();
+  g.moveTo(112, 350);
+  g.lineTo(112 + DEPTH.x, 350 + DEPTH.y);
+  g.lineTo(110.5 + DEPTH.x, 336 + DEPTH.y);
+  g.lineTo(110.5, 336);
+  g.closePath();
+  g.fillStyle = "#313b44";
+  g.fill();
+  g.strokeStyle = "rgba(215,235,252,0.35)";
+  g.lineWidth = 1.2;
+  g.beginPath();
+  g.moveTo(32, 327);
+  g.lineTo(110.5, 336);
+  g.lineTo(110.5 + DEPTH.x, 336 + DEPTH.y);
+  g.stroke();
+  g.strokeStyle = "rgba(8,12,18,0.5)";
+  g.lineWidth = 1;
+  for (const f of [0.2, 0.42, 0.64, 0.86]) {
+    const px = 30 + (112 - 30) * f;
+    const py = 341 + (350 - 341) * f;
+    g.beginPath();
+    g.moveTo(px, py);
+    g.lineTo(px - 1, py - 13);
+    g.stroke();
+  }
+  g.restore();
+
+  // Threshold: a worn stone slab extending from the door mouth
+  // toward the battlefield — the step the elf and pet cross,
+  // sized to the doorway, not a platform.
+  g.save();
+  const thA = { x: DOOR_L.x - 3, y: DOOR_L.y + 2 };
+  const thB = { x: doorR.x + 3, y: doorR.y + 2 };
+  const thC = { x: thB.x + GATE_N.x * 30, y: thB.y + GATE_N.y * 30 };
+  const thD = { x: thA.x + GATE_N.x * 30, y: thA.y + GATE_N.y * 30 };
+  g.beginPath();
+  g.moveTo(thA.x, thA.y);
+  g.lineTo(thB.x, thB.y);
+  g.lineTo(thC.x, thC.y);
+  g.lineTo(thD.x, thD.y);
+  g.closePath();
+  const thGrad = g.createLinearGradient(thA.x, thA.y, thC.x, thC.y);
+  thGrad.addColorStop(0, "#5a656f");
+  thGrad.addColorStop(0.55, "#4b555f");
+  thGrad.addColorStop(1, "#39424b");
+  g.fillStyle = thGrad;
+  g.fill();
+  g.strokeStyle = "rgba(8,12,18,0.55)";
+  g.lineWidth = 1.1;
+  for (const f of [0.33, 0.66]) {
+    g.beginPath();
+    g.moveTo(thA.x + (thB.x - thA.x) * f, thA.y + (thB.y - thA.y) * f);
+    g.lineTo(thD.x + (thC.x - thD.x) * f, thD.y + (thC.y - thD.y) * f);
+    g.stroke();
+  }
+  g.beginPath();
+  g.moveTo((thA.x + thD.x) / 2, (thA.y + thD.y) / 2);
+  g.lineTo((thB.x + thC.x) / 2, (thB.y + thC.y) / 2);
+  g.stroke();
+  // worn pale path down the middle where feet cross
+  const wear = g.createRadialGradient(apex.x, thA.y + 8, 2, apex.x, thA.y + 8, 28);
+  wear.addColorStop(0, "rgba(200,220,240,0.14)");
+  wear.addColorStop(1, "rgba(200,220,240,0)");
+  g.fillStyle = wear;
+  g.fillRect(thA.x - 4, thA.y - 4, thC.x - thA.x + 8, 26);
+  // front edge band
+  g.beginPath();
+  g.moveTo(thD.x, thD.y);
+  g.lineTo(thC.x, thC.y);
+  g.lineTo(thC.x, thC.y + 4);
+  g.lineTo(thD.x, thD.y + 4);
+  g.closePath();
+  g.fillStyle = "#272f37";
+  g.fill();
+  g.fillStyle = "rgba(200,226,250,0.3)";
+  g.fillRect(thD.x, thD.y, thC.x - thD.x, 1);
+  g.restore();
+
+  // Arch path in screen space; `expand` grows it outward for
+  // the stone frame.
+  const archPath = (expand: number) => {
+    const lx = DOOR_L.x - GATE_U.x * expand;
+    const rx = doorR.x + GATE_U.x * expand;
+    g.beginPath();
+    g.moveTo(lx, DOOR_L.y - GATE_U.y * expand);
+    g.lineTo(lx, springL.y - GATE_U.y * expand);
+    g.quadraticCurveTo(lx, apex.y + 20 - expand * 0.4, apex.x, apex.y - expand);
+    g.quadraticCurveTo(rx, apex.y + 20 - expand * 0.4, rx, springR.y + GATE_U.y * expand);
+    g.lineTo(rx, doorR.y + GATE_U.y * expand);
+    g.closePath();
+  };
+
+  // Interior: a hall with somewhere inside to walk out of —
+  // back wall set into the tower, side walls converging, floor
+  // pooling with cold light, a moonbeam with dust while open.
+  g.save();
+  archPath(0);
+  g.clip();
+  const inner = g.createLinearGradient(0, apex.y, 0, doorR.y);
   inner.addColorStop(0, "#02040a");
   inner.addColorStop(0.55, "#050912");
-  inner.addColorStop(0.82, "#081120");
-  inner.addColorStop(1, "#0c1728");
+  inner.addColorStop(0.85, "#081120");
+  inner.addColorStop(1, "#0d1a2c");
   g.fillStyle = inner;
-  g.fillRect(x0 - 2, topY - 2, x1 - x0 + 4, dh + 4);
-  // side walls of the passage, converging shade at both jambs
+  g.fillRect(DOOR_L.x - 4, apex.y - 4, doorR.x - DOOR_L.x + 8, DOOR_H + 14);
+  // back-wall arch, smaller and shifted into the tower
+  g.save();
+  g.translate(-9, -4);
+  g.scale(0.86, 0.92);
+  g.translate(-apex.x * (1 / 0.86 - 1) + 8, -apex.y * (1 / 0.92 - 1));
+  archPath(0);
+  const back = g.createLinearGradient(0, apex.y, 0, doorR.y);
+  back.addColorStop(0, "#0a1322");
+  back.addColorStop(1, "#122036");
+  g.fillStyle = back;
+  g.fill();
+  g.restore();
+  // side walls of the passage
   for (const side of [-1, 1]) {
-    const wall = g.createLinearGradient(side < 0 ? x0 : x1, 0, side < 0 ? x0 + lw * 0.85 : x1 - lw * 0.85, 0);
-    wall.addColorStop(0, "rgba(0,0,0,0.55)");
-    wall.addColorStop(1, "rgba(0,0,0,0)");
-    g.fillStyle = wall;
-    g.fillRect(side < 0 ? x0 - 2 : x1 - lw * 0.85, topY, lw * 0.85 + 2, dh);
+    const xEdge = side < 0 ? DOOR_L.x : doorR.x;
+    const wallGrad = g.createLinearGradient(xEdge, 0, xEdge - side * 16, 0);
+    wallGrad.addColorStop(0, "rgba(0,0,0,0.6)");
+    wallGrad.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = wallGrad;
+    g.fillRect(side < 0 ? xEdge - 2 : xEdge - 16, apex.y, 18, DOOR_H + 10);
   }
-  // The moonbeam: while the doors stand open, a shaft of cold
-  // light leans in from the arch's crown and widens down to the
-  // threshold floor, with dust motes drifting slowly inside it.
   if (open > 0.03) {
-    const beamA = 0.16 * open;
-    const beam = g.createLinearGradient(0, topY, 0, botY);
+    const beamA = 0.15 * open;
+    const beam = g.createLinearGradient(0, apex.y, 0, doorR.y);
     beam.addColorStop(0, `rgba(165,205,255,${beamA})`);
     beam.addColorStop(1, `rgba(165,205,255,${beamA * 0.25})`);
     g.fillStyle = beam;
     g.beginPath();
-    g.moveTo(cx - lw * 0.34, topY + 2);
-    g.lineTo(cx + lw * 0.34, topY + 2);
-    g.lineTo(cx + lw * 0.95, botY);
-    g.lineTo(cx - lw * 0.95, botY);
+    g.moveTo(apex.x - 10, apex.y + 4);
+    g.lineTo(apex.x + 10, apex.y + 4);
+    g.lineTo(doorR.x - 4, doorR.y);
+    g.lineTo(DOOR_L.x + 4, DOOR_L.y);
     g.closePath();
     g.fill();
-    // dust motes in the shaft: slow individual drifts, seeded so
-    // the field is stable and only the phase advances
     g.fillStyle = "#dbeafe";
     for (let i = 0; i < 7; i++) {
       const sd = i * 8.13 + 3.7;
       const ph = (now / (5200 + fxHash(sd) * 2600) + fxHash(sd + 2)) % 1;
-      const mx = cx + (fxHash(sd + 1) - 0.5) * lw * (0.5 + ph * 0.8);
-      const my = topY + 8 + ph * (dh - 16);
+      const mx = apex.x + (fxHash(sd + 1) - 0.5) * (14 + ph * 30);
+      const my = apex.y + 10 + ph * (DOOR_H - 24);
       g.globalAlpha = beamA * 2.6 * Math.sin(ph * Math.PI) * (0.5 + 0.5 * Math.abs(Math.sin(now / 700 + i * 2.3)));
       g.beginPath();
       g.arc(mx, my, 0.9 + fxHash(sd + 3) * 0.9, 0, Math.PI * 2);
@@ -6773,91 +8144,217 @@ function drawTowerDoor(g: CanvasRenderingContext2D, s: BattleState, top: number,
     }
     g.globalAlpha = 1;
   }
-  const pool = g.createRadialGradient(cx, botY, 2, cx, botY, lw * 1.7);
-  pool.addColorStop(0, `rgba(110,165,230,${0.1 + 0.13 * open})`);
+  const pool = g.createRadialGradient(apex.x, doorR.y, 2, apex.x, doorR.y, 46);
+  pool.addColorStop(0, `rgba(110,165,230,${0.1 + 0.14 * open})`);
   pool.addColorStop(1, "rgba(110,165,230,0)");
   g.fillStyle = pool;
-  g.fillRect(x0 - 2, topY - 2, x1 - x0 + 4, dh + 4);
-  // The leaves, swinging inward around their jamb hinges: the
-  // perspective squeeze follows cos of each leaf's OWN staggered
-  // open amount, and each leaf throws a soft shadow wedge onto the
-  // interior floor/wall behind it as it turns.
-  const swingL = Math.max(0.12, Math.cos(openL * 1.24));
-  const swingR = Math.max(0.12, Math.cos(openR * 1.24));
-  const swayBase = Math.sin(now / 320) * 0.1;
-  const swayAmp = 0.35 + 2.2 * Math.max(openL * (1 - openL), openR * (1 - openR));
-  g.save();
-  g.translate(x0, topY);
-  g.scale(swingL, 1);
-  drawDoorLeaf(g, lw, dh, openL * 0.55, 1, swayBase * swayAmp);
-  g.restore();
-  g.save();
-  g.translate(x1, topY);
-  g.scale(-swingR, 1);
-  drawDoorLeaf(g, lw, dh, openR * 0.55, 2, -swayBase * swayAmp);
-  g.restore();
-  // the opening between the parted leaves: a dark vertical throat
-  // whose width is exactly the gap the two swings leave
-  const gapL = x0 + lw * swingL;
-  const gapR = x1 - lw * swingR;
-  if (gapR > gapL + 1) {
-    const throat = g.createLinearGradient(gapL, 0, gapR, 0);
-    throat.addColorStop(0, "rgba(0,0,0,0.5)");
-    throat.addColorStop(0.5, "rgba(0,0,0,0.08)");
-    throat.addColorStop(1, "rgba(0,0,0,0.5)");
-    g.fillStyle = throat;
-    g.fillRect(gapL, topY + 3, gapR - gapL, dh - 3);
-  }
-  // Centre seam, fading as the leaves part.
-  g.fillStyle = `rgba(0,0,0,${0.55 * (1 - open) + 0.1})`;
-  g.fillRect(cx - 0.8, topY + 4, 1.6, dh - 4);
-  // Inner edge shadow so the leaves sit IN the opening, plus a
-  // contact shadow pooling at the threshold under the leaves.
-  archPath();
-  g.strokeStyle = "rgba(0,0,0,0.45)";
-  g.lineWidth = 3;
-  g.stroke();
-  const sill = g.createLinearGradient(0, botY - 7, 0, botY + 1);
-  sill.addColorStop(0, "rgba(0,0,0,0)");
-  sill.addColorStop(1, "rgba(0,0,0,0.5)");
-  g.fillStyle = sill;
-  g.fillRect(x0, botY - 7, x1 - x0, 8);
+  g.fillRect(DOOR_L.x - 4, apex.y - 4, doorR.x - DOOR_L.x + 8, DOOR_H + 14);
   if (s.towerFlash > 0) {
-    g.fillStyle = "rgba(248,113,113,0.25)";
-    g.fillRect(x0 - 2, topY - 2, x1 - x0 + 4, dh + 4);
+    g.fillStyle = "rgba(248,113,113,0.22)";
+    g.fillRect(DOOR_L.x - 4, apex.y - 4, doorR.x - DOOR_L.x + 8, DOOR_H + 14);
   }
   g.restore();
-  // The threshold stone: a worn slab bridging door and road, its
-  // top edge catching moonlight — the step the elf and her pet
-  // will cross on the walk-out.
+
+  // Stone arch frame: a voussoir band around the opening with
+  // radial joints, a lighter keystone at the crown, and stacked
+  // jamb blocks down both sides.
   g.save();
-  g.fillStyle = "#232c3e";
-  g.fillRect(x0 - 3, botY - 1, x1 - x0 + 6, 4);
-  g.fillStyle = "rgba(170,205,245,0.35)";
-  g.fillRect(x0 - 3, botY - 1, x1 - x0 + 6, 1.1);
-  g.fillStyle = "rgba(0,0,0,0.35)";
-  g.fillRect(x0 - 3, botY + 2.4, x1 - x0 + 6, 1.4);
-  g.restore();
-  // Moonlight spilling out of the open door onto the road stones:
-  // a wide faint wash with a brighter core near the threshold.
-  if (open > 0.02) {
-    for (const [rad, a] of [
-      [1.9, 0.08],
-      [1.25, 0.12],
-    ] as Array<[number, number]>) {
-      g.save();
-      const spill = g.createRadialGradient(cx, botY + 3, 2, cx, botY + 3, lw * rad);
-      spill.addColorStop(0, `rgba(140,190,255,${a * open})`);
-      spill.addColorStop(1, "rgba(140,190,255,0)");
-      g.translate(cx, botY + 3);
-      g.scale(1, 0.22);
-      g.translate(-cx, -(botY + 3));
-      g.fillStyle = spill;
-      g.fillRect(cx - lw * (rad + 0.2), botY + 3 - lw * (rad + 0.2), lw * (rad + 0.2) * 2, lw * (rad + 0.2) * 2);
-      g.restore();
+  archPath(2.8);
+  g.strokeStyle = "#6b777f";
+  g.lineWidth = 5.6;
+  g.stroke();
+  archPath(5.8);
+  g.strokeStyle = "rgba(220,238,252,0.28)";
+  g.lineWidth = 1.3;
+  g.stroke();
+  archPath(0.2);
+  g.strokeStyle = "rgba(3,6,12,0.65)";
+  g.lineWidth = 2.2;
+  g.stroke();
+  // voussoir joints sampled along both arch curves
+  g.strokeStyle = "rgba(12,18,26,0.6)";
+  g.lineWidth = 1.2;
+  const quad = (p0: number, c: number, p1: number, t: number) =>
+    (1 - t) * (1 - t) * p0 + 2 * t * (1 - t) * c + t * t * p1;
+  for (const side of [-1, 1]) {
+    const jx = side < 0 ? DOOR_L.x - GATE_U.x * 2.8 : doorR.x + GATE_U.x * 2.8;
+    const jy = side < 0 ? springL.y - GATE_U.y * 2.8 : springR.y + GATE_U.y * 2.8;
+    for (let i = 1; i < 6; i++) {
+      const t = i / 6;
+      const px = quad(jx, jx, apex.x, t);
+      const py = quad(jy, apex.y + 18.9, apex.y - 2.8, t);
+      const dx = px - apex.x;
+      const dy = py - (apex.y + 26);
+      const dl = Math.hypot(dx, dy) || 1;
+      g.beginPath();
+      g.moveTo(px - (dx / dl) * 2.7, py - (dy / dl) * 2.7);
+      g.lineTo(px + (dx / dl) * 2.7, py + (dy / dl) * 2.7);
+      g.stroke();
+    }
+    // jamb blocks
+    const jambTop = side < 0 ? springL.y : springR.y;
+    const jambBot = side < 0 ? DOOR_L.y : doorR.y;
+    const jambX = side < 0 ? DOOR_L.x - 5.8 : doorR.x + 0.2;
+    for (let y = jambTop + 2, i = 0; y < jambBot - 4; y += 12.5, i++) {
+      g.fillStyle = i % 2 ? "#5f6b74" : "#707c86";
+      g.fillRect(jambX, y, 5.6, 11);
+      g.fillStyle = "rgba(220,238,252,0.2)";
+      g.fillRect(jambX, y, 5.6, 1.1);
+      g.fillStyle = "rgba(5,8,14,0.32)";
+      g.fillRect(jambX, y + 9.9, 5.6, 1.1);
     }
   }
+  // keystone wedge at the crown
+  g.beginPath();
+  g.moveTo(apex.x - 4.2, apex.y - 7);
+  g.lineTo(apex.x + 4.2, apex.y - 7);
+  g.lineTo(apex.x + 2.8, apex.y + 2.6);
+  g.lineTo(apex.x - 2.8, apex.y + 2.6);
+  g.closePath();
+  const keyGrad = g.createLinearGradient(0, apex.y - 9, 0, apex.y + 3);
+  keyGrad.addColorStop(0, "#9fb0ba");
+  keyGrad.addColorStop(1, "#67737d");
+  g.fillStyle = keyGrad;
+  g.fill();
+  g.strokeStyle = "rgba(12,18,26,0.55)";
+  g.lineWidth = 1;
+  g.stroke();
+  // tiny crescent carved on the keystone
+  g.fillStyle = "rgba(226,242,255,0.75)";
+  g.beginPath();
+  g.arc(apex.x, apex.y - 2.6, 2.6, Math.PI * 0.35, Math.PI * 1.65);
+  g.arc(apex.x + 1.3, apex.y - 2.6, 2.1, Math.PI * 1.55, Math.PI * 0.45, true);
+  g.closePath();
+  g.fill();
+  g.restore();
+
+  // The leaves, swinging OUTWARD toward the battlefield around
+  // their jamb hinges. Each leaf is painted in its own local
+  // space (hinge at x=0, free edge at x=33, arched top following
+  // the doorway curve) and projected through the swing: the
+  // across vector rotates from the wall plane toward the outward
+  // normal, so the leaf foreshortens and its free edge travels
+  // toward the viewer as it opens.
+  const leafW = DOOR_W / 2;
+  const swayBase = Math.sin(now / 320) * 0.1;
+  const swayAmp = 0.35 + 2.2 * Math.max(openL * (1 - openL), openR * (1 - openR));
+  const drawLeaf = (side: -1 | 1, leafOpen: number, seed: number) => {
+    // ~53° at full open: wider and the right leaf (whose across
+    // vector already points back along the wall plane) would
+    // foreshorten to invisibility against its jamb.
+    const theta = leafOpen * 0.92;
+    const cos = Math.cos(theta);
+    const sin = Math.sin(theta);
+    // across vector: closed it runs along the wall plane toward
+    // the centre; open it rotates out along the normal
+    const vx = -side * GATE_U.x * cos + GATE_N.x * sin;
+    const vy = -side * GATE_U.y * cos + GATE_N.y * sin;
+    const hingeTop =
+      side < 0
+        ? { x: DOOR_L.x, y: DOOR_L.y - DOOR_H }
+        : { x: doorR.x, y: doorR.y - DOOR_H };
+    // soft shadow the swinging leaf throws on threshold/wall
+    if (leafOpen > 0.04) {
+      const fb = { x: hingeTop.x + vx * leafW, y: hingeTop.y + vy * leafW + DOOR_H };
+      const hb = { x: hingeTop.x, y: hingeTop.y + DOOR_H };
+      g.save();
+      g.fillStyle = `rgba(2,6,14,${0.26 * leafOpen})`;
+      g.beginPath();
+      g.moveTo(hb.x, hb.y + 2);
+      g.lineTo(fb.x, fb.y + 2);
+      g.lineTo(fb.x + 10, fb.y + 7);
+      g.lineTo(hb.x + 10, hb.y + 7);
+      g.closePath();
+      g.fill();
+      g.restore();
+    }
+    g.save();
+    g.transform(vx, vy, 0, 1, hingeTop.x, hingeTop.y);
+    // arched leaf outline: spring height at the hinge rising to
+    // the crown at the free (centre) edge
+    g.beginPath();
+    g.moveTo(0, DOOR_H - DOOR_SPRING_H);
+    g.quadraticCurveTo(0, 22, leafW, 0);
+    g.lineTo(leafW, DOOR_H);
+    g.lineTo(0, DOOR_H);
+    g.closePath();
+    g.clip();
+    drawDoorLeaf(g, leafW, DOOR_H, -leafOpen * 0.85, seed, swayBase * swayAmp * -side);
+    g.restore();
+    // leaf edge thickness along the free edge while it stands open
+    if (leafOpen > 0.03) {
+      const ft = { x: hingeTop.x + vx * leafW, y: hingeTop.y + vy * leafW };
+      const fb = { x: ft.x, y: ft.y + DOOR_H };
+      const ex = GATE_N.x * 4.5 * sin;
+      const ey = GATE_N.y * 4.5 * sin;
+      g.save();
+      g.beginPath();
+      g.moveTo(ft.x, ft.y);
+      g.lineTo(ft.x + ex, ft.y + ey);
+      g.lineTo(fb.x + ex, fb.y + ey);
+      g.lineTo(fb.x, fb.y);
+      g.closePath();
+      const edge = g.createLinearGradient(ft.x, 0, ft.x + ex, 0);
+      edge.addColorStop(0, "#3d2c1a");
+      edge.addColorStop(1, "#191008");
+      g.fillStyle = edge;
+      g.fill();
+      g.restore();
+    }
+  };
+  drawLeaf(-1, openL, 1);
+  drawLeaf(1, openR, 2);
+  // Centre seam while the leaves are shut, fading as they part.
+  if (open < 0.98) {
+    g.save();
+    g.strokeStyle = `rgba(0,0,0,${0.55 * (1 - open)})`;
+    g.lineWidth = 1.6;
+    g.beginPath();
+    g.moveTo(apex.x, apex.y + 3);
+    g.lineTo(apex.x, (DOOR_L.y + doorR.y) / 2);
+    g.stroke();
+    g.restore();
+  }
+  // Hinge barrels on both jambs at the iron-band heights.
+  g.save();
+  for (const side of [-1, 1] as const) {
+    const hx = side < 0 ? DOOR_L.x - 1.5 : doorR.x - 1.5;
+    const hy0 = (side < 0 ? DOOR_L.y : doorR.y) - DOOR_H;
+    for (const bf of [0.16, 0.5, 0.84]) {
+      const hy = hy0 + DOOR_H * bf;
+      g.fillStyle = "#14181e";
+      g.beginPath();
+      g.roundRect(hx, hy - 4.5, 3.4, 9, 1.6);
+      g.fill();
+      g.fillStyle = "rgba(196,220,244,0.45)";
+      g.fillRect(hx + 0.6, hy - 4, 1, 8);
+    }
+  }
+  g.restore();
+
+  // Torch on the battlefield-facing return wall, lighting the
+  // threshold and the walk-out path.
+  drawWallTorch(g, 119, 262, now, 3);
+
+  // Moonlight spilling out of the open door across the threshold
+  // toward the battlefield.
+  if (open > 0.02) {
+    g.save();
+    const spill = g.createLinearGradient(apex.x, doorR.y, apex.x + GATE_N.x * 92, doorR.y + GATE_N.y * 92);
+    spill.addColorStop(0, `rgba(140,190,255,${0.2 * open})`);
+    spill.addColorStop(1, "rgba(140,190,255,0)");
+    g.fillStyle = spill;
+    g.beginPath();
+    g.moveTo(DOOR_L.x + 2, DOOR_L.y + 2);
+    g.lineTo(doorR.x - 2, doorR.y + 2);
+    g.lineTo(doorR.x + GATE_N.x * 90, doorR.y + GATE_N.y * 90);
+    g.lineTo(DOOR_L.x + GATE_N.x * 90, DOOR_L.y + GATE_N.y * 90);
+    g.closePath();
+    g.fill();
+    g.restore();
+  }
 }
+
 // Foot lines on the road: the deck's top rim is ROAD_Y + 6 and the
 // ground monsters' sprite feet land at ROAD_Y + 2..10, so the tower
 // base and the elf's boots share the monsters' standing line.
@@ -6942,7 +8439,38 @@ function drawPetRune(g: CanvasRenderingContext2D, now: number) {
 }
 
 function drawTower(g: CanvasRenderingContext2D, s: BattleState, now: number) {
+  // B 卡通夸张风高塔 + 门 + 主角（cartoon.ts），站位/脚线不变：
+  // 主角脚底 ELF_FEET_Y、宝珠落在 elfPos（TOWER_X+30, 248）。
+  drawCartoonTower(g, s, now);
+  drawCartoonElf(g, TOWER_X, ELF_FEET_Y, ELF_H, s.elfAttackT, now);
+  // 出战宠物站在主角旁的爪印圈上（没出战宠物时只留爪印圈）。
+  if (s.pet) drawCartoonPet(g, s.pet.speciesId, s.pet.realm, PET_X, PET_Y, now, s.petCastT);
+  // 小蝙蝠护盾：塔身一层蓝泡，护盾还在就一直显示。
+  if (s.towerShield > 0) {
+    g.save();
+    g.strokeStyle = "rgba(147,197,253,0.85)";
+    g.lineWidth = 3;
+    g.setLineDash([9, 7]);
+    g.lineDashOffset = -now / 70;
+    g.beginPath();
+    g.ellipse(-150, 235, 105, 150, 0, 0, Math.PI * 2);
+    g.stroke();
+    g.setLineDash([]);
+    g.fillStyle = "rgba(147,197,253,0.10)";
+    g.fill();
+    g.restore();
+  }
+  return;
   const x = TOWER_X;
+  // Tower group hard against the left edge (user 2026-12-17: 高塔和
+  // 主角位置向左移动紧靠左边）: the tower sprite, gatehouse and pet
+  // rune were all staged in absolute coordinates around the old elf
+  // anchor x=164, so the whole group is drawn under one translation
+  // derived from TOWER_X — every code-drawn gate coordinate follows
+  // without being rewritten. The elf herself is drawn after the
+  // restore, anchored on TOWER_X directly, so she never double-shifts.
+  g.save();
+  g.translate(TOWER_X - 164, 0);
   // Contact shadow pooled on the road under the tower's foot, so the
   // base sits IN the road's light with its stones flat on the deck.
   g.save();
@@ -6968,17 +8496,26 @@ function drawTower(g: CanvasRenderingContext2D, s: BattleState, now: number) {
       g.drawImage(tower, TOWER_X0, top, TOWER_W, th);
       g.restore();
     }
-    // The big door's leaves are code-drawn over the artwork's
-    // empty arch (never baked into the sprite) so they can swing.
-    drawTowerDoor(g, s, top, th, now);
+    // The battlefield-facing gatehouse on the tower's right
+    // flank (sealed front arch, stone frame, code-drawn leaves
+    // that swing outward) — never baked into the sprite.
+    drawTowerGate(g, s, now);
   }
-  // Pet moon-rune circle on the road beside the elf, then her own
-  // contact shadow on the stones she stands on.
+  // Pet moon-rune circle on the road beside the elf (still inside
+  // the tower-group translation), then her own contact shadow on
+  // the stones she stands on, anchored on TOWER_X after the restore.
   drawPetRune(g, now);
+  g.restore();
   g.save();
-  g.fillStyle = "rgba(3,6,16,0.34)";
+  g.translate(x + 8, ELF_FEET_Y + 3);
+  g.scale(1, 0.17);
+  const elfShadow = g.createRadialGradient(0, 0, 1, 0, 0, 34);
+  elfShadow.addColorStop(0, "rgba(3,6,16,0.46)");
+  elfShadow.addColorStop(0.62, "rgba(3,6,16,0.25)");
+  elfShadow.addColorStop(1, "rgba(3,6,16,0)");
+  g.fillStyle = elfShadow;
   g.beginPath();
-  g.ellipse(x + 8, ELF_FEET_Y + 3, 32, 5.5, 0, 0, Math.PI * 2);
+  g.arc(0, 0, 34, 0, Math.PI * 2);
   g.fill();
   g.restore();
   // Side profile, feet planted on the road stones: she never leans,
@@ -7008,28 +8545,30 @@ function drawTower(g: CanvasRenderingContext2D, s: BattleState, now: number) {
       const ax = mask ? getElfBlendCanvas("a", idle.naturalWidth, idle.naturalHeight).getContext("2d") : null;
       const bx = mask ? getElfBlendCanvas("b", idle.naturalWidth, idle.naturalHeight).getContext("2d") : null;
       if (mask && ax && bx) {
+        const ax2: CanvasRenderingContext2D = ax ?? g;
+        const bx2: CanvasRenderingContext2D = bx ?? g;
         const W0 = idle.naturalWidth;
         const H0 = idle.naturalHeight;
         // Casting frame, pre-scaled by the swing mix.
-        bx.clearRect(0, 0, W0, H0);
-        bx.globalCompositeOperation = "source-over";
-        bx.globalAlpha = mix;
-        bx.drawImage(cast, 0, 0);
-        bx.globalAlpha = 1;
+        bx2.clearRect(0, 0, W0, H0);
+        bx2.globalCompositeOperation = "source-over";
+        bx2.globalAlpha = mix;
+        bx2.drawImage(cast, 0, 0);
+        bx2.globalAlpha = 1;
         // Idle frame erased through mask × mix, laid over the casting
         // frame: inside the mask the two arm poses crossfade, outside
         // it the idle frame is untouched.
-        ax.clearRect(0, 0, W0, H0);
-        ax.globalCompositeOperation = "source-over";
-        ax.globalAlpha = 1;
-        ax.drawImage(idle, 0, 0);
-        ax.globalCompositeOperation = "destination-out";
-        ax.globalAlpha = mix;
-        ax.drawImage(mask, 0, 0);
-        ax.globalCompositeOperation = "destination-over";
-        ax.globalAlpha = 1;
-        ax.drawImage(getElfBlendCanvas("b", W0, H0), 0, 0);
-        ax.globalCompositeOperation = "source-over";
+        ax2.clearRect(0, 0, W0, H0);
+        ax2.globalCompositeOperation = "source-over";
+        ax2.globalAlpha = 1;
+        ax2.drawImage(idle, 0, 0);
+        ax2.globalCompositeOperation = "destination-out";
+        ax2.globalAlpha = mix;
+        ax2.drawImage(mask ?? getElfBlendCanvas("a", W0, H0), 0, 0);
+        ax2.globalCompositeOperation = "destination-over";
+        ax2.globalAlpha = 1;
+        ax2.drawImage(getElfBlendCanvas("b", W0, H0), 0, 0);
+        ax2.globalCompositeOperation = "source-over";
         g.drawImage(getElfBlendCanvas("a", W0, H0), dx, dy, w, ELF_H);
       } else {
         g.drawImage(mix >= 0.5 ? cast : idle, dx, dy, w, ELF_H);
@@ -7064,7 +8603,10 @@ const SPRITE_H: Record<string, number> = {
   boss: 3.3,
 };
 
-function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number) {
+// Draws the monster body only and returns the sprite's top offset;
+// HP bars / badges are a separate pass (drawMonsterBars) so the
+// 月光藤蔓 front vines can cover the body without covering the bars.
+function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number): number {
   const frozen = m.freeze > 0 || m.stun > 0;
   // --- Pose frame for this instant, drawn as ONE sprite, never a
   // blend: each pose frame is an independent painting of the monster
@@ -7124,13 +8666,14 @@ function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number) {
   {
     const shY = m.fly ? ROAD_Y + 16 : m.y + m.r + 11;
     const shW = dispW * (m.fly ? 0.30 : 0.38);
-    const shA = m.fly ? 0.20 : 0.34;
+    const shA = m.fly ? 0.20 : 0.44;
     const shGrad = g.createRadialGradient(m.x, shY, 1, m.x, shY, shW);
     shGrad.addColorStop(0, `rgba(3,6,16,${shA})`);
+    shGrad.addColorStop(0.62, `rgba(3,6,16,${shA * 0.55})`);
     shGrad.addColorStop(1, "rgba(3,6,16,0)");
     g.fillStyle = shGrad;
     g.beginPath();
-    g.ellipse(m.x, shY, shW, shW * 0.26, 0, 0, Math.PI * 2);
+    g.ellipse(m.x, shY, shW, shW * 0.17, 0, 0, Math.PI * 2);
     g.fill();
   }
 
@@ -7237,31 +8780,51 @@ function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number) {
   g.translate(m.x + atkDx, m.y + flyBob + bobY + atkDy);
   g.rotate(sway + atkRot);
   g.scale(stretchX * atkScale, flap * atkScale);
-  if (hasSprite) {
-    if (m.hitFlash > 0) g.filter = "brightness(2.4) saturate(0.35)";
-    g.drawImage(img, leftOff, topOff, dispW, dispH);
-    if (m.hitFlash > 0) g.filter = "none";
-  } else {
-    g.fillStyle = m.color;
-    g.beginPath();
-    g.arc(0, 0, m.r, 0, Math.PI * 2);
-    g.fill();
-  }
-  if (frozen) {
-    g.fillStyle = "rgba(165,243,252,0.45)";
-    rr(g, leftOff - 3, topOff - 3, dispW + 6, dispH + 6, 8);
-    g.fill();
-  }
+  // B 卡通夸张风怪物（cartoon.ts）：占位/脚线/血条位置与旧精灵一致，
+  // 步伐扇翅由 walkPhase、攻击动作由 attackT 脉冲驱动。
+  void hasSprite;
+  void img;
+  void leftOff;
+  drawCartoonMonster(g, m.type, m.r, {
+    walkPhase: m.walkPhase,
+    attackPulse:
+      m.attackT > 0 && m.attackDur > 0
+        ? Math.sin((1 - m.attackT / m.attackDur) * Math.PI)
+        : 0,
+    frozen,
+    hitFlash: m.hitFlash > 0,
+    fly: m.fly,
+    now,
+  });
   if (m.burnTime > 0) {
-    g.fillStyle = "rgba(249,115,22,0.75)";
-    g.beginPath();
-    g.arc(-dispW * 0.25, topOff + 6 + Math.sin(now / 90) * 2, 5, 0, Math.PI * 2);
-    g.arc(dispW * 0.2, topOff + 10, 4, 0, Math.PI * 2);
-    g.fill();
+    // 燃烧：卡通火团贴身冒（粗描边大色块）
+    for (let i = 0; i < 4; i++) {
+      const fx = (i - 1.5) * dispW * 0.22 + Math.sin(now / 160 + i * 2.2 + m.uid) * 3;
+      const fy = topOff + dispH * (0.52 - (i % 2) * 0.2);
+      const fr = 9 + Math.sin(now / 130 + i * 1.7) * 2.6;
+      g.save();
+      g.lineJoin = "round";
+      g.strokeStyle = "#241133";
+      g.lineWidth = 3.2;
+      g.fillStyle = i % 2 ? "#ff922b" : "#e8590c";
+      g.beginPath();
+      g.ellipse(fx, fy, fr * 0.72, fr * 1.25, 0, 0, Math.PI * 2);
+      g.stroke();
+      g.fill();
+      g.fillStyle = "#ffd23f";
+      g.beginPath();
+      g.ellipse(fx, fy + fr * 0.24, fr * 0.4, fr * 0.72, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    }
   }
   g.restore();
+  return topOff;
+}
 
-  // HP / shield bars, above the sprite's head
+// HP / shield bars, name, buff badges and the hard-control countdown
+// above the sprite's head — drawn after the 月光藤蔓 front layer.
+function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number) {
   const bw = Math.max(36, m.r * 2);
   const bx = m.x - bw / 2;
   const by = m.y + topOff - 12;
@@ -7292,6 +8855,12 @@ function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number) {
   if (m.resistShred > 0 && !m.ctrlImmune) badges.push({ text: `削抗-${m.resistShred}%`, color: "#67e8f9" });
   if (m.aaResist >= 20) badges.push({ text: `平A减伤${m.aaResist}%`, color: "#fcd34d" });
   if (m.poisonStacks > 0) badges.push({ text: `毒×${m.poisonStacks}`, color: "#bef264" });
+  // 元素附着 badge: the aura a pairing hit would react with, with
+  // its remaining seconds so the player can time the combo.
+  if (m.aura && m.auraT > 0) {
+    const meta = REACTION_ELEMENT_META[m.aura];
+    badges.push({ text: `${meta.icon}${meta.label} ${m.auraT.toFixed(0)}s`, color: meta.color });
+  }
   if (m.vulnT > 0 && m.vulnPct > 0) badges.push({ text: `易伤+${Math.round(m.vulnPct * 100)}%`, color: "#fcd34d" });
   if (badges.length) {
     g.font = "bold 9px system-ui, sans-serif";
@@ -7327,3 +8896,5 @@ function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number) {
     g.fillText(label, m.x, cy + 2);
   }
 }
+
+void ARC_PALETTE;

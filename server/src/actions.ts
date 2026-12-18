@@ -68,6 +68,83 @@ const saveDataSchema = z.object({
     .array(z.number().int().min(1).max(5))
     .length(16)
     .default([1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]),
+  // Claimed 战力里程碑 thresholds (one-time rewards). Legacy saves
+  // predate the field and parse with the empty default.
+  powerMilestonesClaimed: z
+    .array(z.number().int().min(0).max(10000000))
+    .max(20)
+    .default([]),
+  // 历史最高战力： the highest total power this account has ever
+  // reached (kept even if a weaker weapon is equipped later).
+  powerPeak: z.number().int().min(0).max(10000000).default(0),
+  // 抽奖加成： levels (0-10) of the 30 lottery bonuses, indexed by
+  // LOTTERY_BONUSES order in client/src/gameData.ts (红5 金7 紫8
+  // 蓝6 白4). lotteryPity counts draws since the last gold-or-
+  // better (30 = guaranteed); lotteryDraws is the lifetime total.
+  // Legacy saves predate all three and parse with the defaults.
+  lotteryLevels: z
+    .array(z.number().int().min(0).max(10))
+    .length(30)
+    .default(Array.from({ length: 30 }, () => 0)),
+  lotteryPity: z.number().int().min(0).max(29).default(0),
+  lotteryDraws: z.number().int().min(0).max(1000000).default(0),
+  // 魔法水晶球 (crystal balls): the lottery currency — bought with
+  // coins up to a daily limit (ballBuyDate "YYYY-MM-DD" + how many
+  // were bought that day) and granted by level rewards. Legacy saves
+  // predate all three and parse with the defaults.
+  crystalBalls: z.number().int().min(0).max(999999).default(0),
+  ballBuyDate: z.string().max(10).default(""),
+  ballBoughtToday: z.number().int().min(0).max(999).default(0),
+  // 宠物系统： petCoins is the pet shop's special currency (battle
+  // settlement; legacy saves get the 50-coin starter grant once via
+  // this default, then the stored balance rules). pets is the whole
+  // inventory — speciesId 1-7, realm 0-5 （恶魔..魔神）, points 0-9
+  // toward the next realm; equippedPetUid is the 出战 pet (null =
+  // none). Legacy saves predate all three and parse with defaults.
+  petCoins: z.number().int().min(0).max(99999999).default(50),
+  pets: z
+    .array(
+      z.object({
+        uid: z.string().min(1).max(64),
+        speciesId: z.number().int().min(1).max(7),
+        realm: z.number().int().min(0).max(5),
+        points: z.number().int().min(0).max(9),
+      }),
+    )
+    .max(300)
+    .default([]),
+  equippedPetUid: z.string().max(64).nullable().default(null),
+  // 阵法： three formation slots (uid or null per slot, scales
+  // 100%/70%/40%). Legacy saves carry only equippedPetUid; loadSave
+  // folds it into slot 1. equippedPetUid is kept in sync as slot 1
+  // for older clients.
+  formationPetUids: z.array(z.string().max(64).nullable()).max(3).default([]),
+  // 每日副本 last completed date "YYYY-MM-DD" (local) and 挂机 idle
+  // accrual anchor (epoch ms, 0 = timer not started yet).
+  petDungeonDate: z.string().max(10).default(""),
+  petIdleAt: z.number().int().min(0).max(9999999999999).default(0),
+  // 武器核心宝石： the whole gem inventory (kindId 1-15 encodes the
+  // category: 1-5 攻击 / 6-10 控制 / 11-15 生存； quality 0-7 =
+  // 白绿蓝紫橙金红彩虹； points 0-9 = swallow progress toward the
+  // next quality, 吞噬同品质宝石升品质）, the 15 socket uids (5 per
+  // category), the draw pity counter (draws since the last 橙色+)
+  // and the lifetime draw total. Legacy saves predate all four (and
+  // pre-swallow saves predate points) and parse with the defaults —
+  // never rejected, never wiped.
+  gems: z
+    .array(
+      z.object({
+        uid: z.string().min(1).max(64),
+        kindId: z.number().int().min(1).max(15),
+        quality: z.number().int().min(0).max(7),
+        points: z.number().int().min(0).max(9).default(0),
+      }),
+    )
+    .max(300)
+    .default([]),
+  gemSockets: z.array(z.string().max(64).nullable()).max(15).default([]),
+  gemPity: z.number().int().min(0).max(59).default(0),
+  gemDraws: z.number().int().min(0).max(1000000).default(0),
 });
 
 type SaveData = z.infer<typeof saveDataSchema>;
@@ -101,6 +178,33 @@ const saveResponse = z.object({
   fragments: z.number(),
   normalRanks: z.array(z.number()),
   skillRanks: z.array(z.number()),
+  powerMilestonesClaimed: z.array(z.number()),
+  powerPeak: z.number(),
+  lotteryLevels: z.array(z.number()),
+  lotteryPity: z.number(),
+  lotteryDraws: z.number(),
+  crystalBalls: z.number(),
+  ballBuyDate: z.string(),
+  ballBoughtToday: z.number(),
+  petCoins: z.number(),
+  pets: z.array(
+    z.object({
+      uid: z.string(),
+      speciesId: z.number(),
+      realm: z.number(),
+      points: z.number(),
+    }),
+  ),
+  equippedPetUid: z.string().nullable(),
+  formationPetUids: z.array(z.string().nullable()),
+  petDungeonDate: z.string(),
+  petIdleAt: z.number(),
+  gems: z.array(
+    z.object({ uid: z.string(), kindId: z.number(), quality: z.number(), points: z.number() }),
+  ),
+  gemSockets: z.array(z.string().nullable()),
+  gemPity: z.number(),
+  gemDraws: z.number(),
   updatedAt: z.string(),
 });
 
@@ -122,7 +226,62 @@ function defaultSave(): SaveData {
     fragments: 0,
     normalRanks: [1, 1, 1, 1, 1, 1],
     skillRanks: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+    powerMilestonesClaimed: [],
+    powerPeak: 0,
+    lotteryLevels: Array.from({ length: 30 }, () => 0),
+    lotteryPity: 0,
+    lotteryDraws: 0,
+    crystalBalls: 0,
+    ballBuyDate: "",
+    ballBoughtToday: 0,
+    petCoins: 50,
+    pets: [],
+    equippedPetUid: null,
+    formationPetUids: [null, null, null],
+    petDungeonDate: "",
+    petIdleAt: 0,
+    gems: [],
+    gemSockets: Array.from({ length: 15 }, () => null),
+    gemPity: 0,
+    gemDraws: 0,
   };
+}
+
+// Gem inventory cleanup: unique uids (first wins) and swallow
+// points clamped to 0-9, zeroed at 彩虹 (quality 7, the cap).
+function normalizeGems(data: SaveData): SaveData["gems"] {
+  const seen = new Set<string>();
+  return (data.gems ?? []).filter((gem) => {
+    if (seen.has(gem.uid)) return false;
+    seen.add(gem.uid);
+    return true;
+  }).map((gem) => ({
+    ...gem,
+    points: gem.quality >= 7 ? 0 : Math.max(0, Math.min(9, Math.floor(gem.points) || 0)),
+  }));
+}
+
+// Gem sockets: exactly 15 entries, only uids that exist in the
+// inventory, each gem in a socket of its own category (sockets
+// 0-4 攻击 / 5-9 控制 / 10-14 生存； kindId 1-5 / 6-10 / 11-15),
+// no gem socketed twice, and one kind socketed at most once (the
+// first socket wins). Mirrors socketedGems in client gameData.
+function normalizeGemSockets(data: SaveData): Array<string | null> {
+  const byUid = new Map(normalizeGems(data).map((g) => [g.uid, g]));
+  const seenUid = new Set<string>();
+  const seenKind = new Set<number>();
+  return Array.from({ length: 15 }, (_, socket) => {
+    const uid = data.gemSockets?.[socket] ?? null;
+    if (!uid || seenUid.has(uid)) return null;
+    const gem = byUid.get(uid);
+    if (!gem) return null;
+    const socketCat = socket < 5 ? 0 : socket < 10 ? 1 : 2;
+    const kindCat = gem.kindId <= 5 ? 0 : gem.kindId <= 10 ? 1 : 2;
+    if (socketCat !== kindCat || seenKind.has(gem.kindId)) return null;
+    seenUid.add(uid);
+    seenKind.add(gem.kindId);
+    return uid;
+  });
 }
 
 // Leaderboard score: best waves held per level, weighted by the
@@ -132,6 +291,100 @@ function scoreWeightForLevel(level: number): number {
   if (level <= 30) return 1;
   if (level <= 65) return 2;
   return 5;
+}
+
+// Total 战力 (combat power) derived from a save, mirroring
+// computePower in client/src/gameData.ts — keep the two in sync.
+// Full build = 10,500,000 (gems added 500,000 on top).
+// All 22 cards count by permanent rank (skill ids 1-8 高级， 9-16
+// 传说）, plus the equipped weapon, the 30 抽奖加成 bonus levels
+// (红5 金7 紫8 蓝6 白4 by LOTTERY_BONUSES index; per-level power
+// 8000/4000/2500/1500/750, slot max exactly 1,000,000) and the pet
+// body (the formation's three pets at 100%/70%/40%, capped at
+// the 2,700,000 pet slot; the 700,000
+// 阵法 reserve and 衣服 contribute 0 until those systems exist).
+// Full build = 10,000,000; a new account = 190,000.
+const RANK_POWER_FRACTION = [0.04, 0.12, 0.28, 0.55, 1];
+const WEAPON_POWER: Record<number, number> = {
+  0: 30000,
+  1: 180000,
+  2: 360000,
+  3: 540000,
+  4: 750000,
+  5: 720000,
+  6: 975000,
+  7: 1500000,
+  8: 1200000,
+};
+
+function powerOf(save: SaveData): number {
+  const rankPower = (maxPerCard: number, rank: number) => {
+    const r = Math.max(1, Math.min(5, Math.floor(rank) || 1));
+    return Math.round(maxPerCard * RANK_POWER_FRACTION[r - 1]!);
+  };
+  let total = WEAPON_POWER[save.equippedWeapon] ?? WEAPON_POWER[0]!;
+  for (const rank of normalizeNormalRanks(save.normalRanks)) total += rankPower(120000, rank);
+  save.skillRanks.forEach((rank, i) => {
+    total += rankPower(i < 8 ? 160000 : 250000, rank);
+  });
+  // 抽奖加成 per-level power by index band: 0-4 红， 5-11 金，
+  // 12-19 紫， 20-25 蓝， 26-29 白 (mirrors LOTTERY_BONUSES order).
+  const lotteryPerLevel = (i: number) =>
+    i < 5 ? 8000 : i < 12 ? 4000 : i < 20 ? 2500 : i < 26 ? 1500 : 750;
+  (save.lotteryLevels ?? []).forEach((lv, i) => {
+    total += lotteryPerLevel(i) * Math.max(0, Math.min(10, Math.floor(lv) || 0));
+  });
+  // Pet+formation: three formation slots at 100%/70%/40%.
+  // Per-species 魔神 power by speciesId 1-7 （星尘小蝙蝠/史莱姆
+  // 900k, 月光独角兽/精灵龙 1,400k, 永恒古龙/凤凰/麒麟 2,000k), realm
+  // fraction 恶魔2% 魔将6% 魔王14% 魔尊30% 魔皇58% 魔神100% with
+  // banked points interpolating toward the next realm.
+  const petPowerMax: Record<number, number> = {
+    1: 900000,
+    2: 900000,
+    3: 1400000,
+    4: 1400000,
+    5: 2000000,
+    6: 2000000,
+    7: 2000000,
+  };
+  const realmFraction = [0.02, 0.06, 0.14, 0.3, 0.58, 1];
+  // Formation: three slots at 100%/70%/40%, capped at 2,700,000.
+  const slotScales = [1, 0.7, 0.4];
+  let formationTotal = 0;
+  const seenFormation = new Set<string>();
+  normalizeFormation(save).forEach((uid, slot) => {
+    if (!uid || seenFormation.has(uid)) return;
+    seenFormation.add(uid);
+    const pet = (save.pets ?? []).find((x) => x.uid === uid);
+    if (!pet) return;
+    const max = petPowerMax[pet.speciesId] ?? 0;
+    const realm = Math.max(0, Math.min(5, Math.floor(pet.realm) || 0));
+    const here = realmFraction[realm]!;
+    const next = realmFraction[Math.min(5, realm + 1)]!;
+    const frac =
+      realm >= 5 ? 1 : here + (next - here) * (Math.max(0, Math.min(9, pet.points)) / 10);
+    formationTotal += Math.round(Math.round(max * frac) * (slotScales[slot] ?? 0));
+  });
+  total += Math.min(2700000, formationTotal);
+  // 武器核心宝石： socketed gems by quality （白667 绿1667 蓝3333
+  // 紫6000 橙10000 金16667 红25000 彩虹33334), banked swallow
+  // points interpolating toward the next quality, capped at the
+  // 500,000 gem slot (mirrors gemPower in client gameData).
+  const gemPowerByQuality = [667, 1667, 3333, 6000, 10000, 16667, 25000, 33334];
+  const gemByUid = new Map(normalizeGems(save).map((g) => [g.uid, g]));
+  let gemTotal = 0;
+  for (const uid of normalizeGemSockets(save)) {
+    if (!uid) continue;
+    const gem = gemByUid.get(uid);
+    if (!gem) continue;
+    const q = Math.max(0, Math.min(7, Math.floor(gem.quality) || 0));
+    const here = gemPowerByQuality[q] ?? 0;
+    gemTotal +=
+      q >= 7 ? here : Math.round(here + ((gemPowerByQuality[q + 1] ?? here) - here) * (gem.points / 10));
+  }
+  total += Math.min(500000, gemTotal);
+  return total;
 }
 
 function statsOf(save: SaveData): { totalWaves: number; score: number; highestLevel: number } {
@@ -170,7 +423,11 @@ async function hashPassword(password: string, saltHex: string): Promise<string> 
   return toHex(new Uint8Array(bits));
 }
 
-const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+// Login sessions last a year and slide forward on use (see
+// requireAccount), so an active player who opens the game is
+// auto-logged-in and never asked to re-login (user-fixed
+// 2026-12-18). Only a manual logout or a year of absence ends one.
+const SESSION_MS = 365 * 24 * 60 * 60 * 1000;
 
 async function createSession(ctx: Ctx, accountId: number): Promise<string> {
   const db = ctx.db<typeof schema>();
@@ -191,16 +448,66 @@ async function requireAccount(ctx: Ctx, token: string) {
   if (!session || session.expiresAt.getTime() < Date.now()) {
     throw new Error("登录已过期，请重新登录");
   }
+  // Sliding renewal: once half the session's life is used, push the
+  // expiry a full year out again — opening the game keeps the
+  // login alive indefinitely.
+  if (session.expiresAt.getTime() - Date.now() < SESSION_MS / 2) {
+    await db
+      .update(schema.sessions)
+      .set({ expiresAt: new Date(Date.now() + SESSION_MS) })
+      .where(eq(schema.sessions.token, token));
+  }
   const [account] = await db.select().from(schema.accounts).where(eq(schema.accounts.id, session.accountId));
   if (!account) throw new Error("账号不存在，请重新登录");
   return account;
 }
 
-async function loadSave(ctx: Ctx, accountId: number): Promise<z.infer<typeof saveResponse>> {
+// Formation slots: exactly three entries, deduped, only uids that
+// exist in the inventory; a legacy equippedPetUid becomes slot 1.
+function normalizeFormation(data: SaveData): Array<string | null> {
+  const owned = new Set((data.pets ?? []).map((pet) => pet.uid));
+  const raw =
+    data.formationPetUids && data.formationPetUids.length > 0
+      ? data.formationPetUids
+      : [data.equippedPetUid ?? null, null, null];
+  const seen = new Set<string>();
+  return [0, 1, 2].map((slot) => {
+    const uid = raw[slot] ?? null;
+    if (!uid || !owned.has(uid) || seen.has(uid)) return null;
+    seen.add(uid);
+    return uid;
+  });
+}
+
+// 管理员测验号 (user-fixed 2026-12-18): the account named 玩家001
+// is an admin test account — every currency is topped up to its
+// cap on load and on every save (spending never sticks), and the
+// account is excluded from both leaderboards. Testing only.
+export const ADMIN_USERNAME = "玩家001";
+
+function isAdmin(username: string): boolean {
+  return username === ADMIN_USERNAME;
+}
+
+function topUpAdminCurrencies(data: SaveData): SaveData {
+  return {
+    ...data,
+    coins: 99999999,
+    fragments: 999999,
+    crystalBalls: 999999,
+    petCoins: 99999999,
+  };
+}
+
+async function loadSave(
+  ctx: Ctx,
+  account: { id: number; username: string },
+): Promise<z.infer<typeof saveResponse>> {
+  const accountId = account.id;
   const db = ctx.db<typeof schema>();
   const [row] = await db.select().from(schema.saves).where(eq(schema.saves.accountId, accountId));
   if (!row) {
-    const fresh = defaultSave();
+    const fresh = isAdmin(account.username) ? topUpAdminCurrencies(defaultSave()) : defaultSave();
     const now = new Date();
     await db.insert(schema.saves).values({
       accountId,
@@ -213,9 +520,13 @@ async function loadSave(ctx: Ctx, accountId: number): Promise<z.infer<typeof sav
     return { ...fresh, progress: normalizeProgress(fresh.progress), updatedAt: now.toISOString() };
   }
   const parsed = saveDataSchema.safeParse(JSON.parse(row.data));
-  const data = parsed.success ? parsed.data : defaultSave();
+  const raw = parsed.success ? parsed.data : defaultSave();
+  const data = isAdmin(account.username) ? topUpAdminCurrencies(raw) : raw;
   return {
     ...data,
+    gems: normalizeGems(data),
+    gemSockets: normalizeGemSockets(data),
+    formationPetUids: normalizeFormation(data),
     normalRanks: normalizeNormalRanks(data.normalRanks),
     progress: normalizeProgress(data.progress),
     updatedAt: row.updatedAt.toISOString(),
@@ -252,7 +563,7 @@ export const Actions = {
         .returning();
       if (!account) throw new Error("注册失败，请重试");
       const token = await createSession(ctx, account.id);
-      const save = await loadSave(ctx, account.id);
+      const save = await loadSave(ctx, account);
       ctx.invalidateQueries();
       return { token, username: account.username, save };
     },
@@ -275,7 +586,7 @@ export const Actions = {
       const hash = await hashPassword(args.password, account.salt);
       if (hash !== account.passwordHash) throw new Error("用户名或密码不正确");
       const token = await createSession(ctx, account.id);
-      const save = await loadSave(ctx, account.id);
+      const save = await loadSave(ctx, account);
       return { token, username: account.username, save };
     },
   }),
@@ -297,7 +608,7 @@ export const Actions = {
     response: z.object({ username: z.string(), save: saveResponse }),
     async handler(ctx, args) {
       const account = await requireAccount(ctx, args.token);
-      const save = await loadSave(ctx, account.id);
+      const save = await loadSave(ctx, account);
       return { username: account.username, save };
     },
   }),
@@ -309,11 +620,17 @@ export const Actions = {
     async handler(ctx, args): Promise<{ ok: true; updatedAt: string }> {
       const account = await requireAccount(ctx, args.token);
       const db = ctx.db<typeof schema>();
-      const cleanSave: SaveData = {
+      const baseSave: SaveData = {
         ...args.save,
+        gems: normalizeGems(args.save),
+        gemSockets: normalizeGemSockets(args.save),
+        formationPetUids: normalizeFormation(args.save),
+        equippedPetUid: normalizeFormation(args.save)[0] ?? null,
         normalRanks: normalizeNormalRanks(args.save.normalRanks),
         progress: normalizeProgress(args.save.progress),
       };
+      // 管理员测验号： currencies refill to cap on every save.
+      const cleanSave = isAdmin(account.username) ? topUpAdminCurrencies(baseSave) : baseSave;
       const { totalWaves, score, highestLevel } = statsOf(cleanSave);
       const now = new Date();
       await db
@@ -344,7 +661,7 @@ export const Actions = {
   }),
 
   leaderboard: defineAction({
-    description: "Returns the top 50 players ranked by leaderboard score (best waves held per level, weighted by each level's fixed difficulty band), plus the caller's own rank when logged in.",
+    description: "Returns two top-50 boards: leaderboard score (best waves held per level, weighted by each level's fixed difficulty band) and total 战力 (combat power from card ranks and the equipped weapon), plus the caller's own ranks when logged in.",
     request: z.object({ token: z.string().max(128).optional() }),
     response: z.object({
       entries: z.array(
@@ -354,10 +671,21 @@ export const Actions = {
           score: z.number(),
           totalWaves: z.number(),
           highestLevel: z.number(),
+          power: z.number(),
+          isMe: z.boolean(),
+        }),
+      ),
+      powerEntries: z.array(
+        z.object({
+          rank: z.number(),
+          username: z.string(),
+          power: z.number(),
+          highestLevel: z.number(),
           isMe: z.boolean(),
         }),
       ),
       myRank: z.number().nullable(),
+      myPowerRank: z.number().nullable(),
       totalPlayers: z.number(),
     }),
     async handler(ctx, args) {
@@ -377,22 +705,49 @@ export const Actions = {
           score: schema.saves.score,
           totalStars: schema.saves.totalStars,
           highestLevel: schema.saves.highestLevel,
+          data: schema.saves.data,
         })
         .from(schema.saves)
         .innerJoin(schema.accounts, eq(schema.accounts.id, schema.saves.accountId))
         .orderBy(desc(schema.saves.score), desc(schema.saves.totalStars), desc(schema.saves.highestLevel));
-      const ranked = rows.map((row, i) => ({
+      // 管理员测验号不上排行榜： excluded from both boards and the
+      // player count, so test progress never pollutes the ranks.
+      const visibleRows = rows.filter((row) => !isAdmin(row.username));
+      const withPower = visibleRows.map((row) => {
+        let power = 0;
+        try {
+          const parsed = saveDataSchema.safeParse(JSON.parse(row.data));
+          if (parsed.success) power = powerOf(parsed.data);
+        } catch {
+          power = 0;
+        }
+        return { ...row, power };
+      });
+      const ranked = withPower.map((row, i) => ({
         rank: i + 1,
         username: row.username,
         score: row.score,
         totalWaves: row.totalStars,
         highestLevel: row.highestLevel,
+        power: row.power,
         isMe: myId !== null && row.accountId === myId,
       }));
+      const powerRanked = [...withPower]
+        .sort((a, b) => b.power - a.power || b.score - a.score)
+        .map((row, i) => ({
+          rank: i + 1,
+          username: row.username,
+          power: row.power,
+          highestLevel: row.highestLevel,
+          isMe: myId !== null && row.accountId === myId,
+        }));
       const mine = ranked.find((r) => r.isMe);
+      const myPower = powerRanked.find((r) => r.isMe);
       return {
         entries: ranked.slice(0, 50),
+        powerEntries: powerRanked.slice(0, 50),
         myRank: mine ? mine.rank : null,
+        myPowerRank: myPower ? myPower.rank : null,
         totalPlayers: ranked.length,
       };
     },

@@ -1,6 +1,13 @@
-// Battle screen: landscape canvas battlefield with the card bar inside the
-// game screen — bottom-left toggle between normal and skill cards, normal
-// card countdown at the bottom-right, pause / speed / fullscreen controls.
+// Battle screen: landscape canvas battlefield with a moonlight-crystal
+// HUD — shield HP + WAVE plaques top-left, the round looping-CD row at
+// the top centre, three round buttons top-right; the bottom bar holds
+// ONE crystal card zone at a time (user, 2026-12-14: back to the
+// original single-zone layout, never both zones on screen together):
+// the bottom-left toggle button switches the zone between the
+// normal-card hand and the advanced/legendary skill medallions, the
+// six-element counter strip stays pinned above the zone either way,
+// and the far-right draw pile generates the next normal card
+// bottom-up with no seconds shown anywhere.
 
 import { useEffect, useRef, useState } from "react";
 import {
@@ -8,18 +15,38 @@ ELEMENT_META,
 ELEMENT_ORDER,
 MONSTER_TYPES,
 NORMAL_CARD_INTERVAL,
+NORMAL_FIRE_R,
 NORMAL_HAND_LIMIT,
+NORMAL_POISON_R,
+NORMAL_THORN_R,
+NORMAL_WIND_R,
 PARTICLES_PER_ELEMENT,
+coinReward,
+crystalBallReward,
+fragmentReward,
+lotteryStats,
 normalById,
+petSkillDesc,
+petSpeciesById,
+PET_REALMS,
 skillById,
 skillRankMults,
 type ElementKey,
+type GemStats,
 type LevelDef,
 } from "./gameData";
 import {
+BATTLE_VIEW_H,
+BATTLE_VIEW_W,
+BATTLE_VIEW_X,
+BATTLE_VIEW_Y,
+BATTLE_ZOOM,
+castPetSkill,
 GROUND_BOTTOM,
 GROUND_TOP,
 H,
+PET_SKILL_HITS_PER_CHARGE,
+PET_SKILL_MAX_CHARGES,
 ROAD_Y,
 W,
 clearTrainingEffects,
@@ -31,24 +58,27 @@ resetTrainingDummies,
 selectNormal,
 selectSkill,
 stepBattle,
+type FormationPet,
 tapBattle,
 type BattlePhase,
 type BattleState,
 type HandCard,
 } from "./engine";
 import { drawScene } from "./draw";
-import { SPRITE_URLS } from "./sprites";
 import { NormalCardFace, SkillOrb } from "./cards";
-import { SKILL_ART, NORMAL_ART } from "./cardArt";
+import { CardMotif, CartoonMonsterThumb, PetPortrait } from "./cartoonArt";
 import { audio } from "./audio";
-import battleBg from "./assets/battle-bg-v4.webp";
 
 export interface BattleResult {
   won: boolean;
+  // Waves held: earliest uncleared wave - 1 (engine heldWaves).
   wavesCleared: number;
   totalWaves: number;
   coinsEarned: number;
+  bossKills: number;
   seenTypes: string[];
+  // Lost because the level time limit ran out (not the tower).
+  timedOut: boolean;
 }
 
 interface Hud {
@@ -58,7 +88,20 @@ interface Hud {
   total: number;
   wave: number;
   totalWaves: number;
+  wavesCleared: number;
+  // Seconds until the next wave starts spawning on its countdown
+  // (null on the final wave / in training). The next wave comes
+  // whether or not the current one is cleared.
   nextWaveIn: number | null;
+  // Seconds left on the whole-level time limit (null = untimed).
+  timeLeft: number | null;
+  // Boss warning state: final wave incoming, or the Boss is out.
+  bossIncoming: boolean;
+  bossAlive: boolean;
+  // Field cap: too many monsters alive — spawning and the wave
+  // countdown are paused (level time limit keeps running).
+  spawnPaused: boolean;
+  aliveCount: number;
   controlledCount: number;
   coins: number;
   normalTimer: number;
@@ -72,6 +115,10 @@ interface Hud {
   castingNormalUid: number | null;
   paused: boolean;
   speed: number;
+  petCharges: number;
+  petChargeFrac: number;
+  towerShield: number;
+  phoenixRevivePct: number;
   message: string;
   phase: BattlePhase;
 }
@@ -84,7 +131,14 @@ function snapshot(s: BattleState): Hud {
     total: s.queue.length + s.monsters.length,
     wave: s.wave,
     totalWaves: s.totalWaves,
-    nextWaveIn: s.waveResting ? Math.max(0, Math.ceil(s.waveTimer)) : null,
+    wavesCleared: s.wavesCleared,
+    nextWaveIn:
+      !s.training && s.wave < s.totalWaves ? Math.max(0, Math.ceil(s.waveTimer)) : null,
+    timeLeft: s.timeLimit !== null ? Math.max(0, Math.ceil(s.timeLimit - s.elapsed)) : null,
+    bossIncoming: !s.training && s.wave === s.totalWaves - 1,
+    bossAlive: s.monsters.some((m) => !m.dead && !m.dummy && m.tier === "Boss"),
+    spawnPaused: s.spawnPaused,
+    aliveCount: s.monsters.reduce((n, m) => n + (m.dead ? 0 : 1), 0),
     controlledCount: s.monsters.filter((m) => !m.dead && (m.freeze > 0 || m.root > 0 || m.stun > 0)).length,
     coins: s.coinsEarned,
     // Raw seconds remaining until the next normal card is dealt; the
@@ -100,6 +154,11 @@ function snapshot(s: BattleState): Hud {
     castingNormalUid: s.castingNormalUid,
     paused: s.paused,
     speed: s.speed,
+    petCharges: s.petCharges,
+    petChargeFrac:
+      s.petCharges >= PET_SKILL_MAX_CHARGES ? 1 : Math.min(1, s.petChargeHits / PET_SKILL_HITS_PER_CHARGE),
+    towerShield: Math.round(s.towerShield),
+    phoenixRevivePct: s.phoenixRevivePct,
     message: s.messageT > 0 ? s.message : "",
     phase: s.phase,
   };
@@ -124,6 +183,9 @@ interface DragInfo {
   scale: number;
   ox: number;
   oy: number;
+  // Training-camp skill row: a mostly-horizontal swipe inside the
+  // card bar is a SCROLL through all 16 cards, not a cast drag.
+  scrollLocked?: boolean;
 }
 
 // Ground-target radius a card will actually use, for the drag preview
@@ -134,23 +196,22 @@ function previewRadius(kind: "skill" | "normal", id: number, star: number, rank:
     const r = base[id];
     return r ? r * skillRankMults(rank).range : 0;
   }
+  // Four-star shapes (mirrors engine castNormalAt): gold 4★ forms
+  // cover the whole road, so their ring spans the battlefield.
   switch (id) {
     case 1:
-      return 60 + star * 12;
+      return NORMAL_FIRE_R[star - 1] ?? 64;
     case 2: {
-      // 冰锥术： each cone freezes within coneR of its landing point;
-      // the ring covers the whole cone spread (mirrors engine case 2).
-      const coneR = 78 * (1 + 0.05 * (rank - 1));
-      return coneR * (star === 1 ? 1 : star === 2 ? 1.85 : 2.5);
+      if (star === 4) return 600; // 全屏冻结
+      const coneR = (star === 3 ? 98 : 78) * (1 + 0.05 * (rank - 1));
+      return coneR * (star === 1 ? 1 : star === 2 ? 1.85 : 2.45);
     }
     case 3:
-      return (70 + star * 12) * (1 + 0.05 * (rank - 1));
+      return star === 4 ? 600 : (NORMAL_THORN_R[star - 1] ?? 78) * (1 + 0.05 * (rank - 1));
     case 5:
-      return 80 * (1 + 0.05 * (rank - 1));
+      return star === 4 ? 600 : (NORMAL_POISON_R[star - 1] ?? 72) * (1 + 0.05 * (rank - 1));
     case 6:
-      // 疾风波： 1★/2★ areas from the engine; 3★ is a full-screen
-      // gale, so the preview ring spans the battlefield.
-      return star >= 3 ? 600 : star === 2 ? 145 : 90;
+      return NORMAL_WIND_R[star - 1] ?? 90;
     default:
       return 0;
   }
@@ -182,9 +243,21 @@ export function BattleScreen(props: {
   towerMax: number;
   skillRanks: number[];
   normalRanks: number[];
+  // 抽奖加成 levels from the save (30 bonuses, always on).
+  lotteryLevels?: number[];
+  // 武器核心宝石 aggregated stats from the 15 socketed gems.
+  gemStats?: GemStats;
+  // Formation pets in slot order (100%/70%/40%). Battle shows only
+  // the first beside the elf; the pet button casts all three
+  // skills together at their slot scales.
+  formation?: FormationPet[];
   // Training camp mode: practice field with dummies, all cards free,
   // no finish callback ever fires and nothing is saved.
   training?: boolean;
+  // The player's real deck, for preload priority in training (where
+  // `deck` itself is the full 16-card roster): deck cards load
+  // first, the rest of the roster trickles in behind them.
+  preloadDeck?: number[];
   onFinish: (r: BattleResult) => void;
   onExit: () => void;
 }) {
@@ -194,35 +267,56 @@ export function BattleScreen(props: {
   const finishRef = useRef(props.onFinish);
   finishRef.current = props.onFinish;
   const [hud, setHud] = useState<Hud | null>(null);
-  // Training camp: the left zone's skill row switches between 高级 and
-  // 传说 with two small tabs. Real battles have no toggle at all —
-  // the bottom bar always shows both zones side by side (skill
-  // medallions left, normal hand right), as in the reference image.
-  const [trainTab, setTrainTab] = useState<"advanced" | "legendary">("advanced");
+  // Single card zone (original layout, restored 2026-12-14): the
+  // bottom-left toggle button switches the one zone between the
+  // normal-card hand and the advanced/legendary skill medallions —
+  // the two are never on screen together. The battle opens on the
+  // normal hand (skill cards need elements the hand earns first).
+  const [cardZone, setCardZone] = useState<"normal" | "skill">("normal");
   // Tap feedback: the tapped card (and only it) lifts a little and stays
   // highlighted so the player can see which card they touched. Purely
   // visual — a tap never casts, consumes or starts a cooldown; casting
   // is drag-only. Key: "s<skillId>" or "n<handUid>".
   const [raised, setRaised] = useState<string | null>(null);
+  // Effect-loading gate (2026-12-14, user: first cast must never
+  // play a half-loaded effect): a real battle holds the simulation
+  // until the deck's sequence frames + paintings have decoded, showing
+  // progress; prep already started the download (App.tsx), so this
+  // is usually instant. Training never gates — it background-
+  // preloads the full set on entry instead.
+  const [fxLoad, setFxLoad] = useState<{ done: number; total: number } | null>(null);
+  const fxReadyRef = useRef(false);
 
   useEffect(() => {
     const s = props.training
-      ? createTraining(props.deck, props.weaponId, { skill: props.skillRanks, normal: props.normalRanks })
+      ? createTraining(props.deck, props.weaponId, { skill: props.skillRanks, normal: props.normalRanks }, props.lotteryLevels, props.formation ?? [], props.gemStats)
       : createBattle(props.level.id, props.waves, props.deck, props.weaponId, props.towerMax, props.mods, {
           skill: props.skillRanks,
           normal: props.normalRanks,
-        });
+        }, props.lotteryLevels, props.formation ?? [], props.gemStats);
     stateRef.current = s;
+    // Battle core first (2026-12-15 loading fix): background, tower,
+    // elf and only this fight's monster types load at core priority,
+    // ahead of every effect frame in the queue — the field is never
+    // again left half-empty behind megabytes of sequence art.
+    // B 卡通夸张风：背景/高塔/主角/怪物/22 张特效全部代码绘制，
+    // 没有贴图预载与加载门，开战即完整、首放即完整。
+    fxReadyRef.current = true;
+    setFxLoad(null);
     setHud(snapshot(s));
     audio.startMusic("battle");
-    const img = new Image();
-    img.src = battleBg;
-    const assets = { bg: img };
+    const assets = { bg: null };
     // Render scale for the canvas bitmap: the element is CSS-scaled
     // (object-contain), so size the bitmap to the displayed size times
-    // the device pixel ratio (capped for frame budget) and draw the
-    // world through a matching transform — sprites stay sharp on dense
-    // phone screens instead of being upscaled from a small bitmap.
+    // the device pixel ratio and draw the world through a matching
+    // transform — the bitmap matches the screen's native pixels 1:1.
+    // Clarity pass (2026-12-14, user: this version is good but blurry):
+    // the old caps (dpr 2, renderScale 1.75) left the bitmap ~1.5x
+    // smaller than a dense phone screen in each dimension, so the
+    // browser upscaled the WHOLE battle — dragon, elf, monsters, bg —
+    // and everything read soft. Caps are now 3 / 3, which covers
+    // phones (dpr ~2.6-3, contain ~0.85-0.95 => scale ~2.4-2.8) at
+    // native resolution while still bounding huge desktop windows.
     let renderScale = 1;
     const fitCanvas = () => {
       const canvas = canvasRef.current;
@@ -231,8 +325,8 @@ export function BattleScreen(props: {
       const ch = canvas.offsetHeight;
       if (cw <= 0 || ch <= 0) return;
       const contain = Math.min(cw / W, ch / H);
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      renderScale = Math.max(1, Math.min(1.75, contain * dpr));
+      const dpr = Math.min(3, window.devicePixelRatio || 1);
+      renderScale = Math.max(1, Math.min(3, contain * dpr));
       const bw = Math.round(W * renderScale);
       const bh = Math.round(H * renderScale);
       if (canvas.width !== bw || canvas.height !== bh) {
@@ -261,13 +355,20 @@ export function BattleScreen(props: {
       // lurches when a frame arrives late.
       const steps = Math.max(1, Math.min(8, Math.ceil(dt / (1 / 120))));
       const sub = dt / steps;
-      for (let i = 0; i < steps; i++) stepBattle(s, sub);
+      if (fxReadyRef.current) {
+        for (let i = 0; i < steps; i++) stepBattle(s, sub);
+      }
       for (const f of s.fx) playFx(f);
       s.fx.length = 0;
       const canvas = canvasRef.current;
       const g = canvas?.getContext("2d");
       if (g) {
-        g.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+        // Battle camera (engine BATTLE_ZOOM/VIEW): pulled back to
+        // 0.68x so the player's field of view widens — the visible
+        // window starts at world (-254, -132) and spans ~1471x735;
+        // clientToLocal inverts the same transform for taps/drags.
+        const zs = renderScale * BATTLE_ZOOM;
+        g.setTransform(zs, 0, 0, zs, -BATTLE_VIEW_X * zs, -BATTLE_VIEW_Y * zs);
         drawScene(g, s, assets, now);
       }
       hudAcc += dt;
@@ -283,7 +384,9 @@ export function BattleScreen(props: {
           wavesCleared: s.wavesCleared,
           totalWaves: s.totalWaves,
           coinsEarned: s.coinsEarned,
+          bossKills: s.bossKills,
           seenTypes: Array.from(s.seenTypes),
+          timedOut: s.timedOut,
         };
         window.setTimeout(() => {
           if (alive) finishRef.current(result);
@@ -332,10 +435,16 @@ export function BattleScreen(props: {
       px = clientX - rect.left;
       py = clientY - rect.top;
     }
-    const scale = Math.min(dispW / W, dispH / H);
+    // Invert the battle camera: the letterboxed contain scale
+    // times BATTLE_ZOOM, with the origin shifted by the view
+    // window offset, so worldX/worldY and the drag overlay's
+    // ox + worldX * scale math land exactly where the widened
+    // scene draws them.
+    const contain = Math.min(dispW / W, dispH / H);
+    const scale = contain * BATTLE_ZOOM;
     if (!(scale > 0) || !Number.isFinite(scale)) return null;
-    const ox = (dispW - W * scale) / 2;
-    const oy = (dispH - H * scale) / 2;
+    const ox = (dispW - W * contain) / 2 - BATTLE_VIEW_X * scale;
+    const oy = (dispH - H * contain) / 2 - BATTLE_VIEW_Y * scale;
     return { px, py, scale, ox, oy, worldX: (px - ox) / scale, worldY: (py - oy) / scale };
   };
 
@@ -353,6 +462,8 @@ export function BattleScreen(props: {
   };
 
   const cardBarRef = useRef<HTMLDivElement | null>(null);
+  const skillRowRef = useRef<HTMLDivElement | null>(null);
+  const normalRowRef = useRef<HTMLDivElement | null>(null);
   const dragRef = useRef<(DragInfo & { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void }) | null>(null);
   const suppressClickRef = useRef(false);
   const [dragUi, setDragUi] = useState<DragInfo | null>(null);
@@ -443,6 +554,7 @@ export function BattleScreen(props: {
       if (ev.pointerId !== d.pointerId) return;
       const l = clientToLocal(ev.clientX, ev.clientY);
       if (!l) return;
+      const stepX = l.px - d.x;
       d.x = l.px;
       d.y = l.py;
       d.worldX = l.worldX;
@@ -450,7 +562,41 @@ export function BattleScreen(props: {
       d.scale = l.scale;
       d.ox = l.ox;
       d.oy = l.oy;
-      if (!d.active && Math.hypot(l.px - d.startX, l.py - d.startY) > 12) d.active = true;
+      if (d.scrollLocked) {
+        // Manual row scrolling: the finger's local-X travel moves
+        // the row the opposite way, 1:1, so every card stays
+        // reachable without the browser ever owning the gesture.
+        const el = d.kind === "skill" ? skillRowRef.current : normalRowRef.current;
+        if (el) {
+          el.scrollLeft -= stepX;
+        }
+        return;
+      }
+      if (!d.active && Math.hypot(l.px - d.startX, l.py - d.startY) > 12) {
+        const barTop0 = cardBarRef.current?.offsetTop ?? Number.POSITIVE_INFINITY;
+        if (
+          props.training &&
+          Math.abs(l.px - d.startX) > Math.abs(l.py - d.startY) * 1.4 &&
+          l.py >= barTop0 - 2
+        ) {
+          // Horizontal swipe along a training row scrolls through
+          // all 16 skill cards / all 24 normal cards (6 x 1-4
+          // stars); never casts.
+          // This MUST stay manual (touch-none on the cards): the
+          // stage is rotate(90deg) on a portrait phone, so native
+          // touch-pan-x matches the CAST direction on screen (local
+          // up = screen sideways) — the browser hijacked every
+          // drag-out as a pan, fired pointercancel, and no training
+          // skill card could be released (2026-12-14).
+          d.scrollLocked = true;
+          const el = d.kind === "skill" ? skillRowRef.current : normalRowRef.current;
+          if (el) {
+            el.scrollLeft -= l.px - d.startX;
+            }
+          return;
+        }
+        d.active = true;
+      }
       if (d.active) {
         const barTop = cardBarRef.current?.offsetTop ?? Number.POSITIVE_INFINITY;
         d.valid = l.worldX >= 0 && l.worldX <= W && l.worldY >= 0 && l.worldY <= H && l.py < barTop - 2;
@@ -483,6 +629,14 @@ export function BattleScreen(props: {
       window.removeEventListener("pointercancel", end);
       dragRef.current = null;
       setDragUi(null);
+      if (d.scrollLocked) {
+        // A scroll swipe also ends in a click on the card it started
+        // on — swallow it so browsing never raises/lowers a card.
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 80);
+      }
       if (d.active) {
         // The dragged card settles back into the hand row either way.
         setRaised(null);
@@ -514,15 +668,23 @@ export function BattleScreen(props: {
   };
 
   const s = stateRef.current;
-  // Bottom bar zones (reference layout): the left zone always shows
-  // the skill deck as round medallions, the right zone always shows
-  // the normal-card hand — both on screen at once, no toggle. In the
-  // training camp the left zone's deck is filtered to 高级 or 传说
-  // by the tab; the normal hand (all six cards, auto-refilled) stays
-  // in the right zone either way.
-  const skillList = props.training
-    ? props.deck.filter((id) => (skillById(id).tier === "传说") === (trainTab === "legendary"))
-    : props.deck;
+  // Bottom bar single zone: whichever card family the bottom-left
+  // toggle has selected fills the one zone — the normal hand, or
+  // the skill deck as round medallions (8 in a real battle; all 16
+  // advanced + legendary in the training camp, shrunk a step and
+  // horizontally scrollable so every card stays reachable).
+  const skillList = props.deck;
+  // Card heights for the battle bar: normal cards first took the
+  // advanced/legendary medallion height (user, 2026-12-14), then
+  // read a touch small at that size, so the normal hand sits one
+  // step larger, keeping the portrait aspect (width scales with
+  // height) instead of being cropped or stretched. (Briefly bumped
+  // up with the 2026-12-16 zoom-in passes; restored when the user
+  // corrected the direction — 视野变大， chrome stays compact so
+  // the widened battlefield is what grows.)
+  const cardHeight = props.training ? 46 : 52;
+  const normalCardHeight = props.training ? 52 : 60;
+  const normalCardWidth = props.training ? 40 : 46;
   // Shield-plaque HP fill (top-left HUD): eased nowhere — it mirrors
   // the raw HUD snapshot; the canvas crystal cluster does the easing.
   const hpFrac = Math.max(
@@ -531,14 +693,15 @@ export function BattleScreen(props: {
   );
   const hpLow = hpFrac <= 0.3;
 
-  // Next-wave preview (P0): while the battle rests between waves,
+  // Next-wave preview: in the last 10 s of the wave countdown,
   // summarise the incoming wave from the level's own wave table —
   // monster types with counts, plus elite / Boss flags — so the
-  // player can decide which control card and elements to hold.
-  // hud.wave is the 1-based wave just cleared, so the next wave's
-  // composition sits at that same 0-based index in props.waves.
+  // player can decide which control card and elements to hold. The
+  // next wave spawns when the countdown ends whether or not the
+  // current wave is cleared. hud.wave is the 1-based current wave,
+  // so the next wave's composition sits at that same 0-based index.
   const nextWaveComp = (() => {
-    if (!hud || props.training || hud.nextWaveIn === null) return null;
+    if (!hud || props.training || hud.nextWaveIn === null || hud.nextWaveIn > 10) return null;
     const list = props.waves[hud.wave];
     if (!list || list.length === 0) return null;
     const counts = new Map<string, number>();
@@ -562,14 +725,16 @@ export function BattleScreen(props: {
       />
 
       {/* Top HUD — reference-image layout, flush to the edges: shield
-          HP plaque + WAVE plaque alone at the top-left, the round CD
-          slot row always present at the top centre, and exactly three
+          HP plaque alone at the top-left, WAVE banner flush against
+          the top edge at the horizontal centre, the round CD
+          slot row always present below it at the top centre, and exactly three
           round buttons (pause / speed / fullscreen) at the top-right.
           No caption line, no coin text row, no exit pill (exiting
           lives in the pause panel). The bar itself lets canvas taps
           pass through; only the buttons take pointer events. */}
       <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start gap-2 px-1.5 pb-4 pt-1.5">
-        {/* Looping CD instances, centered at the top of the screen:
+        {/* Looping CD instances, centered just below the top HUD row
+            (clear of the HP / WAVE plaques so they never cover it):
             one small circle per manual skill cast — the card's
             artwork cropped round plus its countdown seconds, nothing
             else. When a circle's seconds run out the card re-casts
@@ -580,22 +745,21 @@ export function BattleScreen(props: {
             tightly packed so a long late-game battle can hold many
             of them. */}
         <div
-          className="absolute left-1/2 top-1.5 flex max-w-[430px] -translate-x-1/2 flex-wrap justify-center gap-1"
+          className="absolute left-1/2 top-[50px] flex max-w-[430px] -translate-x-1/2 flex-wrap justify-center gap-1"
           aria-label="循环释放中的技能卡冷却"
         >
           {(hud?.loops ?? []).map((l) => {
-              const art = SKILL_ART[l.id];
               const legendary = skillById(l.id).tier === "传说";
               return (
                 <span
                   key={l.uid}
-                  className={`relative block h-[26px] w-[26px] shrink-0 overflow-hidden rounded-full border ${
-                    legendary
-                      ? "border-amber-300/40 shadow-[0_0_7px_rgba(251,191,36,0.45)]"
-                      : "border-sky-200/25 shadow-[0_0_7px_rgba(125,211,252,0.35)]"
+                  className={`relative block h-[28px] w-[28px] shrink-0 overflow-hidden rounded-full border-[3px] border-[#241133] shadow-[0_3px_0_#241133] ${
+                    legendary ? "bg-[#ffd23f]" : "bg-[#4a3aa8]"
                   }`}
                 >
-                  {art && <img src={art} alt="" draggable={false} className="block h-full w-full object-cover" />}
+                  <span className="absolute inset-0 bg-[#4a3aa8]">
+                    <CardMotif kind="skill" id={l.id} className="h-full w-full" />
+                  </span>
                   <span className="absolute inset-0 flex items-center justify-center bg-black/40 text-[11px] font-bold leading-none text-white">
                     {Math.max(1, Math.ceil(l.t))}
                   </span>
@@ -606,18 +770,48 @@ export function BattleScreen(props: {
             <span
               key={`cdslot-${i}`}
               aria-hidden
-              className="flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full border border-sky-200/15 bg-[#0a1830]/35 text-[10px] leading-none text-sky-100/30 shadow-[inset_0_1px_0_rgba(219,234,254,0.10)]"
+              className="crystal-btn flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-full text-[10px] leading-none text-sky-100/40"
             >
               ☾
             </span>
           ))}
         </div>
         {hud?.message && (
-          <div className="absolute left-1/2 top-[38px] max-w-[72%] -translate-x-1/2 truncate rounded-md border border-white/10 bg-[#0b1e3d]/55 px-2 py-0.5 text-center text-xs text-sky-100/90">
+          <div className="crystal-panel absolute left-1/2 top-[84px] max-w-[72%] -translate-x-1/2 truncate rounded-md px-2 py-0.5 text-center text-xs text-sky-100/90">
             {hud.message}
           </div>
         )}
-        {/* Shield HP plaque + WAVE plaque, flush at the top-left —
+        {/* Boss warning: final wave (the level's only Boss) is next
+            on the countdown, or the Boss is already on the field. */}
+        {!props.training && hud && hud.phase === "fighting" && (hud.bossAlive || (hud.bossIncoming && hud.nextWaveIn !== null && hud.nextWaveIn <= 10)) && (
+          <div
+            role="alert"
+            aria-label={
+              hud.bossAlive
+                ? "警告：骨龙 Boss 正在场上"
+                : `警告：下一波是最后一波，骨龙 Boss 将在 ${hud.nextWaveIn} 秒后随波次出现`
+            }
+            className="absolute left-1/2 top-[110px] -translate-x-1/2 whitespace-nowrap rounded-md border border-rose-300/60 bg-[#3d1220]/85 px-2.5 py-1 text-[11px] font-bold leading-none text-rose-100 shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
+          >
+            {hud.bossAlive
+              ? "⚠️ 骨龙 Boss 在场！"
+              : `⚠️ 下一波是 Boss 波（最后一波）· ${hud.nextWaveIn}s`}
+          </div>
+        )}
+        {/* Whole-level time limit (levels past 75 / 125): remaining
+            time, red under a minute — timeout loses the battle. */}
+        {hud?.timeLeft !== null && hud?.timeLeft !== undefined && (
+          <div
+            aria-label={`本关剩余时间 ${Math.floor(hud.timeLeft / 60)} 分 ${hud.timeLeft % 60} 秒，超时失败`}
+            className={`crystal-panel absolute right-1.5 top-[46px] rounded-md px-2 py-1 text-[11px] font-bold leading-none ${
+              hud.timeLeft <= 60 ? "text-rose-300" : "text-sky-100/90"
+            }`}
+          >
+            ⏱ {Math.floor(hud.timeLeft / 60)}:{String(hud.timeLeft % 60).padStart(2, "0")}
+          </div>
+        )}
+        {/* Shield HP plaque flush at the top-left (the WAVE banner
+            inside this row is absolutely pinned to the top centre) —
             the only HP readout on the whole page (the duplicate
             crystal cluster at the tower base is gone) and no
             caption line under them, exactly as in the reference. */}
@@ -629,11 +823,11 @@ export function BattleScreen(props: {
                 drains behind the real fill. Under 30% the whole
                 plaque shifts to a pulsing red warning. */}
             <div
-              className={`relative flex items-center gap-[7px] rounded-[7px] border py-[5px] pl-[5px] pr-[9px] ${
+              className={`relative flex items-center gap-[7px] rounded-[7px] py-[5px] pl-[5px] pr-[9px] ${
                 hpLow
-                  ? "hp-low-pulse border-rose-300/60 bg-[#2a0d18]/70"
-                  : "border-sky-100/45 bg-[#0a1830]/70"
-              } shadow-[inset_0_1px_0_rgba(219,234,254,0.28),inset_0_0_0_1px_rgba(10,24,48,0.55),0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-[2px]`}
+                  ? "hp-low-pulse border border-rose-300/60 bg-[#2a0d18]/70 shadow-[inset_0_1px_0_rgba(254,205,211,0.28),0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-[2px]"
+                  : "crystal-panel"
+              }`}
               aria-label={`高塔生命 ${hud?.towerHp ?? props.towerMax} / ${hud?.towerMax ?? props.towerMax}`}
             >
               <span aria-hidden className="absolute -left-[3px] top-1/2 h-[5px] w-[5px] -translate-y-1/2 rotate-45 border border-sky-100/50 bg-[#7ea6d8] shadow-[0_0_4px_rgba(125,211,252,0.6)]" />
@@ -693,22 +887,41 @@ export function BattleScreen(props: {
                   />
                   <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-[3px] bg-gradient-to-b from-white/35 to-transparent" />
                 </span>
+                {((hud?.towerShield ?? 0) > 0 || (hud?.phoenixRevivePct ?? 0) > 0) && (
+                  <span className="whitespace-nowrap text-[9px] font-bold leading-none text-sky-100/90">
+                    {(hud?.towerShield ?? 0) > 0 && <span className="text-sky-300">🛡️护盾 {hud?.towerShield}</span>}
+                    {(hud?.towerShield ?? 0) > 0 && (hud?.phoenixRevivePct ?? 0) > 0 && " · "}
+                    {(hud?.phoenixRevivePct ?? 0) > 0 && (
+                      <span className="text-amber-300">🔥涅槃 {hud?.phoenixRevivePct}%</span>
+                    )}
+                  </span>
+                )}
               </span>
             </div>
             {/* WAVE banner: same metal frame language as the HP
                 plaque, cut into a hanging banner with a pointed
-                bottom tip and a crescent under the count. */}
+                bottom tip and a crescent under the count. Pinned
+                flush to the very top edge, centred horizontally
+                (absolute against the top HUD bar, out of the
+                top-left HP row's flow); the CD row below it at
+                top-[50px] stays clear of its pointed tip. */}
             <div
-              className="p-[1.5px] shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
+              className="absolute left-1/2 top-0 z-10 -translate-x-1/2 p-[1.5px] shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
               style={{
                 clipPath: "polygon(0 0, 100% 0, 100% 76%, 50% 100%, 0 76%)",
                 background: "linear-gradient(180deg, rgba(219,234,254,0.55), rgba(96,125,180,0.35))",
               }}
             >
               <div
-                className="flex h-full flex-col items-center justify-start gap-[3px] bg-[#0a1830]/85 px-[9px] pb-[9px] pt-[5px]"
+                className="flex h-full flex-col items-center justify-start gap-[3px] bg-[linear-gradient(170deg,rgba(30,52,102,0.88),rgba(7,17,38,0.92)_60%,rgba(13,32,68,0.9))] px-[9px] pb-[9px] pt-[5px]"
                 style={{ clipPath: "polygon(0 0, 100% 0, 100% 76%, 50% 100%, 0 76%)" }}
-                aria-label={`第 ${hud?.wave ?? 1} 波，共 ${hud?.totalWaves ?? props.waves.length} 波`}
+                aria-label={`第 ${hud?.wave ?? 1} 波，共 ${hud?.totalWaves ?? props.waves.length} 波${
+                  hud?.spawnPaused
+                    ? `，场上怪物过多（${hud.aliveCount} 只），暂停出怪和波次倒计时，总限时照常走`
+                    : hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined
+                      ? `，下一波 ${hud.nextWaveIn} 秒后到来，不管这一波清没清完`
+                      : "，最后一波"
+                }`}
               >
                 <span className="text-[8px] font-bold leading-none tracking-[0.24em] text-sky-200/85">WAVE</span>
                 <span
@@ -718,7 +931,23 @@ export function BattleScreen(props: {
                   {hud?.wave ?? 1}
                   <span className="text-sky-200/75"> / {hud?.totalWaves ?? props.waves.length}</span>
                 </span>
-                <span aria-hidden className="-mt-[1px] text-[8px] leading-none text-sky-200/80">☾</span>
+                {/* Wave countdown: the next wave spawns when this
+                    hits zero, cleared or not. */}
+                <span
+                  className={`whitespace-nowrap text-[9px] font-bold leading-none ${
+                    hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined && hud.nextWaveIn <= 5
+                      ? "text-rose-300"
+                      : "text-sky-200/85"
+                  }`}
+                >
+                  {props.training
+                    ? "☾"
+                    : hud?.spawnPaused
+                      ? "暂停出怪 · 怪太多"
+                      : hud?.nextWaveIn !== null && hud?.nextWaveIn !== undefined
+                        ? `下一波 ${hud.nextWaveIn}s`
+                        : "最后一波 · Boss"}
+                </span>
               </div>
             </div>
         </div>
@@ -729,7 +958,7 @@ export function BattleScreen(props: {
             <button
               type="button"
               aria-label={hud?.paused ? "继续战斗" : "暂停战斗"}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-sky-200/25 bg-[#0d2142]/55 text-[13px] text-sky-50 shadow-[inset_0_1px_0_rgba(219,234,254,0.18),0_0_7px_rgba(125,211,252,0.18)] backdrop-blur transition hover:bg-[#16305c]/80"
+              className="crystal-btn flex h-9 w-9 items-center justify-center rounded-full text-[13px] text-sky-50 transition hover:brightness-125"
               onClick={() => {
                 if (s) {
                   s.paused = !s.paused;
@@ -742,7 +971,7 @@ export function BattleScreen(props: {
             <button
               type="button"
               aria-label="切换战斗速度"
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-sky-200/25 bg-[#0d2142]/55 text-[11px] font-bold text-sky-50 shadow-[inset_0_1px_0_rgba(219,234,254,0.18),0_0_7px_rgba(125,211,252,0.18)] backdrop-blur transition hover:bg-[#16305c]/80"
+              className="crystal-btn flex h-9 w-9 items-center justify-center rounded-full text-[11px] font-bold text-sky-50 transition hover:brightness-125"
               onClick={() => {
                 if (s) {
                   s.speed = s.speed === 1 ? 2 : 1;
@@ -755,7 +984,7 @@ export function BattleScreen(props: {
             <button
               type="button"
               aria-label="全屏"
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-sky-200/25 bg-[#0d2142]/55 text-[13px] text-sky-50 shadow-[inset_0_1px_0_rgba(219,234,254,0.18),0_0_7px_rgba(125,211,252,0.18)] backdrop-blur transition hover:bg-[#16305c]/80"
+              className="crystal-btn flex h-9 w-9 items-center justify-center rounded-full text-[13px] text-sky-50 transition hover:brightness-125"
               onClick={toggleFullscreen}
             >
               ⛶
@@ -771,7 +1000,7 @@ export function BattleScreen(props: {
           <button
             type="button"
             aria-label="重置木桩"
-            className="rounded-md border border-sky-200/35 bg-sky-400/75 px-2.5 py-1 text-xs font-bold text-white backdrop-blur transition hover:bg-sky-400/95"
+            className="crystal-btn rounded-md px-2.5 py-1 text-xs font-bold text-sky-50 transition hover:brightness-125"
             onClick={() => {
               if (s) {
                 resetTrainingDummies(s);
@@ -784,7 +1013,7 @@ export function BattleScreen(props: {
           <button
             type="button"
             aria-label="重置全部卡牌冷却"
-            className="rounded-md border border-white/10 bg-[#0d2142]/40 px-2.5 py-1 text-xs font-bold text-sky-50 backdrop-blur transition hover:bg-[#16305c]/75"
+            className="crystal-btn rounded-md px-2.5 py-1 text-xs font-bold text-sky-50 transition hover:brightness-125"
             onClick={() => {
               if (s) {
                 resetTrainingCooldowns(s);
@@ -797,7 +1026,7 @@ export function BattleScreen(props: {
           <button
             type="button"
             aria-label="清空场上特效"
-            className="rounded-md border border-white/10 bg-[#0d2142]/40 px-2.5 py-1 text-xs font-bold text-sky-50 backdrop-blur transition hover:bg-[#16305c]/75"
+            className="crystal-btn rounded-md px-2.5 py-1 text-xs font-bold text-sky-50 transition hover:brightness-125"
             onClick={() => {
               if (s) {
                 clearTrainingEffects(s);
@@ -810,12 +1039,54 @@ export function BattleScreen(props: {
         </div>
       )}
 
+      {/* Effect-loading gate: the battlefield is visible but the
+          fight does not start (and cards cannot be cast) until the
+          deck's effect frames/paintings have decoded. */}
+      {fxLoad && (
+        <div
+          className="absolute inset-0 z-40 flex items-center justify-center bg-black/45"
+          role="status"
+          aria-label={`特效加载中 ${fxLoad.done} / ${fxLoad.total}`}
+        >
+          <div className="crystal-panel crystal-cut flex w-[240px] flex-col items-center gap-2 px-5 py-4">
+            <span className="font-display text-lg font-bold tracking-widest text-white">特效加载中</span>
+            <span className="h-[7px] w-full overflow-hidden rounded-full border border-sky-100/25 bg-[#04101f]/90">
+              <span
+                className="block h-full rounded-full bg-gradient-to-b from-sky-100 via-sky-300 to-sky-600 transition-[width] duration-200"
+                style={{ width: `${fxLoad.total ? Math.round((fxLoad.done / fxLoad.total) * 100) : 100}%` }}
+              />
+            </span>
+            <span className="text-xs text-sky-100/85">
+              {fxLoad.done} / {fxLoad.total} · 加载完自动开战（慢网最多等 9 秒）
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Paused / ended overlay. The pause panel is also where the
           exit lives now — the top bar carries no exit control. */}
       {hud?.paused && hud.phase === "fighting" && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/35">
-          <div className="flex flex-col items-center gap-3 rounded-xl border border-sky-200/20 bg-[#081630]/85 px-6 py-4 shadow-[0_10px_30px_rgba(0,0,0,0.45)]">
+          <div className="crystal-panel crystal-cut flex flex-col items-center gap-3 px-6 py-4">
             <span className="font-display text-2xl font-bold tracking-widest text-white">已暂停</span>
+            {/* Failure-reward preview: what settling right now pays,
+                by waves held (earliest uncleared wave - 1); clearing
+                all waves pays the full amounts. */}
+            {!props.training && hud && (
+              <div
+                className="rounded-lg bg-black/30 px-3 py-2 text-center text-xs leading-relaxed text-sky-100/90"
+                aria-label={`已守住 ${hud.wavesCleared} 波，现在失败可得金币奖励 ${coinReward(false, hud.wavesCleared, props.level.id, lotteryStats(props.lotteryLevels).coinGain)}、卡牌碎片 ${Math.round(fragmentReward(false, hud.wavesCleared, props.level.id) * (1 + lotteryStats(props.lotteryLevels).fragmentGain))}、魔法水晶球 ${crystalBallReward(false, hud.wavesCleared, props.level.id)} 个，通关全给`}
+              >
+                已守住 <b className="text-white">{hud.wavesCleared} / {hud.totalWaves} 波</b>
+                （以最早没打死的那波为准）
+                <br />
+                现在失败可得：🪙 +
+                {coinReward(false, hud.wavesCleared, props.level.id, lotteryStats(props.lotteryLevels).coinGain)}
+                {" · "}🧩 +{Math.round(fragmentReward(false, hud.wavesCleared, props.level.id) * (1 + lotteryStats(props.lotteryLevels).fragmentGain))}
+                {" · "}🔮 +{crystalBallReward(false, hud.wavesCleared, props.level.id)}
+                <span className="text-sky-200/70">（另加击杀金币；通关全给）</span>
+              </div>
+            )}
             <div className="flex gap-2">
               <button
                 type="button"
@@ -859,7 +1130,7 @@ export function BattleScreen(props: {
           moves. Icons are the monsters' own model artwork. */}
       {nextWaveComp && (
         <div
-          className="pointer-events-none absolute left-1.5 top-[52px] z-10 flex max-w-[52%] items-center gap-1.5 rounded-md border border-sky-100/20 bg-[#0a1830]/70 px-1.5 py-1 shadow-[0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-[2px]"
+          className="crystal-panel pointer-events-none absolute left-1.5 top-[52px] z-10 flex max-w-[52%] items-center gap-1.5 rounded-md px-1.5 py-1"
           aria-label={`下一波预告：共 ${nextWaveComp.total} 只怪物${nextWaveComp.entries
             .map(([k, n]) => `${MONSTER_TYPES[k]?.name ?? k} ${n} 只`)
             .join("、")}${nextWaveComp.elites > 0 ? `，含精英 ${nextWaveComp.elites} 只` : ""}${nextWaveComp.boss ? "，含 Boss" : ""}`}
@@ -870,9 +1141,7 @@ export function BattleScreen(props: {
           <span className="flex items-center gap-1">
             {nextWaveComp.entries.slice(0, 4).map(([k, n]) => (
               <span key={k} className="flex items-center gap-0.5" title={MONSTER_TYPES[k]?.name ?? k}>
-                {SPRITE_URLS[k] && (
-                  <img src={SPRITE_URLS[k]} alt="" draggable={false} className="h-[18px] w-[18px] object-contain" />
-                )}
+                <CartoonMonsterThumb type={k} size={20} className="h-[20px] w-[20px]" />
                 <span className="text-[10px] font-bold leading-none text-white">×{n}</span>
               </span>
             ))}
@@ -916,9 +1185,9 @@ export function BattleScreen(props: {
                 <div
                   className="pointer-events-none absolute z-10"
                   style={{
-                    left: dragUi.ox,
+                    left: dragUi.ox + BATTLE_VIEW_X * dragUi.scale,
                     top: dragUi.oy + GROUND_TOP * dragUi.scale,
-                    width: W * dragUi.scale,
+                    width: BATTLE_VIEW_W * dragUi.scale,
                     height: (GROUND_BOTTOM - GROUND_TOP) * dragUi.scale,
                     background: `${color}10`,
                     borderTop: `1px dashed ${color}88`,
@@ -942,10 +1211,10 @@ export function BattleScreen(props: {
                 <div
                   className="pointer-events-none absolute z-10 rounded-md border-2 border-dashed"
                   style={{
-                    left: dragUi.ox,
-                    top: dragUi.oy,
-                    width: W * dragUi.scale,
-                    height: H * dragUi.scale,
+                    left: dragUi.ox + BATTLE_VIEW_X * dragUi.scale,
+                    top: dragUi.oy + BATTLE_VIEW_Y * dragUi.scale,
+                    width: BATTLE_VIEW_W * dragUi.scale,
+                    height: BATTLE_VIEW_H * dragUi.scale,
                     borderColor: color,
                     background: `${color}14`,
                   }}
@@ -954,9 +1223,9 @@ export function BattleScreen(props: {
                 <div
                   className="pointer-events-none absolute z-10"
                   style={{
-                    left: dragUi.ox,
+                    left: dragUi.ox + BATTLE_VIEW_X * dragUi.scale,
                     top: cyGround - 15 * dragUi.scale,
-                    width: W * dragUi.scale,
+                    width: BATTLE_VIEW_W * dragUi.scale,
                     height: 30 * dragUi.scale,
                     background: `linear-gradient(to bottom, transparent, ${color}55, transparent)`,
                     borderTop: `1px solid ${color}`,
@@ -988,7 +1257,10 @@ export function BattleScreen(props: {
                   }}
                 />
               )}
-              <div className="pointer-events-none absolute z-30 w-[54px]" style={{ left: dragUi.x - 27, top: dragUi.y - 106 }}>
+              <div
+                className="pointer-events-none absolute z-30 w-[54px]"
+                style={{ left: dragUi.x - 27, top: dragUi.y - (isSkill ? 106 : 114) }}
+              >
                 <div
                   className={dragUi.valid ? "" : "opacity-80"}
                   style={dragUi.valid ? undefined : { filter: "drop-shadow(0 0 7px rgba(248,113,113,0.95))" }}
@@ -998,7 +1270,11 @@ export function BattleScreen(props: {
                       <SkillOrb card={skillById(dragUi.id)} />
                     </div>
                   ) : (
-                    <NormalCardFace card={normalById(dragUi.id)} star={dragUi.star} rank={rank} variant="mini" />
+                    // Drag ghost one step up from the hand size,
+                    // like the skill ghost.
+                    <div className="mx-auto h-[62px] w-[48px]">
+                      <NormalCardFace card={normalById(dragUi.id)} star={dragUi.star} rank={rank} variant="mini" />
+                    </div>
                   )}
                 </div>
                 <div className="mt-1 rounded px-1 text-center text-[10px] font-bold" style={{ color, background: "rgba(0,0,0,0.55)" }}>
@@ -1009,163 +1285,212 @@ export function BattleScreen(props: {
           );
         })()}
 
-      {/* Card bar inside the game screen — reference layout: two
-          zones side by side, always both on screen, no toggle.
-          Left zone: the six-element counter strip over the skill
-          deck's round medallions. Right zone: the normal-card hand
-          (rectangular faces, same-name cards adjacent — the engine
-          keeps the hand sorted — up to ten). Far right: the draw
-          pile, as tall as the zones, the next card generating from
-          the bottom up inside it, no seconds anywhere. */}
-      <div
-        ref={cardBarRef}
-        className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#050f22]/60 via-[#081a36]/35 to-transparent px-2 pb-2 pt-1.5"
-      >
+      {/* Card bar inside the game screen — original single-zone
+          layout (restored 2026-12-14): ONE zone shows either the
+          normal-card hand or the advanced/legendary skill
+          medallions, never both together. The cards sit directly
+          on the battlefield with no outer panel or frame around
+          them (user, 2026-12-14). The toggle button sits at the
+          bottom-left corner and names the zone it switches TO;
+          the six-element counter strip stays pinned above the
+          cards in both states; the draw pile keeps the right
+          side, the next card generating from the bottom up inside
+          it, no seconds anywhere, and the pet-skill button holds
+          the bottom-right corner. Dragging a card out of whichever
+          zone is showing casts it, exactly as before. */}
+      <div ref={cardBarRef} className="absolute inset-x-0 bottom-0 px-2 pb-2 pt-1.5">
         <div className="flex items-stretch gap-2">
-          {props.training && (
-            <div className="flex shrink-0 flex-col justify-center gap-1" role="tablist" aria-label="训练营技能卡切换">
-              {(
-                [
-                  ["advanced", "高级卡"],
-                  ["legendary", "传说卡"],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={trainTab === key}
-                  aria-label={`训练营查看${label}`}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
-                    trainTab === key
-                      ? "border-sky-200/45 bg-[#12294d]/60 text-sky-100 shadow-[inset_0_1px_0_rgba(219,234,254,0.18)]"
-                      : "border-white/10 bg-[#0d2142]/40 text-sky-100/70 hover:text-white"
-                  }`}
-                  onClick={() => {
-                    setRaised(null);
-                    setTrainTab(key);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
+          {/* Bottom-left zone toggle: one button, labelled with the
+              card family it switches to, with the current family
+              named small underneath so the state is never ambiguous. */}
+          <button
+            type="button"
+            aria-label={cardZone === "normal" ? "切换到高级/传说卡" : "切换到普通卡"}
+            aria-pressed={cardZone === "skill"}
+            className="crystal-btn flex w-[62px] shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 text-sky-50 transition hover:brightness-125 active:brightness-150"
+            onClick={() => {
+              setRaised(null);
+              setCardZone((z) => (z === "normal" ? "skill" : "normal"));
+            }}
+          >
+            <span aria-hidden className="text-[15px] leading-none text-sky-200">
+              ⇄
+            </span>
+            <span className="text-center text-[11px] font-bold leading-tight">
+              {cardZone === "normal" ? (
+                <>
+                  高级
+                  <br />
+                  传说卡
+                </>
+              ) : (
+                "普通卡"
+              )}
+            </span>
+            <span className="text-[9px] leading-none text-sky-100/60">
+              {cardZone === "normal" ? "当前普通卡" : "当前技能卡"}
+            </span>
+          </button>
 
-          {/* Left zone: six-element stockpile strip on top (whole
-              elements + particle progress toward the next one, 10
-              particles = 1 element), the skill deck's round
-              medallions below. Training casts are free, so the
-              strip only shows in real battles. */}
-          <div className="flex shrink-0 flex-col justify-end gap-1 rounded-xl border border-sky-200/15 bg-[#060f22]/55 px-1.5 pb-1 pt-1 shadow-[inset_0_1px_0_rgba(186,230,253,0.10),0_0_14px_rgba(2,8,23,0.25)]">
-            {!props.training && (
-              <div className="flex items-center gap-x-2.5 px-0.5" aria-label="元素存量">
-                {ELEMENT_ORDER.map((key) => {
-                  const meta = ELEMENT_META[key];
-                  const count = hud?.elements[key] ?? 0;
-                  const pts = hud?.particles[key] ?? 0;
-                  return (
+          {/* The single card zone, frameless: six-element stockpile
+              strip on top (whole elements + particle progress
+              toward the next one, 10 particles = 1 element —
+              always visible, whichever family is showing), the
+              selected family's cards below, both floating directly
+              over the battlefield. */}
+          <div className="flex min-w-0 flex-1 flex-col justify-end gap-1 px-1.5 pb-1 pt-1">
+            <div
+              className="flex items-center gap-x-2.5 px-0.5 [text-shadow:0_1px_3px_rgba(0,0,0,0.9),0_0_6px_rgba(0,0,0,0.7)]"
+              aria-label="元素存量"
+            >
+              {ELEMENT_ORDER.map((key) => {
+                const meta = ELEMENT_META[key];
+                const count = hud?.elements[key] ?? 0;
+                const pts = hud?.particles[key] ?? 0;
+                return (
+                  <span
+                    key={key}
+                    className="flex items-center gap-1 text-[10px] text-sky-50"
+                    title={`${meta.label}元素 ${count} 个，颗粒 ${Math.floor(pts)}/${PARTICLES_PER_ELEMENT}`}
+                  >
                     <span
-                      key={key}
-                      className="flex items-center gap-1 text-[10px] text-sky-50"
-                      title={`${meta.label}元素 ${count} 个，颗粒 ${pts}/${PARTICLES_PER_ELEMENT}`}
-                    >
+                      aria-hidden
+                      className="h-3 w-3 shrink-0"
+                      style={{
+                        clipPath: "polygon(50% 0%, 100% 38%, 50% 100%, 0% 38%)",
+                        background: `linear-gradient(180deg, rgba(255,255,255,0.92) 0%, ${meta.color} 42%, ${meta.color} 100%)`,
+                        filter: `drop-shadow(0 0 4px ${meta.color})`,
+                      }}
+                    />
+                    <b className="text-[11px] leading-none">{count}</b>
+                    <span className="relative h-1 w-5 overflow-hidden rounded-full bg-slate-950/55 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6),0_0_0_1px_rgba(186,230,253,0.18)]">
                       <span
-                        className="h-2.5 w-2.5 rotate-45 rounded-[3px] border border-white/30"
-                        style={{ background: meta.color, boxShadow: `0 0 5px ${meta.color}` }}
+                        className="absolute inset-y-0 left-0 rounded-full"
+                        style={{
+                          width: `${(pts / PARTICLES_PER_ELEMENT) * 100}%`,
+                          background: `linear-gradient(180deg, rgba(255,255,255,0.75), ${meta.color})`,
+                        }}
                       />
-                      <b className="text-[11px] leading-none">{count}</b>
-                      <span className="relative h-1 w-5 overflow-hidden rounded-full bg-sky-100/15">
-                        <span
-                          className="absolute inset-y-0 left-0 rounded-full"
-                          style={{ width: `${(pts / PARTICLES_PER_ELEMENT) * 100}%`, background: meta.color }}
-                        />
-                      </span>
                     </span>
+                  </span>
+                );
+              })}
+              <span className="ml-auto shrink-0 text-[10px] font-bold leading-none text-sky-100/70">
+                {cardZone === "normal"
+                  ? props.training
+                    ? "普通卡 · 6 张 × 1-4 星（横滑选星）"
+                    : "普通卡"
+                  : props.training
+                    ? `高级 / 传说卡 · ${skillList.length} 张`
+                    : "高级 / 传说卡"}
+              </span>
+            </div>
+            {/* pt-3 leaves headroom so a tap-raised card is never
+                clipped by the row's overflow box. */}
+            {cardZone === "skill" ? (
+              // Training camp: press-and-swipe left/right along the
+              // row to browse all 16 cards, drag up onto the
+              // battlefield to cast — no arrow paging (2026-12-14).
+              <div
+                ref={skillRowRef}
+                aria-label={props.training ? `高级/传说卡共 ${skillList.length} 张，按住左右滑动查看全部，向上拖到战场释放` : undefined}
+                className="slim-scroll flex min-w-0 flex-1 touch-none gap-1.5 overflow-x-auto pb-0.5 pt-3"
+                onWheel={(e) => {
+                  const el = skillRowRef.current;
+                  if (props.training && el && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    el.scrollLeft += e.deltaY;
+                  }
+                }}
+              >
+                {skillList.map((id) => {
+                  const card = skillById(id);
+                  const isRaised = raised === `s${id}`;
+                  return (
+                    <div
+                      key={id}
+                      style={{ height: cardHeight, width: cardHeight }}
+                      className={`shrink-0 touch-none transition-transform duration-150 ${
+                        isRaised ? "-translate-y-2" : ""
+                      } ${dragUi?.active && dragUi.kind === "skill" && dragUi.id === id ? "opacity-40" : ""}`}
+                      onPointerDown={(e) => beginDrag(e, { kind: "skill", id, uid: null, star: 0 })}
+                    >
+                      <SkillOrb
+                        card={card}
+                        armed={isRaised}
+                        ariaLabel={`技能卡 ${card.name}，拖到战场释放`}
+                        onClick={() => {
+                          if (suppressClickRef.current) return;
+                          // A tap only raises/lowers the card — casting
+                          // is drag-only.
+                          setRaised((prev) => (prev === `s${id}` ? null : `s${id}`));
+                        }}
+                      />
+                    </div>
                   );
                 })}
               </div>
+            ) : (
+              <div
+                ref={normalRowRef}
+                aria-label={props.training ? "普通卡共 24 张，6 张各 1 到 4 星，按住左右滑动选星级，向上拖到战场释放" : undefined}
+                className={`slim-scroll flex min-w-0 gap-1.5 overflow-x-auto pb-0.5 pt-3 ${props.training ? "touch-none justify-start" : "justify-center"}`}
+                onWheel={(e) => {
+                  const el = normalRowRef.current;
+                  if (props.training && el && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+                    el.scrollLeft += e.deltaY;
+                  }
+                }}
+              >
+                {(hud?.hand ?? []).map((h) => {
+                  const card = normalById(h.id);
+                  const isRaised = raised === `n${h.uid}`;
+                  return (
+                    <div
+                      key={h.uid}
+                      style={{ height: normalCardHeight, width: normalCardWidth }}
+                      className={`shrink-0 touch-none transition-transform duration-150 ${
+                        isRaised ? "-translate-y-2" : ""
+                      } ${dragUi?.active && dragUi.kind === "normal" && dragUi.uid === h.uid ? "opacity-40" : ""}`}
+                      onPointerDown={(e) => beginDrag(e, { kind: "normal", id: h.id, uid: h.uid, star: h.star })}
+                    >
+                      <NormalCardFace
+                        card={card}
+                        star={h.star}
+                        rank={props.normalRanks[h.id - 1] ?? 1}
+                        variant="mini"
+                        armed={isRaised}
+                        ariaLabel={`普通卡 ${card.name} ${h.star} 星，拖到战场释放`}
+                        onClick={() => {
+                          if (suppressClickRef.current) return;
+                          // A tap only raises/lowers the card — casting
+                          // is drag-only.
+                          setRaised((prev) => (prev === `n${h.uid}` ? null : `n${h.uid}`));
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+                {(hud?.hand.length ?? 0) === 0 && (
+                  <p
+                    style={{ height: normalCardHeight }}
+                    className="flex items-center px-2 text-xs text-white/70"
+                  >
+                    暂无普通卡，等右侧牌堆生成发放
+                  </p>
+                )}
+              </div>
             )}
-            {/* pt-3 leaves headroom so a tap-raised medallion is
-                never clipped by the row's overflow box. */}
-            <div className="flex gap-1.5 pb-0.5 pt-3">
-              {skillList.map((id) => {
-                const card = skillById(id);
-                const isRaised = raised === `s${id}`;
-                return (
-                  <div
-                    key={id}
-                    className={`h-[52px] w-[52px] shrink-0 touch-none transition-transform duration-150 ${
-                      isRaised ? "-translate-y-2" : ""
-                    } ${dragUi?.active && dragUi.kind === "skill" && dragUi.id === id ? "opacity-40" : ""}`}
-                    onPointerDown={(e) => beginDrag(e, { kind: "skill", id, uid: null, star: 0 })}
-                  >
-                    <SkillOrb
-                      card={card}
-                      armed={isRaised}
-                      ariaLabel={`技能卡 ${card.name}，拖到战场释放`}
-                      onClick={() => {
-                        if (suppressClickRef.current) return;
-                        // A tap only raises/lowers the card — casting
-                        // is drag-only.
-                        setRaised((prev) => (prev === `s${id}` ? null : `s${id}`));
-                      }}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right zone: the normal-card hand. The engine deals up
-              to ten cards and keeps same-name cards adjacent,
-              star-sorted within a name; each card takes its own
-              slot, nothing overlaps. */}
-          <div className="flex min-w-0 flex-1 flex-col justify-end rounded-xl border border-sky-200/15 bg-[#060f22]/55 px-1.5 pb-1 pt-1 shadow-[inset_0_1px_0_rgba(186,230,253,0.10),0_0_14px_rgba(2,8,23,0.25)]">
-            <div className="flex min-w-0 gap-1.5 overflow-x-auto pb-0.5 pt-3">
-              {(hud?.hand ?? []).map((h) => {
-                const card = normalById(h.id);
-                const isRaised = raised === `n${h.uid}`;
-                return (
-                  <div
-                    key={h.uid}
-                    className={`w-[54px] shrink-0 touch-none transition-transform duration-150 ${
-                      isRaised ? "-translate-y-2" : ""
-                    } ${dragUi?.active && dragUi.kind === "normal" && dragUi.uid === h.uid ? "opacity-40" : ""}`}
-                    onPointerDown={(e) => beginDrag(e, { kind: "normal", id: h.id, uid: h.uid, star: h.star })}
-                  >
-                    <NormalCardFace
-                      card={card}
-                      star={h.star}
-                      rank={props.normalRanks[h.id - 1] ?? 1}
-                      variant="mini"
-                      armed={isRaised}
-                      ariaLabel={`普通卡 ${card.name} ${h.star} 星，拖到战场释放`}
-                      onClick={() => {
-                        if (suppressClickRef.current) return;
-                        // A tap only raises/lowers the card — casting
-                        // is drag-only.
-                        setRaised((prev) => (prev === `n${h.uid}` ? null : `n${h.uid}`));
-                      }}
-                    />
-                  </div>
-                );
-              })}
-              {(hud?.hand.length ?? 0) === 0 && (
-                <p className="px-2 py-3 text-xs text-white/70">暂无普通卡，等右侧牌堆生成发放</p>
-              )}
-            </div>
           </div>
 
           {/* Draw pile, far right: a card-back stack as tall as the
-              two zones (offset edge lines on its right side sell the
+              card zone (offset edge lines on its right side sell the
               stack). The NEXT card's own face generates from the
               bottom up inside it — a faint full-face ghost sits
               underneath and the real face is clipped in from the
               bottom edge as generation progresses. No seconds
               number; the corner badge carries the hand count. Full
               hand = face fully revealed, generation waits. */}
-          {(() => {
+          {!props.training && (() => {
             const handCount = hud?.hand.length ?? 0;
             const handFull = handCount >= NORMAL_HAND_LIMIT;
             const fillPct = handFull
@@ -1177,7 +1502,7 @@ export function BattleScreen(props: {
                     (1 - (hud?.normalTimer ?? NORMAL_CARD_INTERVAL) / NORMAL_CARD_INTERVAL) * 100,
                   ),
                 );
-            const nextArt = hud ? NORMAL_ART[hud.nextNormalId] : undefined;
+            const nextArt = hud ? hud.nextNormalId : undefined;
             const nextName = hud ? normalById(hud.nextNormalId).name : "";
             return (
               <div
@@ -1186,23 +1511,19 @@ export function BattleScreen(props: {
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(fillPct)}
-                className="relative mr-[5px] w-[44px] shrink-0 self-stretch overflow-hidden rounded-md border border-sky-200/20 bg-[#0b1e3d]/55 shadow-[0_0_10px_rgba(125,211,252,0.30),inset_0_1px_0_rgba(219,234,254,0.15),3px_0_0_-1px_rgba(8,18,38,0.95),3px_0_0_0_rgba(147,197,253,0.28),6px_0_0_-1px_rgba(8,18,38,0.9),6px_0_0_0_rgba(147,197,253,0.16)]"
+                className="relative mr-[5px] w-[48px] shrink-0 self-stretch overflow-hidden rounded-md border border-sky-100/35 bg-[linear-gradient(165deg,rgba(30,52,102,0.72),rgba(7,17,38,0.82)_55%,rgba(13,32,68,0.75))] shadow-[0_0_12px_rgba(125,211,252,0.35),inset_0_1px_0_rgba(224,242,254,0.3),inset_0_0_12px_rgba(56,130,246,0.15),3px_0_0_-1px_rgba(8,18,38,0.95),3px_0_0_0_rgba(147,197,253,0.28),6px_0_0_-1px_rgba(8,18,38,0.9),6px_0_0_0_rgba(147,197,253,0.16)]"
               >
                 {nextArt ? (
                   <>
-                    <img
-                      src={nextArt}
-                      alt=""
-                      draggable={false}
-                      className="absolute inset-0 h-full w-full object-cover opacity-25 saturate-50"
-                    />
-                    <img
-                      src={nextArt}
-                      alt=""
-                      draggable={false}
-                      className="absolute inset-0 h-full w-full object-cover"
+                    <span className="absolute inset-0 bg-[#3b2d8f] opacity-60">
+                      <CardMotif kind="normal" id={nextArt} className="h-full w-full opacity-40 saturate-50" />
+                    </span>
+                    <span
+                      className="absolute inset-0 bg-[#4a3aa8]"
                       style={{ clipPath: `inset(${100 - fillPct}% 0 0 0)` }}
-                    />
+                    >
+                      <CardMotif kind="normal" id={nextArt} className="h-full w-full" />
+                    </span>
                     <div
                       className="pointer-events-none absolute inset-x-0 h-[2px] bg-sky-100/90 shadow-[0_0_6px_rgba(186,230,253,0.9)]"
                       style={{ bottom: `calc(${fillPct}% - 1px)` }}
@@ -1223,10 +1544,114 @@ export function BattleScreen(props: {
                 >
                   ☾
                 </span>
-                <span className="absolute bottom-1 right-1 z-10 flex h-4 min-w-4 items-center justify-center rounded-full border border-sky-100/35 bg-[#081226]/90 px-1 text-[9px] font-bold leading-none text-sky-50">
+                <span className="absolute bottom-1 right-1 z-10 flex h-4 min-w-4 items-center justify-center rounded-full border border-sky-100/35 bg-[#2c2470]/90 px-1 text-[9px] font-bold leading-none text-sky-50">
                   {handCount}
                 </span>
               </div>
+            );
+          })()}
+          {/* Pet skill button, bottom-right corner: casts every
+              formation pet's skill together (100%/70%/40%) — one
+              tap spends one charge,
+              charges stockpile to four (the pips under the
+              portrait), charging comes from the elf's auto-attack
+              landing hits, and the ring fills hit by hit toward
+              the next charge. No pet equipped: the paw stays and
+              tapping explains where to get one. */}
+          {(() => {
+            const charges = hud?.petCharges ?? 0;
+            const frac = hud?.petChargeFrac ?? 0;
+            const formation = props.formation ?? [];
+            const firstPet = formation[0]?.pet ?? null;
+            const ready = charges > 0 && formation.length > 0;
+            const ringC = 2 * Math.PI * 21;
+            const petSpecies = firstPet ? petSpeciesById(firstPet.speciesId) : null;
+            const formationDesc = formation
+              .map((e, i) => {
+                const sp = petSpeciesById(e.pet.speciesId);
+                return `${["一号位", "二号位", "三号位"][i]} ${PET_REALMS[e.pet.realm] ?? "恶魔"}·${sp.name}「${sp.skillName}」${Math.round(e.scale * 100)}%：${petSkillDesc(sp, e.pet.realm, e.scale)}`;
+              })
+              .join("；");
+            return (
+              <button
+                type="button"
+                aria-label={
+                  petSpecies && firstPet
+                    ? `宠物阵法技能：${formationDesc}。充能 ${charges}/${PET_SKILL_MAX_CHARGES}，主角平A命中攒充能，点击三只技能一起释放一次`
+                    : "宠物技能：阵法还没有宠物，点击查看怎么获得"
+                }
+                title={
+                  petSpecies && firstPet
+                    ? formationDesc
+                    : "阵法还没有宠物：回首页点「宠物」购买并上阵"
+                }
+                className={`flex w-[58px] shrink-0 flex-col items-center justify-center gap-1 rounded-lg px-1 py-1 transition hover:brightness-125 active:brightness-150 ${
+                  ready ? "crystal-btn" : "border border-sky-100/15 bg-[#0a1830]/60"
+                }`}
+                onClick={() => {
+                  const st = stateRef.current;
+                  if (!st) return;
+                  audio.unlock();
+                  castPetSkill(st);
+                  sync();
+                }}
+              >
+                <span className="relative block h-[46px] w-[46px]">
+                  <svg aria-hidden viewBox="0 0 48 48" className="absolute inset-0 h-full w-full -rotate-90">
+                    <circle cx="24" cy="24" r="21" fill="none" stroke="rgba(147,197,253,0.18)" strokeWidth="3" />
+                    <circle
+                      cx="24"
+                      cy="24"
+                      r="21"
+                      fill="none"
+                      stroke={ready ? "#7dd3fc" : "#38bdf8"}
+                      strokeWidth="3"
+                      strokeLinecap="round"
+                      strokeDasharray={ringC}
+                      strokeDashoffset={ringC * (1 - frac)}
+                      style={{ filter: "drop-shadow(0 0 4px rgba(125,211,252,0.8))" }}
+                    />
+                  </svg>
+                  {petSpecies ? (
+                    <span
+                      aria-hidden
+                      className={`absolute inset-[3px] ${ready ? "" : "opacity-55 saturate-50"}`}
+                      style={ready ? { filter: "drop-shadow(0 0 5px rgba(125,211,252,0.75))" } : undefined}
+                    >
+                      <PetPortrait speciesId={petSpecies.id} className="h-full w-full" />
+                    </span>
+                  ) : (
+                    <svg
+                      aria-hidden
+                      viewBox="0 0 48 48"
+                      className="absolute inset-0 h-full w-full opacity-45 saturate-50"
+                    >
+                      <g fill="#7d94b8">
+                        <ellipse cx="24" cy="30" rx="7.5" ry="5.8" />
+                        <ellipse cx="12.5" cy="21" rx="3.1" ry="4.2" transform="rotate(-18 12.5 21)" />
+                        <ellipse cx="18.5" cy="15.5" rx="3.3" ry="4.6" transform="rotate(-6 18.5 15.5)" />
+                        <ellipse cx="29.5" cy="15.5" rx="3.3" ry="4.6" transform="rotate(6 29.5 15.5)" />
+                        <ellipse cx="35.5" cy="21" rx="3.1" ry="4.2" transform="rotate(18 35.5 21)" />
+                      </g>
+                    </svg>
+                  )}
+                </span>
+                <span className={`max-w-full truncate text-[10px] font-bold leading-none ${ready ? "text-sky-50" : "text-sky-100/55"}`}>
+                  {petSpecies ? petSpecies.skillName : "宠物技能"}
+                </span>
+                <span className="flex items-center gap-1" aria-hidden>
+                  {Array.from({ length: PET_SKILL_MAX_CHARGES }, (_, i) => (
+                    <span
+                      key={i}
+                      className={`h-[7px] w-[7px] rounded-full border ${
+                        i < charges
+                          ? "border-sky-100/80 bg-sky-300 shadow-[0_0_6px_rgba(125,211,252,0.95)]"
+                          : "border-sky-100/25 bg-[#0a1830]/80"
+                      }`}
+                    />
+                  ))}
+                </span>
+              </button>
             );
           })()}
         </div>

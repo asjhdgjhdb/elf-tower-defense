@@ -1,18 +1,139 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
     <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
          lives outside the space's routes and fails auth. -->
     <link rel="icon" href="data:," />
-    <title>精灵守塔完整版</title>
+    <title>恶魔童话镇</title>
+    <!-- Boot splash (2026-12-18, white-screen fix): the game bundle is
+         large and the page used to be a blank white void until it
+         arrived — on a slow network, or with a stale cached page
+         pointing at a deleted bundle, that read as a permanent white
+         screen. This inline splash paints immediately (no external
+         assets), React replaces it on mount, and the watchdog below
+         turns a failed/stuck load into a visible retry instead of
+         silence. Keep it dependency-free plain HTML/CSS/JS. -->
+    <style>
+      html, body { background: #2c2470; margin: 0; padding: 0; }
+      #boot-splash {
+        position: fixed; inset: 0; z-index: 9999;
+        display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 14px; padding: 24px; box-sizing: border-box; text-align: center;
+        background: #2c2470; color: #fff8e6;
+        font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      #boot-splash .boot-moon {
+        width: 54px; height: 54px; border-radius: 50%;
+        background: #ffd23f; border: 3px solid #241133;
+        box-shadow: 0 4px 0 #241133;
+        animation: boot-bob 1.6s ease-in-out infinite;
+      }
+      @keyframes boot-bob {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-8px); }
+      }
+      #boot-splash .boot-title { font-size: 26px; font-weight: 900; letter-spacing: 0.04em; }
+      #boot-splash .boot-bar {
+        width: min(240px, 70vw); height: 14px; border-radius: 999px;
+        border: 3px solid #241133; background: #3b2d8f; overflow: hidden;
+      }
+      #boot-splash .boot-bar-fill {
+        height: 100%; width: 40%; border-radius: 999px; background: #ff5d8f;
+        animation: boot-slide 1.2s ease-in-out infinite alternate;
+      }
+      @keyframes boot-slide {
+        from { transform: translateX(-30%); }
+        to { transform: translateX(180%); }
+      }
+      #boot-splash .boot-msg { font-size: 15px; color: #cfc6f5; max-width: 320px; line-height: 1.6; }
+      #boot-splash .boot-retry {
+        display: none; min-height: 44px; padding: 10px 28px;
+        font-size: 16px; font-weight: 800; color: #ffffff;
+        background: #ff5d8f; border: 3px solid #241133; border-radius: 14px;
+        box-shadow: 0 4px 0 #241133; cursor: pointer;
+      }
+      #boot-splash .boot-retry:active { transform: translateY(2px); box-shadow: 0 2px 0 #241133; }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash .boot-moon, #boot-splash .boot-bar-fill { animation: none; }
+      }
+    </style>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
-    <div
-      data-generated-space-root=""
-    ></div>
+    <div data-generated-space-root="">
+      <div id="boot-splash" role="status" aria-label="游戏加载中">
+        <div class="boot-moon" aria-hidden="true"></div>
+        <div class="boot-title">恶魔童话镇</div>
+        <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill"></div></div>
+        <div class="boot-msg" id="boot-msg">正在加载游戏…首次打开或刚更新完会久一点，请稍等。</div>
+        <button class="boot-retry" id="boot-retry" type="button">重新加载</button>
+      </div>
+    </div>
+    <script>
+      // Boot watchdog: if React has not replaced the splash in time,
+      // the bundle is stuck or failed (slow network, stale cache
+      // pointing at a removed file). Surface that with a retry button
+      // and auto-reload once; never loop.
+      (function () {
+        var RETRY_KEY = "elf-tower-boot-retry";
+        function splash() { return document.getElementById("boot-splash"); }
+        function alreadyRetried() {
+          try { return sessionStorage.getItem(RETRY_KEY) === "1"; } catch (e) { return false; }
+        }
+        function markRetried() {
+          try { sessionStorage.setItem(RETRY_KEY, "1"); } catch (e) { /* ignore */ }
+        }
+        function clearRetried() {
+          try { sessionStorage.removeItem(RETRY_KEY); } catch (e) { /* ignore */ }
+        }
+        function showRetry(message) {
+          var msg = document.getElementById("boot-msg");
+          var btn = document.getElementById("boot-retry");
+          if (msg && message) msg.textContent = message;
+          if (btn) btn.style.display = "inline-block";
+        }
+        var retryBtn = document.getElementById("boot-retry");
+        if (retryBtn) {
+          retryBtn.addEventListener("click", function () {
+            clearRetried();
+            location.reload();
+          });
+        }
+        // Bundle/CSS request failed outright (e.g. stale cached page
+        // referencing a bundle hash that no longer exists): retry
+        // once automatically, then leave the button.
+        window.addEventListener("error", function (event) {
+          var t = event && event.target;
+          if (!t || (t.tagName !== "SCRIPT" && t.tagName !== "LINK")) return;
+          if (!splash()) return;
+          if (!alreadyRetried()) {
+            markRetried();
+            showRetry("加载失败，正在自动重试…");
+            setTimeout(function () { location.reload(); }, 1200);
+          } else {
+            showRetry("游戏文件没加载下来，可能是网络问题或缓存了旧版本。点下面重新加载试试。");
+          }
+        }, true);
+        // Slow but maybe still progressing: after 12s offer the button.
+        setTimeout(function () {
+          if (!splash()) { clearRetried(); return; }
+          showRetry("加载有点久，可能是网络慢。继续等一会儿，或者点下面重新加载。");
+        }, 12000);
+        // Still nothing after 35s: one automatic reload, then button only.
+        setTimeout(function () {
+          if (!splash()) { clearRetried(); return; }
+          if (!alreadyRetried()) {
+            markRetried();
+            showRetry("一直没加载出来，正在自动重新加载…");
+            setTimeout(function () { location.reload(); }, 800);
+          } else {
+            showRetry("还是没加载出来。检查一下网络，再点下面重新加载。");
+          }
+        }, 35000);
+      })();
+    </script>
   </body>
 </html>

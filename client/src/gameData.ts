@@ -17,21 +17,21 @@ export interface SkillCard {
 }
 
 export const SKILL_CARDS: SkillCard[] = [
-  { id: 1, name: "月光藤蔓", tier: "高级", type: "控制", cd: 11, target: "position", desc: "藤蔓破土交织成牢笼困住一片怪物：缠绕减速、持续掉血并削控制抵抗", icon: "🌿" },
+  { id: 1, name: "月光藤蔓", tier: "高级", type: "控制", cd: 11, target: "position", desc: "藤蔓破土交织成牢笼困住一片怪物，空中怪物同样被伸高的藤蔓缠住：缠绕减速、持续掉血并削控制抵抗", icon: "🌿" },
   { id: 2, name: "恶魔齿轮", tier: "高级", type: "控制", cd: 12, target: "position", desc: "释放位置上方浮现紫黑恶魔头，吐出锁链相连的冰蓝齿轮砸落地面；齿轮碰到的怪物全部冻结（Boss 也一样），齿轮停留数秒后被锁链拉回恶魔嘴中，沿途再冻一片；恶魔头不会消失，会一直挂在原地待命，冷却一到就再次吐出齿轮；升阶增加齿轮数量与停留时长", icon: "⚙️" },
-  { id: 3, name: "圣光锁链", tier: "高级", type: "控制", cd: 13, target: "target", desc: "多条圣光锁链从不同方向飞来汇聚，锁住同一只怪不能移动和攻击，并削减它的控制抵抗", icon: "⛓️" },
+  { id: 3, name: "圣光锁链", tier: "高级", type: "控制", cd: 13, target: "target", desc: "地面圣光阵法成形后，五条锁链从地面伸出锁住同一只怪不能移动和攻击，并削减它的控制抵抗", icon: "⛓️" },
   { id: 4, name: "迷雾领域", tier: "高级", type: "控制", cd: 14, target: "position", desc: "固定迷雾：怪物减速，远程攻击容易落空", icon: "🌫️" },
   { id: 5, name: "爆裂火球", tier: "高级", type: "伤害", cd: 9, target: "position", desc: "指定位置爆炸，命中怪物持续燃烧", icon: "🔥" },
   { id: 6, name: "雷电连锁", tier: "高级", type: "伤害", cd: 10, target: "target", desc: "闪电在多只怪之间连锁，并麻痹命中怪物", icon: "⚡" },
   { id: 7, name: "奥术箭雨", tier: "高级", type: "伤害", cd: 13, target: "position", desc: "主角从左侧连射奥术箭，沿抛物线飞入固定区域多段打击，附带百分比生命伤害", icon: "🏹" },
-  { id: 8, name: "精灵贯穿箭", tier: "高级", type: "伤害", cd: 11, target: "line", desc: "左侧展开法阵，从法阵中一次射出多支贯穿箭，贯穿整排怪物", icon: "➶" },
+  { id: 8, name: "精灵贯穿箭", tier: "高级", type: "伤害", cd: 11, target: "line", desc: "左侧展开法阵，三支贯穿箭依次拉弓射出，贯穿整排怪物", icon: "➶" },
   { id: 9, name: "时间停滞", tier: "传说", type: "控制", cd: 34, target: "full", desc: "全屏怪物停滞，不能移动不能攻击（Boss 大幅减速）", icon: "⏳" },
   { id: 10, name: "世界树根须", tier: "传说", type: "控制", cd: 32, target: "full", desc: "每只怪脚下都窜出粗大根须缠绕捆绑，缠绕期间持续消耗掉血", icon: "🌳" },
   { id: 11, name: "月蚀领域", tier: "传说", type: "控制", cd: 30, target: "position", desc: "月蚀领域内怪物受到的卡牌伤害大幅增加", icon: "🌘" },
   { id: 12, name: "放逐之门", tier: "传说", type: "控制", cd: 36, target: "target", desc: "召唤地狱之门，门中锁链伸出将锁定的精英怪拖入地狱，数秒后放回并受到重创", icon: "🌀" },
-  { id: 13, name: "陨星坠落", tier: "传说", type: "伤害", cd: 34, target: "position", desc: "大陨星从主角一侧的屏幕外坠向目标砸下爆炸，落地后地面只留一片岩浆持续灼烧", icon: "☄️" },
+  { id: 13, name: "陨星坠落", tier: "传说", type: "伤害", cd: 34, target: "full", desc: "五颗陨星拖着流动的火焰高低错落、接连坠落覆盖全场，全屏伤害，落地后多处岩浆池并排铺满地面持续灼烧", icon: "☄️" },
   { id: 14, name: "圣光审判", tier: "传说", type: "伤害", cd: 36, target: "full", desc: "光明巨剑从天而降、垂直插在场地正中——下落时只有巨剑本身，插地瞬间才引发全屏审判，对精英和 Boss 额外增伤", icon: "✨" },
-  { id: 15, name: "古龙吐息", tier: "传说", type: "伤害", cd: 32, target: "line", desc: "古龙从屏幕外游入，只露龙头与一截龙身，龙身如游龙般摆动，喷吐扇形龙炎，扇形内怪物持续灼烧", icon: "🐉" },
+  { id: 15, name: "古龙吐息", tier: "传说", type: "伤害", cd: 32, target: "full", desc: "召唤古龙常驻屏幕左上角盘旋，龙身分段游动、双翼扇动；每次释放都由这同一条古龙吐一次龙炎扫过全场并新增一道冷却循环，冷却一到它就再吐一次，重复释放不会出现第二条龙；命中的怪物持续灼烧", icon: "🐉" },
   { id: 16, name: "终焉之箭", tier: "传说", type: "伤害", cd: 28, target: "line", desc: "一箭贯穿全屏，贯穿整条路上所有怪物", icon: "🎯" },
 ];
 
@@ -49,13 +49,63 @@ export interface NormalCard {
 // the old 8-card rank array are converted on the server (old index 6
 // = 击退波 becomes the new 疾风波 rank; the two removed cards' ranks
 // are dropped).
+// Four-star designs (user-fixed 2026-12-17, one shape per star):
+//   小火球   1 单发小爆 · 2 范围加大 · 3 落地燃烧 · 4 三连火球大爆
+//   冰锥术   1 一根 · 2 两根 · 3 三根范围加大 · 4 全屏冻结
+//   藤蔓毒刺 1 小范围地刺 · 2 范围加大 · 3 范围加大+减速+中毒掉血
+//            · 4 地面长满毒刺，减速+中毒（毒藤，不再缠绕，避免与
+//            世界树根须撞型）
+//   闪电箭   1 连锁 3 只 · 2 连锁 5 只 · 3 连锁+麻痹 · 4 全屏雷暴麻痹
+//   毒雾     1 小范围叠毒 · 2 范围加大叠毒更快 · 3 毒雾停留持续叠毒
+//            · 4 全屏毒雾，全体直接满层
+//   疾风波   1 微击退 · 2 击退更远 · 3 强击退 · 4 三阵龙卷依次向右
+//            吹，概率卷起怪物向后抛
 export const NORMAL_CARDS: NormalCard[] = [
-  { id: 1, name: "小火球", target: "position", desc: "抛物线丢出，小范围爆炸", icon: "🔥" },
-  { id: 2, name: "冰锥术", target: "position", desc: "小冰锥从天而降，碰到的怪物全部冻结；星级越高冰锥越多", icon: "🧊" },
-  { id: 3, name: "藤蔓束缚", target: "position", desc: "范围缠绕一片怪物", icon: "🌿" },
-  { id: 4, name: "闪电箭", target: "target", desc: "抛物线射出，在怪物间连锁跳跃", icon: "⚡" },
-  { id: 5, name: "毒雾", target: "position", desc: "毒雾叠毒：毒层越高掉血越快", icon: "☠️" },
-  { id: 6, name: "疾风波", target: "position", desc: "风浪击退怪物；3 星全屏大风强力击退，并使所有怪物受伤增加", icon: "🌪️" },
+  { id: 1, name: "小火球", target: "position", desc: "1星单发小爆，2星爆炸范围加大，3星落地燃烧，4星三连火球大爆", icon: "🔥" },
+  { id: 2, name: "冰锥术", target: "position", desc: "冰锥从天而降冻结怪物：1星一根，2星两根，3星三根范围加大，4星全屏冻结", icon: "🧊" },
+  { id: 3, name: "藤蔓毒刺", target: "position", desc: "有毒藤蔓在地面长出毒刺：1星小范围地刺，2星范围加大，3星减速并中毒掉血，4星地面长满毒刺", icon: "🌿" },
+  { id: 4, name: "闪电箭", target: "target", desc: "闪电箭在怪物间连锁：1星连锁3只，2星连锁5只，3星连锁麻痹，4星全屏雷暴麻痹", icon: "⚡" },
+  { id: 5, name: "毒雾", target: "position", desc: "毒雾叠毒，毒层越高掉血越快：1星小范围，2星范围加大叠毒更快，3星毒雾停留持续叠毒，4星全屏毒雾直接满层", icon: "☠️" },
+  { id: 6, name: "疾风波", target: "position", desc: "风浪击退怪物：1星微击退，2星击退更远，3星强击退，4星三阵龙卷依次向右吹，概率卷起怪物向后抛", icon: "🌪️" },
+];
+
+// Per-star area radii (world units), shared by the engine's hit
+// tests, the drag-preview ring and the card faces so the ring the
+// player aims with is the area that actually lands. Index = star-1.
+// A radius of 600+ means the shape covers the whole road (the gold
+// 4-star forms), centred mid-field by the engine.
+export const NORMAL_FIRE_R = [64, 112, 118, 118];
+export const NORMAL_THORN_R = [78, 128, 140, 620];
+export const NORMAL_POISON_R = [72, 118, 128, 640];
+export const NORMAL_WIND_R = [90, 145, 190, 600];
+// 藤蔓毒刺 ground-spike damage per second while a monster stands on
+// the thorns, and (3★+) the poison each stack ticks for.
+export function thornSpikeDps(star: number, rank: number): number {
+  return (10 + 6 * star) * normalRankMult(rank);
+}
+export function thornPoisonDps(star: number, rank: number): number {
+  return (star >= 4 ? 8 : 6) * normalRankMult(rank);
+}
+
+// In-battle normal-card star level (user rule, 2026-12-17): merging
+// tops out at 4 stars, and each star wears its own colour —
+// 1★ white, 2★ blue, 3★ purple, 4★ gold. The card face (frame +
+// star pips, cards.tsx) and the merge cap (engine.ts) both read
+// these, so the colour the player sees is the star they hold.
+export const NORMAL_STAR_MAX = 4;
+export interface NormalStarMeta {
+  label: string;
+  star: string;
+  light: string;
+  main: string;
+  deep: string;
+  glow: string;
+}
+export const NORMAL_STAR_META: NormalStarMeta[] = [
+  { label: "白色", star: "#ffffff", light: "#ffffff", main: "#e2e8f0", deep: "#94a3b8", glow: "rgba(248,250,252,0.35)" }, // 1 星 · 白
+  { label: "蓝色", star: "#60a5fa", light: "#bae6fd", main: "#3b82f6", deep: "#1e40af", glow: "rgba(96,165,250,0.45)" }, // 2 星 · 蓝
+  { label: "紫色", star: "#c084fc", light: "#e9d5ff", main: "#a855f7", deep: "#581c87", glow: "rgba(192,132,252,0.5)" }, // 3 星 · 紫
+  { label: "金色", star: "#fbbf24", light: "#fef9c3", main: "#f59e0b", deep: "#92400e", glow: "rgba(251,191,36,0.55)" }, // 4 星 · 金
 ];
 
 export type WeaponMode = "single" | "pierce" | "splash" | "chain" | "eclipse" | "frost" | "holy" | "dragon" | "thunder";
@@ -179,10 +229,41 @@ export function levelScaling(level: number): LevelScaling {
 }
 
 export const TOTAL_LEVELS = 200;
-// Every level is exactly 30 waves — no star ratings any more. Progress
-// stores the best wave count reached per level; a level counts as
-// cleared at 30/30 waves.
+// Every level is exactly 30 waves — no star ratings any more: a level
+// is either cleared （通关， all 30 waves held) or not. Progress stores
+// the best wave count held per level; on a loss the recorded count is
+// based on the EARLIEST wave that was not fully killed (held =
+// earliest uncleared wave - 1), even if later waves were already
+// spawning on top of its survivors.
 export const WAVES_PER_LEVEL = 30;
+// Wave countdown (user rule, 2026-12-18): every wave runs on a
+// countdown — when it ends the next wave starts spawning whether or
+// not the previous wave is cleared. Clearing the field early only
+// shortens the wait to a short breather; it never gates the next wave.
+export const WAVE_CLEAR_REST_SECONDS = 4;
+// Level time limit + wave interval (user rules, 2026-12-18): levels
+// 75-125 cap the whole battle at 3500 s with ~110 s between waves,
+// levels past 125 cap at 1500 s with ~41 s between waves — either
+// way 29 intervals leave ~300 s for the final Boss wave
+// (29x110+300=3490, 29x41+300=1489). Running out of time loses the
+// battle (settled by waves held). Earlier levels are untimed with a
+// 30 s wave countdown.
+export function levelTimeLimit(level: number): number | null {
+  if (level > 125) return 1500;
+  if (level >= 75) return 3500;
+  return null;
+}
+
+export function waveIntervalSeconds(level: number): number {
+  if (level > 125) return 41;
+  if (level >= 75) return 110;
+  return 30;
+}
+
+// Field cap (user rule, 2026-12-18): with this many monsters alive,
+// spawning and the wave countdown pause until the field thins out —
+// but the whole-level time limit keeps running.
+export const MAX_FIELD_MONSTERS = 40;
 export const MAX_WAVES = TOTAL_LEVELS * WAVES_PER_LEVEL;
 
 export function isMilestoneLevel(level: number): boolean {
@@ -289,8 +370,9 @@ function seededRandom(seed: number): () => number {
 //                 of the first ten waves);
 //   waves 11-21 : a few elites mixed in (~12% of slots);
 //   waves 22-30 : elites grow common (~26%, final wave ~34%).
-// The bone-dragon Boss appears ONLY in the final wave of milestone
-// levels (every 5th level; two at level 200) — never anywhere else.
+// Every level has exactly ONE bone-dragon Boss, and it appears ONLY
+// in the final wave (wave 30) — never anywhere else, never two
+// (user rule, 2026-12-18).
 export function buildWaves(level: number): string[][] {
   const pool = poolForLevel(level);
   const scaling = levelScaling(level);
@@ -324,10 +406,7 @@ export function buildWaves(level: number): string[][] {
     }
     waves.push(wave);
   }
-  if (isMilestoneLevel(level)) {
-    waves[WAVES_PER_LEVEL - 1]!.push("boss");
-    if (level === 200) waves[WAVES_PER_LEVEL - 1]!.push("boss");
-  }
+  waves[WAVES_PER_LEVEL - 1]!.push("boss");
   return waves;
 }
 
@@ -340,8 +419,7 @@ export function buildWaves(level: number): string[][] {
 //                this % (elites up to 55%, bosses up to 70%); control
 //                cards can shred it back down;
 //   ctrlImmune — full hard-control immunity, ONLY for the final-wave
-//                Boss of milestone levels from level 150 on (slows
-//                still work);
+//                Boss from level 150 on (slows still work);
 //   aaResist   — the elf's auto-attack (平A) damage is cut by this %
 //                for every monster (up to 65%): late game the 平A only
 //                finishes off stragglers, cards do the real damage.
@@ -364,7 +442,7 @@ export function monsterBuffs(level: number, wave: number, tier: string): Monster
   let ctrlResist = 0;
   if (tier === "精英") ctrlResist = Math.round(55 * Math.max(0, (p - 0.15) / 0.85));
   if (tier === "Boss") ctrlResist = Math.round(70 * Math.max(0, (p - 0.1) / 0.9));
-  const ctrlImmune = tier === "Boss" && level >= 150 && wave >= WAVES_PER_LEVEL && isMilestoneLevel(level);
+  const ctrlImmune = tier === "Boss" && level >= 150 && wave >= WAVES_PER_LEVEL;
   return { hpPct, ctrlResist, ctrlImmune, aaResist };
 }
 
@@ -406,7 +484,7 @@ export const SKILL_NUMBERS: Record<number, SkillNumbers> = {
   12: { dmg: 120, pct: 0.15 }, // 放逐之门 A： 放逐精英（回归伤害 = dmg + pct×最大生命）
   13: { dmg: 260, pct: 0.04, shieldMul: 1.5, zoneDps: 30 }, // 陨星坠落 A： 陨星燃烧
   14: { dmg: 110, darkDmg: 160, eliteMul: 1.6 }, // 圣光审判 C： 审判精英
-  15: { dmg: 80, eliteMul: 1.2, zoneDps: 40 }, // 古龙吐息 A： 扇形灼烧（zoneDps = 燃烧/秒）
+  15: { dmg: 80, eliteMul: 1.2, zoneDps: 40 }, // 古龙吐息： 常驻古龙每道冷却吐一次、扫射全场灼烧（zoneDps = 燃烧/秒）
   16: { dmg: 260, pct: 0.06, eliteMul: 1.4 }, // 终焉之箭 B： 贯穿全屏（每只命中）
 };
 
@@ -422,15 +500,15 @@ export interface NormalNumbers {
 }
 
 // Per-star base numbers for normal cards (damage already multiplies
-// by star in the engine; merging to 2★/3★ is meant to hit noticeably
-// harder, and the rank multiplier stacks on top).
+// by star in the engine; merging to 2★/3★/4★ is meant to hit
+// noticeably harder, and the rank multiplier stacks on top).
 export const NORMAL_NUMBERS: Record<number, NormalNumbers> = {
-  1: { dmg: 55, shieldMul: 1.3 }, // 小火球 B： 抛物线小范围爆炸
-  2: { dmg: 40, pct: 0.01, ctrl: 0.9 }, // 冰锥术： 天降冰锥冻结（根数 = 星级，ctrl 另 +0.3/星）
-  3: { ctrl: 2.5, shred: 10 }, // 藤蔓束缚 B： 范围缠绕（ctrl 另 +0.7/星）
-  4: { dmg: 40, eliteMul: 1.2 }, // 闪电箭 B： 抛物线连锁闪电
-  5: { zoneDps: 9 }, // 毒雾 C： 叠毒（zoneDps = 每层毒/秒，最高 5 层）
-  6: { dmg: 20 }, // 疾风波： 风系击退（范围/距离随星级，3 星全屏 + 易伤）
+  1: { dmg: 55, shieldMul: 1.3, zoneDps: 12 }, // 小火球： 单发小爆/范围加大/落地燃烧（zoneDps×星 = 燃烧地面/秒）/三连大爆
+  2: { dmg: 40, pct: 0.01, ctrl: 0.9 }, // 冰锥术： 1/2/3 根冻结（3 星范围加大），4 星全屏冻结（ctrl 另 +0.3/星）
+  3: { zoneDps: 16 }, // 藤蔓毒刺： 地面毒刺（实际每秒见 thornSpikeDps，3 星起加减速+中毒）
+  4: { dmg: 40, eliteMul: 1.2, ctrl: 0.8 }, // 闪电箭： 连锁 3/5 只，3 星起麻痹（ctrl 秒），4 星全屏雷暴
+  5: { zoneDps: 9 }, // 毒雾： 叠毒（zoneDps×星 = 每层毒/秒，最高 5 层；4 星全屏满层）
+  6: { dmg: 20 }, // 疾风波： 微击退/击退更远/强击退，4 星三阵龙卷（每阵 dmg×2）
 };
 
 // Human-readable stat line for card faces / codex, computed from the
@@ -439,6 +517,8 @@ export function skillStatLine(id: number, rank: number): string {
   const n = SKILL_NUMBERS[id] ?? {};
   const M = skillRankMults(rank);
   const parts: string[] = [];
+  const el = SKILL_REACTION_ELEMENT[id];
+  if (el) parts.push(`${REACTION_ELEMENT_META[el].icon}${REACTION_ELEMENT_META[el].label}元素`);
   if (n.dmg) parts.push(`伤害 ${Math.round(n.dmg * M.dmg)}`);
   if (n.darkDmg) parts.push(`对黑暗 ${Math.round(n.darkDmg * M.dmg)}`);
   if (n.zoneDps) parts.push(`持续 ${Math.round(n.zoneDps * M.dmg)}/秒`);
@@ -453,40 +533,69 @@ export function skillStatLine(id: number, rank: number): string {
     parts.push(`齿轮 ${gears} 枚 · 地面停留 ${(2.2 + 0.5 * (rank - 1)).toFixed(1)} 秒${rank >= 2 ? " · 冻结范围加大" : ""}${rank >= 4 ? " · 冻结更久" : ""}`);
   }
   if (id === 8) parts.push("贯穿箭 3 支");
+  if (id === 15) parts.push("古龙常驻左上角 · 每道冷却各吐一次");
   if (id === 12) parts.push("锁链拖入地狱 · 放逐 3 秒后回归");
   return parts.join(" · ");
 }
 
+// Per-star stat line: each star is its own shape (user-fixed
+// 2026-12-17), so the line names that star's form first, then the
+// numbers the engine will actually deal at this star + rank.
 export function normalStatLine(id: number, star: number, rank: number): string {
+  const el = NORMAL_REACTION_ELEMENT[id];
+  const tag = el ? `${REACTION_ELEMENT_META[el].icon}${REACTION_ELEMENT_META[el].label}元素 · ` : "";
+  return tag + normalStatLineInner(id, star, rank);
+}
+
+function normalStatLineInner(id: number, star: number, rank: number): string {
   const n = NORMAL_NUMBERS[id] ?? {};
   const RM = normalRankMult(rank);
-  const parts: string[] = [];
-  if (id === 5) {
-    // 毒雾 C 叠毒： per-stack dps, up to 5 stacks.
-    parts.push(`每层毒 ${Math.round((n.zoneDps ?? 9) * star * RM)}/秒 · 最高 5 层`);
-    return parts.join(" · ");
+  const dmg = Math.round((n.dmg ?? 0) * star * RM);
+  switch (id) {
+    case 1: { // 小火球
+      if (star === 1) return `单发小爆 · 伤害 ${dmg} · 破盾 ×${n.shieldMul}`;
+      if (star === 2) return `爆炸范围加大 · 伤害 ${dmg} · 破盾 ×${n.shieldMul}`;
+      const burn = Math.round((n.zoneDps ?? 12) * star * RM);
+      if (star === 3) return `落地燃烧 · 伤害 ${dmg} · 燃烧地面 ${burn}/秒持续 3 秒`;
+      return `三连火球大爆 · 每发伤害 ${Math.round((n.dmg ?? 55) * 2 * RM)} · 落地燃烧 ${burn}/秒`;
+    }
+    case 2: { // 冰锥术
+      const freeze = ((0.9 + star * 0.3) * RM).toFixed(1);
+      if (star === 4) return `全屏冻结 · 全体伤害 ${dmg} · 冻结 ${freeze} 秒`;
+      const cones = star === 1 ? "一根冰锥" : star === 2 ? "两根冰锥" : "三根冰锥 · 范围加大";
+      return `${cones} · 伤害 ${dmg} · 冻结 ${freeze} 秒`;
+    }
+    case 3: { // 藤蔓毒刺
+      const spike = Math.round(thornSpikeDps(star, rank));
+      if (star === 1) return `小范围地刺 · 站上毒刺 ${spike}/秒 · 持续 3.5 秒`;
+      if (star === 2) return `地刺范围加大 · 站上毒刺 ${spike}/秒 · 持续 3.5 秒`;
+      const poison = Math.round(thornPoisonDps(star, rank));
+      if (star === 3)
+        return `毒刺范围加大 · 减速 45% · 地刺 ${spike}/秒 · 中毒每层 ${poison}/秒最高 5 层 · 持续 4.5 秒`;
+      return `地面长满毒刺 · 全场地面减速 50% · 地刺 ${spike}/秒 · 中毒每层 ${poison}/秒最高 5 层 · 持续 5.5 秒`;
+    }
+    case 4: { // 闪电箭
+      if (star === 1) return `连锁 3 只 · 伤害 ${dmg} · 精英/Boss 增伤 +20%`;
+      if (star === 2) return `连锁 5 只 · 伤害 ${dmg} · 精英/Boss 增伤 +20%`;
+      if (star === 3) return `连锁 5 只并麻痹 · 伤害 ${dmg} · 麻痹 ${(n.ctrl ?? 0.8).toFixed(1)} 秒`;
+      return `全屏雷暴 · 全体伤害 ${dmg} · 麻痹 1.1 秒`;
+    }
+    case 5: { // 毒雾
+      const per = Math.round((n.zoneDps ?? 9) * star * RM);
+      if (star === 1) return `小范围叠毒 · 每层毒 ${per}/秒 · 最高 5 层`;
+      if (star === 2) return `范围加大 · 叠毒更快 · 每层毒 ${per}/秒 · 最高 5 层`;
+      if (star === 3) return `毒雾停留 7 秒持续叠毒 · 每层毒 ${per}/秒 · 最高 5 层`;
+      return `全屏毒雾 · 全体直接满层 5 层 · 每层毒 ${per}/秒`;
+    }
+    case 6: { // 疾风波
+      if (star === 1) return `小范围微击退 · 伤害 ${dmg}`;
+      if (star === 2) return `范围变大 · 击退更远 · 伤害 ${dmg}`;
+      if (star === 3) return `大范围强击退 · 伤害 ${dmg}`;
+      return `三阵龙卷依次向右吹 · 每阵伤害 ${Math.round((n.dmg ?? 20) * 2 * RM)} · 概率卷起怪物向后抛`;
+    }
+    default:
+      return "";
   }
-  if (id === 6) {
-    // 疾风波： knockback shape is the card's identity, per star.
-    if (n.dmg) parts.push(`伤害 ${Math.round(n.dmg * star * RM)}`);
-    if (star === 1) parts.push("小范围微微击退");
-    else if (star === 2) parts.push("范围变大 · 击退更远");
-    else parts.push("全屏大风强力击退 · 全体受伤 +25%（Boss 按免控几率击退）");
-    return parts.join(" · ");
-  }
-  if (n.dmg) parts.push(`伤害 ${Math.round(n.dmg * star * RM)}`);
-  if (n.heal) parts.push(`回高塔 ${Math.round(n.heal * star * RM)}`);
-  if (n.zoneDps) parts.push(`持续 ${Math.round(n.zoneDps * star * RM)}/秒`);
-  if (n.pct) parts.push(`+目标生命上限 ${(n.pct * star * 100).toFixed(1)}% 伤害`);
-  if (n.shieldMul && n.shieldMul > 1) parts.push(`破盾 ×${n.shieldMul}`);
-  if (n.eliteMul && n.eliteMul > 1) parts.push(`精英/Boss 增伤 +${Math.round((n.eliteMul - 1) * 100)}%`);
-  if (n.ctrl) {
-    const secs = id === 2 ? (0.9 + star * 0.3) * RM : n.ctrl + (id === 3 ? star * 0.7 : 0);
-    parts.push(`${id === 2 ? "冻结" : "控制"} ${secs.toFixed(1)} 秒`);
-  }
-  if (id === 2) parts.push(`冰锥 ${star} 根`);
-  if (n.shred) parts.push(`削控制抵抗 ${n.shred}%`);
-  return parts.join(" · ");
 }
 
 export interface Activity {
@@ -494,14 +603,16 @@ export interface Activity {
   text: string;
   weapon?: number;
   coins?: number;
+  // 宠物币 activity reward (pet shop currency).
+  petCoins?: number;
 }
 
 export const ACTIVITIES: Activity[] = [
-  { level: 2, text: "通关第 2 关：120 游戏币", coins: 120 },
-  { level: 5, text: "通关第 5 关：月蚀法杖", weapon: 4 },
-  { level: 10, text: "通关第 10 关：圣光法杖", weapon: 6 },
-  { level: 15, text: "通关第 15 关：古龙法杖", weapon: 7 },
-  { level: 20, text: "通关第 20 关：500 游戏币", coins: 500 },
+  { level: 2, text: "通关第 2 关：120 游戏币 + 30 宠物币", coins: 120, petCoins: 30 },
+  { level: 5, text: "通关第 5 关：月蚀法杖 + 40 宠物币", weapon: 4, petCoins: 40 },
+  { level: 10, text: "通关第 10 关：圣光法杖 + 60 宠物币", weapon: 6, petCoins: 60 },
+  { level: 15, text: "通关第 15 关：古龙法杖 + 80 宠物币", weapon: 7, petCoins: 80 },
+  { level: 20, text: "通关第 20 关：500 游戏币 + 100 宠物币", coins: 500, petCoins: 100 },
 ];
 
 export const TOWER_BASE_HP = 520;
@@ -538,7 +649,7 @@ export const ELEMENT_META: Record<ElementKey, { label: string; color: string }> 
   metal: { label: "金", color: "#facc15" },
   wood: { label: "木", color: "#4ade80" },
   water: { label: "水", color: "#38bdf8" },
-  fire: { label: "火", color: "#fb923c" },
+  fire: { label: "火", color: "#c25e33" },
   earth: { label: "土", color: "#d6a35c" },
   wind: { label: "风", color: "#5eead4" },
 };
@@ -547,13 +658,14 @@ export const PARTICLES_PER_ELEMENT = 10;
 export const PARTICLES_PER_CARD_GAIN = 5;
 export const PARTICLES_MERGE_TO_2 = 5;
 export const PARTICLES_MERGE_TO_3 = 10;
+export const PARTICLES_MERGE_TO_4 = 15;
 
 // Which element each normal card belongs to (user-fixed mapping;
 // 修复术/箭矢齐射 removed, 疾风波 is the wind card).
 export const NORMAL_ELEMENT: Record<number, ElementKey> = {
   1: "fire", // 小火球
   2: "water", // 冰锥术
-  3: "wood", // 藤蔓束缚
+  3: "wood", // 藤蔓毒刺
   4: "metal", // 闪电箭
   5: "earth", // 毒雾
   6: "wind", // 疾风波（风系）
@@ -598,13 +710,84 @@ export function normalRankUpCost(rank: number): number {
   return 8 * rank;
 }
 
-// Fragments granted at settlement: a full 30-wave clear pays the
-// most (scaled by the level's difficulty band); a loss still pays a
-// little, growing with the waves survived.
-export function fragmentReward(won: boolean, wavesCleared: number, level: number): number {
+// ---------- settlement rewards （通关全给 / 失败按波数比例） ----------
+// No star ratings: clearing all 30 waves pays the FULL reward; a loss
+// pays the same reward scaled by waves held / 30 (held = earliest
+// uncleared wave - 1, see engine heldWaves). One rule for all three
+// currencies — coins, fragments and crystal balls — so the result
+// screen can state it in one line.
+export function rewardShare(won: boolean, wavesHeld: number): number {
+  if (won) return 1;
+  return Math.max(0, Math.min(WAVES_PER_LEVEL, wavesHeld)) / WAVES_PER_LEVEL;
+}
+
+// Full-clear coin reward before the lottery 金币获取 multiplier.
+export function fullCoinReward(level: number): number {
+  return Math.round(LEVEL_REWARD(level - 1) * levelScaling(level).rewardMul);
+}
+
+export function coinReward(won: boolean, wavesHeld: number, level: number, coinGain = 0): number {
+  return Math.floor(fullCoinReward(level) * (1 + coinGain) * rewardShare(won, wavesHeld));
+}
+
+// Full-clear fragments, scaled by the level's difficulty band.
+export function fullFragmentReward(level: number): number {
   const diffBonus = { normal: 0, hard: 3, nightmare: 10 }[difficultyForLevel(level)];
-  if (!won) return 3 + Math.floor(wavesCleared / 6);
   return 14 + diffBonus;
+}
+
+export function fragmentReward(won: boolean, wavesHeld: number, level: number): number {
+  return Math.floor(fullFragmentReward(level) * rewardShare(won, wavesHeld));
+}
+
+// 魔法水晶球 (crystal balls): the lottery currency. Bought with coins
+// in limited quantity (daily cap below) and granted by level rewards —
+// full clear pays the band amount, a loss pays the wave share.
+export const CRYSTAL_BALL_PRICE = 60;
+export const CRYSTAL_BALL_DAILY_LIMIT = 30;
+
+export function fullCrystalBallReward(level: number): number {
+  return { normal: 3, hard: 5, nightmare: 8 }[difficultyForLevel(level)];
+}
+
+export function crystalBallReward(won: boolean, wavesHeld: number, level: number): number {
+  return Math.floor(fullCrystalBallReward(level) * rewardShare(won, wavesHeld));
+}
+
+// 宠物币 (pet coins): the pet shop's special currency — earned from
+// battle settlement only (never bought with coins), full clear pays
+// the band amount, a loss pays the wave share, same rule as above.
+export function fullPetCoinReward(level: number): number {
+  return { normal: 20, hard: 30, nightmare: 50 }[difficultyForLevel(level)];
+}
+
+export function petCoinReward(won: boolean, wavesHeld: number, level: number): number {
+  return Math.floor(fullPetCoinReward(level) * rewardShare(won, wavesHeld));
+}
+
+// 宠物币 sources (user, 2026-12-18): 通关 settlement above, Boss
+// kills, 活动 rewards (ACTIVITIES petCoins), 每日副本 (once a day,
+// full clear pays PET_DUNGEON_REWARD, a loss pays the wave share),
+// 挂机 idle accrual, and 分解 (decomposing a pet refunds coins).
+// Daily budget ≈ 8 星尘 pets (80 coins): 每日副本 40 + 挂机 24 +
+// one normal clear 20 = 84, before Boss/activity extras.
+export const PET_COIN_BOSS_KILL = 10;
+export const PET_DUNGEON_REWARD = 40;
+// 挂机： 1 coin per 30 minutes, accrual capped at 24 (12 hours).
+export const PET_IDLE_MS_PER_COIN = 30 * 60 * 1000;
+export const PET_IDLE_CAP = 24;
+
+export function idlePetCoins(lastClaimAt: number, now: number): number {
+  if (!lastClaimAt || lastClaimAt > now) return 0;
+  return Math.min(PET_IDLE_CAP, Math.floor((now - lastClaimAt) / PET_IDLE_MS_PER_COIN));
+}
+
+// 分解 refund: half the shop price back, plus realm/points value —
+// a 魔神永恒 decomposes for 60 + 75 = 135.
+export function petDecomposeValue(pet: { speciesId: number; realm: number; points: number }): number {
+  const species = PET_SPECIES.find((sp) => sp.id === pet.speciesId);
+  const price = species ? PET_QUALITY_META[species.quality].price : 10;
+  return Math.floor(price / 2) + Math.max(0, Math.min(5, pet.realm)) * 15 + Math.max(0, Math.min(9, pet.points));
 }
 
 // Battle multipliers from a card's permanent rank.
@@ -615,6 +798,1130 @@ export function skillRankMults(rank: number): { dmg: number; ctrl: number; range
 export function normalRankMult(rank: number): number {
   const r = Math.max(1, Math.min(RANK_MAX, rank)) - 1;
   return 1 + 0.2 * r;
+}
+
+// ---------- 抽奖加成 (lottery bonuses, 2026-12-18) ----------
+// 30 permanent bonuses in five qualities (user-fixed split):
+// 红 5 / 金 7 / 紫 8 / 蓝 6 / 白 4. The five reds are the user's:
+// 多目标攻击 / 暴击伤害 / 卡牌伤害 / Boss增伤 / 元素获取.
+// 冷却缩减 / 控制时长 / 吸血 deliberately do NOT live here — the
+// user is putting those three in another system.
+// Each bonus levels 0..10 by drawing with 魔法水晶球 (crystal balls:
+// bought with coins up to a daily limit, plus level-clear rewards —
+// see CRYSTAL_BALL_* above; one ball per draw). Every level is a
+// permanent, always-on effect in battle (engine.ts reads
+// lotteryStats) and feeds the 抽奖加成 1,000,000 power slot:
+// a maxed red is worth 80,000, gold 40,000, purple 25,000,
+// blue 15,000, white 7,500 — 5×80k + 7×40k + 8×25k + 6×15k +
+// 4×7.5k = exactly 1,000,000.
+// The array ORDER is part of the save format (lotteryLevels is
+// indexed by position) and of the server mirror in actions.ts —
+// append-only, never reorder.
+export type LotteryQuality = "red" | "gold" | "purple" | "blue" | "white";
+
+export const LOTTERY_QUALITY_META: Record<
+  LotteryQuality,
+  { label: string; color: string; bg: string; powerMax: number; chance: number }
+> = {
+  red: { label: "红色", color: "#ff6b6b", bg: "rgba(250,82,82,0.16)", powerMax: 80_000, chance: 0.03 },
+  gold: { label: "金色", color: "#ffd23f", bg: "rgba(255,210,63,0.14)", powerMax: 40_000, chance: 0.09 },
+  purple: { label: "紫色", color: "#c084fc", bg: "rgba(192,132,252,0.14)", powerMax: 25_000, chance: 0.18 },
+  blue: { label: "蓝色", color: "#60a5fa", bg: "rgba(96,165,250,0.14)", powerMax: 15_000, chance: 0.3 },
+  white: { label: "白色", color: "#e2e8f0", bg: "rgba(226,232,240,0.10)", powerMax: 7_500, chance: 0.4 },
+};
+
+export const LOTTERY_QUALITY_ORDER: LotteryQuality[] = ["red", "gold", "purple", "blue", "white"];
+export const LOTTERY_MAX_LEVEL = 10;
+// Pity: this many draws without a gold-or-better forces the next
+// draw to be gold or red (stored as lotteryPity in the save).
+export const LOTTERY_PITY_LIMIT = 30;
+
+export interface LotteryBonus {
+  key: string;
+  name: string;
+  quality: LotteryQuality;
+  icon: string;
+  // Effect gained per level, in the unit `format` renders. Two
+  // bonuses are threshold-shaped instead (multiTarget / handLimit)
+  // and carry perLevel 0 with their own total formatter below.
+  perLevel: number;
+  unit: "%" | "flat" | "special";
+  desc: string;
+}
+
+export const LOTTERY_BONUSES: LotteryBonus[] = [
+  // 红 5（用户定）
+  { key: "multiTarget", name: "多目标攻击", quality: "red", icon: "🎯", perLevel: 0, unit: "special", desc: "平A额外锁定更多目标（额外目标造成70%伤害；贯穿/连锁武器同步多打）" },
+  { key: "critDmg", name: "暴击伤害", quality: "red", icon: "💥", perLevel: 8, unit: "%", desc: "暴击时伤害更高（基础暴击150%）" },
+  { key: "cardDmg", name: "卡牌伤害", quality: "red", icon: "🃏", perLevel: 4, unit: "%", desc: "全部22张卡牌造成的伤害提高" },
+  { key: "bossDmg", name: "Boss增伤", quality: "red", icon: "🐉", perLevel: 6, unit: "%", desc: "对Boss造成的全部伤害提高" },
+  { key: "elementGain", name: "元素获取", quality: "red", icon: "🔮", perLevel: 6, unit: "%", desc: "获得元素颗粒时额外多得（发牌与合成都算）" },
+  // 金 7
+  { key: "critRate", name: "暴击率", quality: "gold", icon: "✨", perLevel: 2, unit: "%", desc: "平A与卡牌直接伤害有几率暴击（持续伤害不暴击）" },
+  { key: "attackSpeed", name: "攻击速度", quality: "gold", icon: "⚡", perLevel: 3, unit: "%", desc: "主角平A出手更快" },
+  { key: "aaDmg", name: "平A伤害", quality: "gold", icon: "🪄", perLevel: 5, unit: "%", desc: "主角平A伤害提高" },
+  { key: "eliteDmg", name: "精英增伤", quality: "gold", icon: "👑", perLevel: 5, unit: "%", desc: "对精英怪造成的全部伤害提高" },
+  { key: "towerHp", name: "高塔血量", quality: "gold", icon: "🏰", perLevel: 5, unit: "%", desc: "高塔生命上限提高" },
+  { key: "drawSpeed", name: "发牌速度", quality: "gold", icon: "🎴", perLevel: 4, unit: "%", desc: "普通卡发牌间隔缩短" },
+  { key: "mergeParticles", name: "合成颗粒", quality: "gold", icon: "🧬", perLevel: 8, unit: "%", desc: "普通卡合成时额外多得元素颗粒" },
+  // 紫 8
+  { key: "coinGain", name: "金币获取", quality: "purple", icon: "🪙", perLevel: 6, unit: "%", desc: "击杀金币与通关金币奖励提高" },
+  { key: "fragmentGain", name: "碎片获取", quality: "purple", icon: "🧩", perLevel: 6, unit: "%", desc: "战斗结算的卡牌碎片提高" },
+  { key: "shieldBreak", name: "破盾", quality: "purple", icon: "🛡️", perLevel: 8, unit: "%", desc: "对怪物护盾造成的伤害提高" },
+  { key: "dotDmg", name: "持续伤害", quality: "purple", icon: "🔥", perLevel: 6, unit: "%", desc: "燃烧、中毒等持续伤害提高" },
+  { key: "controlDmg", name: "受控伤害", quality: "purple", icon: "⛓️", perLevel: 8, unit: "%", desc: "怪物被冻结/缠绕/麻痹期间持续掉血提高" },
+  { key: "petCharge", name: "宠物充能", quality: "purple", icon: "🐾", perLevel: 10, unit: "%", desc: "平A命中给宠物技能充能更快" },
+  { key: "towerRegen", name: "高塔回复", quality: "purple", icon: "💚", perLevel: 0.05, unit: "%", desc: "高塔每秒回复生命上限的一小部分" },
+  { key: "towerArmor", name: "高塔减伤", quality: "purple", icon: "🧱", perLevel: 2, unit: "%", desc: "高塔受到的伤害降低" },
+  // 蓝 6
+  { key: "openingParticles", name: "开局颗粒", quality: "blue", icon: "🌱", perLevel: 1, unit: "flat", desc: "每局开局六种元素各多得颗粒" },
+  { key: "handLimit", name: "手牌上限", quality: "blue", icon: "🖐️", perLevel: 0, unit: "special", desc: "普通卡手牌上限提高（5级+1、10级+2）" },
+  { key: "waveHeal", name: "波次回复", quality: "blue", icon: "🌊", perLevel: 0.4, unit: "%", desc: "每守住一波，高塔回复生命" },
+  { key: "splashRadius", name: "溅射范围", quality: "blue", icon: "💦", perLevel: 4, unit: "%", desc: "爆裂/月蚀/古龙法杖平A爆炸范围变大" },
+  { key: "chainRange", name: "连锁范围", quality: "blue", icon: "🔗", perLevel: 4, unit: "%", desc: "连锁类平A与闪电卡跳跃得更远" },
+  { key: "slowPotency", name: "减速效果", quality: "blue", icon: "🐌", perLevel: 3, unit: "%", desc: "所有减速效果更强（迷雾/藤蔓/寒霜等）" },
+  // 白 4
+  { key: "flatAa", name: "平A攻击", quality: "white", icon: "⚔️", perLevel: 1, unit: "flat", desc: "主角平A固定伤害提高" },
+  { key: "flatTowerHp", name: "高塔生命", quality: "white", icon: "❤️", perLevel: 30, unit: "flat", desc: "高塔生命上限固定提高" },
+  { key: "eliteCoin", name: "精英金币", quality: "white", icon: "💰", perLevel: 8, unit: "%", desc: "击杀精英怪的金币提高" },
+  { key: "bossCoin", name: "Boss金币", quality: "white", icon: "👛", perLevel: 10, unit: "%", desc: "击杀Boss的金币提高" },
+];
+
+// Extra 平A targets from 多目标攻击 level: thresholds, not linear
+// (+1 at Lv1, +2 at Lv4, +3 at Lv7, +4 at Lv10).
+export function multiTargetExtra(level: number): number {
+  if (level >= 10) return 4;
+  if (level >= 7) return 3;
+  if (level >= 4) return 2;
+  if (level >= 1) return 1;
+  return 0;
+}
+
+export function lotteryLevelOf(levels: number[] | undefined, key: string): number {
+  const idx = LOTTERY_BONUSES.findIndex((b) => b.key === key);
+  if (idx < 0) return 0;
+  return Math.max(0, Math.min(LOTTERY_MAX_LEVEL, Math.floor(levels?.[idx] ?? 0)));
+}
+
+// Human-readable total effect of one bonus at a level ("+24%",
+// "+3 目标", "手牌上限 +1", …). Level 0 renders "未获得".
+export function lotteryEffectText(bonus: LotteryBonus, level: number): string {
+  if (level <= 0) return "未获得";
+  if (bonus.key === "multiTarget") return `平A额外 +${multiTargetExtra(level)} 个目标`;
+  if (bonus.key === "handLimit") return `手牌上限 +${Math.floor(level / 5)}`;
+  const total = bonus.perLevel * level;
+  const num = Number.isInteger(total) ? `${total}` : total.toFixed(2).replace(/0$/, "");
+  if (bonus.key === "towerRegen") return `每秒回复 ${num}% 塔血`;
+  if (bonus.key === "waveHeal") return `每波回复 ${num}% 塔血`;
+  if (bonus.key === "openingParticles") return `开局每种元素 +${num} 颗粒`;
+  return bonus.unit === "%" ? `+${num}%` : `+${num}`;
+}
+
+export function lotteryPerLevelText(bonus: LotteryBonus): string {
+  if (bonus.key === "multiTarget") return "1/4/7/10级各+1目标";
+  if (bonus.key === "handLimit") return "5级+1、10级+2";
+  const num = Number.isInteger(bonus.perLevel) ? `${bonus.perLevel}` : `${bonus.perLevel}`;
+  return bonus.unit === "%" ? `每级 +${num}%` : `每级 +${num}`;
+}
+
+// Power from lottery levels alone (the 1,000,000 slot).
+export function lotteryPower(levels: number[] | undefined): number {
+  let total = 0;
+  LOTTERY_BONUSES.forEach((b, i) => {
+    const lv = Math.max(0, Math.min(LOTTERY_MAX_LEVEL, Math.floor(levels?.[i] ?? 0)));
+    total += (LOTTERY_QUALITY_META[b.quality].powerMax / LOTTERY_MAX_LEVEL) * lv;
+  });
+  return Math.round(total);
+}
+
+export function lotteryRemaining(levels: number[]): number {
+  return LOTTERY_BONUSES.reduce(
+    (sum, _b, i) => sum + Math.max(0, LOTTERY_MAX_LEVEL - Math.floor(levels[i] ?? 0)),
+    0,
+  );
+}
+
+// One draw: pick a quality by the published chances (pity forces
+// gold-or-better), then a uniform not-yet-maxed bonus of that
+// quality; if that quality is fully maxed, fall through to the
+// next quality that still has room. Returns the bonus index, or
+// -1 when everything is maxed. `rng` is injectable for tests.
+export function rollLottery(
+  levels: number[],
+  pity: number,
+  rng: () => number = Math.random,
+): { index: number; pity: number } {
+  const room = (q: LotteryQuality) =>
+    LOTTERY_BONUSES.map((b, i) => ({ b, i })).filter(
+      ({ b, i }) => b.quality === q && Math.floor(levels[i] ?? 0) < LOTTERY_MAX_LEVEL,
+    );
+  if (lotteryRemaining(levels) <= 0) return { index: -1, pity };
+  let quality: LotteryQuality;
+  if (pity >= LOTTERY_PITY_LIMIT - 1) {
+    // Guaranteed gold-or-better: red keeps its share of the pair.
+    const redShare = LOTTERY_QUALITY_META.red.chance /
+      (LOTTERY_QUALITY_META.red.chance + LOTTERY_QUALITY_META.gold.chance);
+    quality = rng() < redShare ? "red" : "gold";
+  } else {
+    const roll = rng();
+    let acc = 0;
+    quality = "white";
+    for (const q of LOTTERY_QUALITY_ORDER) {
+      acc += LOTTERY_QUALITY_META[q].chance;
+      if (roll < acc) {
+        quality = q;
+        break;
+      }
+    }
+  }
+  // Fall through qualities (best first from the rolled one down,
+  // then wrap to the top) until one has a non-maxed bonus.
+  const start = LOTTERY_QUALITY_ORDER.indexOf(quality);
+  for (let step = 0; step < LOTTERY_QUALITY_ORDER.length; step++) {
+    const q = LOTTERY_QUALITY_ORDER[(start + step) % LOTTERY_QUALITY_ORDER.length]!;
+    const candidates = room(q);
+    if (candidates.length) {
+      const pick = candidates[Math.floor(rng() * candidates.length)]!;
+      const gotGoldPlus = pick.b.quality === "red" || pick.b.quality === "gold";
+      return { index: pick.i, pity: gotGoldPlus ? 0 : pity + 1 };
+    }
+  }
+  return { index: -1, pity };
+}
+
+// Aggregated battle multipliers from the save's lottery levels.
+// Fractions are plain ratios (0.24 = +24%); engine.ts and the
+// settlement in App.tsx read exactly these fields.
+export interface LotteryStats {
+  multiTarget: number;
+  critDmg: number;
+  cardDmg: number;
+  bossDmg: number;
+  elementGain: number;
+  critRate: number;
+  attackSpeed: number;
+  aaDmg: number;
+  eliteDmg: number;
+  towerHpPct: number;
+  drawSpeed: number;
+  mergeParticles: number;
+  coinGain: number;
+  fragmentGain: number;
+  shieldBreak: number;
+  dotDmg: number;
+  controlDmg: number;
+  petCharge: number;
+  towerRegenPct: number;
+  towerArmor: number;
+  openingParticles: number;
+  handLimitBonus: number;
+  waveHealPct: number;
+  splashRadius: number;
+  chainRange: number;
+  slowPotency: number;
+  flatAa: number;
+  flatTowerHp: number;
+  eliteCoin: number;
+  bossCoin: number;
+}
+
+export function lotteryStats(levels: number[] | undefined): LotteryStats {
+  const lv = (key: string) => lotteryLevelOf(levels, key);
+  const pct = (key: string) => {
+    const bonus = LOTTERY_BONUSES.find((b) => b.key === key)!;
+    return (bonus.perLevel * lv(key)) / 100;
+  };
+  return {
+    multiTarget: multiTargetExtra(lv("multiTarget")),
+    critDmg: pct("critDmg"),
+    cardDmg: pct("cardDmg"),
+    bossDmg: pct("bossDmg"),
+    elementGain: pct("elementGain"),
+    critRate: pct("critRate"),
+    attackSpeed: pct("attackSpeed"),
+    aaDmg: pct("aaDmg"),
+    eliteDmg: pct("eliteDmg"),
+    towerHpPct: pct("towerHp"),
+    drawSpeed: pct("drawSpeed"),
+    mergeParticles: pct("mergeParticles"),
+    coinGain: pct("coinGain"),
+    fragmentGain: pct("fragmentGain"),
+    shieldBreak: pct("shieldBreak"),
+    dotDmg: pct("dotDmg"),
+    controlDmg: pct("controlDmg"),
+    petCharge: pct("petCharge"),
+    towerRegenPct: pct("towerRegen"),
+    towerArmor: pct("towerArmor"),
+    openingParticles: lv("openingParticles"),
+    handLimitBonus: Math.floor(lv("handLimit") / 5),
+    waveHealPct: pct("waveHeal"),
+    splashRadius: pct("splashRadius"),
+    chainRange: pct("chainRange"),
+    slowPotency: pct("slowPotency"),
+    flatAa: lv("flatAa"),
+    flatTowerHp: 30 * lv("flatTowerHp"),
+    eliteCoin: pct("eliteCoin"),
+    bossCoin: pct("bossCoin"),
+  };
+}
+
+// Effective tower max HP with lottery bonuses and the 高塔血量
+// gem folded in.
+export function effectiveTowerMax(
+  base: number,
+  levels: number[] | undefined,
+  gemTowerHpPct = 0,
+): number {
+  const st = lotteryStats(levels);
+  return Math.round((base + st.flatTowerHp) * (1 + st.towerHpPct + gemTowerHpPct));
+}
+
+
+// ---------- 宠物系统 (pets, 2026-12-18) ----------
+// User-fixed design: three qualities 星尘 / 月光 / 永恒； seven species
+// （星尘： 小蝙蝠、史莱姆； 月光： 独角兽、精灵龙； 永恒： 古龙、凤凰、
+// 麒麟）; six realms 恶魔 → 魔将 → 魔王 → 魔尊 → 魔皇 → 魔神. A pet
+// rises a realm by SWALLOWING pets of the SAME realm (any species):
+// 10 points per realm, one swallowed pet grants 1 + the points that
+// pet itself had banked, a 10% crit grants +5 extra points, and a 1%
+// roll raises the realm directly (banked points are kept). Overflow
+// points carry into the next realm. Pets are bought in the pet shop
+// with 宠物币 (pet coins, battle-settlement currency above); one pet
+// is equipped （出战） and fights beside the elf, its skill cast from
+// the battle pet button on the existing charge rule (100 landed 平A
+// hits per charge, stockpile 4). Skill strength grows with realm.
+export type PetQuality = "星尘" | "月光" | "永恒";
+
+export const PET_QUALITY_META: Record<
+  PetQuality,
+  { color: string; bg: string; price: number }
+> = {
+  "星尘": { color: "#74c0fc", bg: "rgba(116,192,252,0.14)", price: 10 },
+  "月光": { color: "#b197fc", bg: "rgba(177,151,252,0.14)", price: 40 },
+  "永恒": { color: "#ffd23f", bg: "rgba(255,210,63,0.14)", price: 120 },
+};
+export const PET_QUALITY_ORDER: PetQuality[] = ["星尘", "月光", "永恒"];
+
+// Realms 0..5. PET_REALM_MAX is 魔神 — nothing swallows past it.
+export const PET_REALMS = ["恶魔", "魔将", "魔王", "魔尊", "魔皇", "魔神"] as const;
+export const PET_REALM_MAX = PET_REALMS.length - 1;
+export const PET_REALM_COLORS = ["#adb5bd", "#51cf66", "#4dabf7", "#9775fa", "#ff922b", "#fa5252"];
+export const PET_POINTS_PER_REALM = 10;
+export const PET_SWALLOW_CRIT_CHANCE = 0.1; // +5 extra points
+export const PET_SWALLOW_DIRECT_CHANCE = 0.01; // realm up on the spot
+export const PET_SWALLOW_CRIT_BONUS = 5;
+// Starter grant so a fresh (or pre-pet-system) account can buy its
+// first pet before its first clear; stored once, then it is just a
+// balance like any other.
+export const PET_COIN_STARTER = 50;
+export const PET_INVENTORY_MAX = 300;
+
+export interface PetSpecies {
+  id: number;
+  name: string;
+  quality: PetQuality;
+  icon: string;
+  color: string;
+  skillName: string;
+  // Instance power at 魔神 before the formation slot scale
+  // (100%/70%/40%): 星尘 900,000 / 月光 1,400,000 / 永恒
+  // 2,000,000; the three slots together cap at 2,700,000.
+  powerMax: number;
+  desc: string;
+}
+
+export const PET_SPECIES: PetSpecies[] = [
+  { id: 1, name: "小蝙蝠", quality: "星尘", icon: "🦇", color: "#9775fa", skillName: "血蝠噬咬", powerMax: 900_000, desc: "吸取多只怪物的血量，化作高塔护盾" },
+  { id: 2, name: "史莱姆", quality: "星尘", icon: "💚", color: "#51cf66", skillName: "粘液喷吐", powerMax: 900_000, desc: "吐出粘液糊满全场，怪物全体减速" },
+  { id: 3, name: "独角兽", quality: "月光", icon: "🦄", color: "#f783ac", skillName: "圣光治愈", powerMax: 1_400_000, desc: "圣光洒落，治疗高塔生命" },
+  { id: 4, name: "精灵龙", quality: "月光", icon: "🐲", color: "#63e6be", skillName: "元素涌动", powerMax: 1_400_000, desc: "六种元素颗粒同时涌入，攒元素放技能" },
+  { id: 5, name: "古龙", quality: "永恒", icon: "🐉", color: "#ff922b", skillName: "龙息喷吐", powerMax: 2_000_000, desc: "一口龙息扫过全场，伤害并点燃全体怪物" },
+  { id: 6, name: "凤凰", quality: "永恒", icon: "🦅", color: "#fa5252", skillName: "涅槃之羽", powerMax: 2_000_000, desc: "预置涅槃：高塔血量归零时浴火复活" },
+  { id: 7, name: "麒麟", quality: "永恒", icon: "🦁", color: "#ffd43b", skillName: "祥瑞镇压", powerMax: 2_000_000, desc: "祥瑞威压给 Boss 上易伤，受到的全部伤害提高" },
+];
+
+export function petSpeciesById(id: number): PetSpecies {
+  return PET_SPECIES.find((p) => p.id === id) ?? PET_SPECIES[0]!;
+}
+
+export function petPrice(species: PetSpecies): number {
+  return PET_QUALITY_META[species.quality].price;
+}
+
+// One owned pet. `points` is progress toward the next realm (0..9);
+// at 魔神 it is always 0. The save stores the whole inventory plus
+// the equipped pet's uid.
+export interface PetInstance {
+  uid: string;
+  speciesId: number;
+  realm: number;
+  points: number;
+}
+
+export interface SwallowResult {
+  realm: number;
+  points: number;
+  // Points this swallow granted (0 on a direct realm-up roll).
+  gain: number;
+  kind: "normal" | "crit" | "direct";
+  realmsUp: number;
+}
+
+// One swallow, user rules: food must be the same realm as the target
+// (the caller enforces it); gain = 1 + food's banked points, 10%
+// crit +5 extra, 1% direct realm-up keeping banked points. Overflow
+// carries over, so one big swallow can cross two realms. `rng` is
+// injectable for tests. Returns null at 魔神 (nothing left to gain).
+export function swallowPet(
+  target: PetInstance,
+  food: PetInstance,
+  rng: () => number = Math.random,
+): SwallowResult | null {
+  if (target.realm >= PET_REALM_MAX) return null;
+  const roll = rng();
+  if (roll < PET_SWALLOW_DIRECT_CHANCE) {
+    const realm = target.realm + 1;
+    return {
+      realm,
+      points: realm >= PET_REALM_MAX ? 0 : target.points,
+      gain: 0,
+      kind: "direct",
+      realmsUp: 1,
+    };
+  }
+  const crit = roll < PET_SWALLOW_DIRECT_CHANCE + PET_SWALLOW_CRIT_CHANCE;
+  const gain = 1 + Math.max(0, Math.min(9, Math.floor(food.points) || 0)) + (crit ? PET_SWALLOW_CRIT_BONUS : 0);
+  let realm = target.realm;
+  let points = target.points + gain;
+  while (points >= PET_POINTS_PER_REALM && realm < PET_REALM_MAX) {
+    points -= PET_POINTS_PER_REALM;
+    realm += 1;
+  }
+  if (realm >= PET_REALM_MAX) points = 0;
+  return { realm, points, gain, kind: crit ? "crit" : "normal", realmsUp: realm - target.realm };
+}
+
+// Skill numbers at a realm — the single source the battle engine and
+// every description read, so the panel text is the battle truth.
+export interface PetSkillNumbers {
+  targets: number; // 小蝙蝠 drain targets
+  drainPct: number; // 小蝙蝠 % of each target's max HP drained
+  shieldCapPct: number; // 小蝙蝠 shield cap, % of tower max HP
+  slowPct: number; // 史莱姆 slow %
+  slowDur: number; // 史莱姆 slow seconds
+  healPct: number; // 独角兽 heal, % of tower max HP
+  particles: number; // 精灵龙 particles per element
+  dmg: number; // 古龙 full-field damage
+  burnDps: number; // 古龙 burn dps (3s)
+  revivePct: number; // 凤凰 revive at % of tower max HP
+  vulnPct: number; // 麒麟 Boss vulnerability %
+  vulnDur: number; // 麒麟 vulnerability seconds
+}
+
+export function petSkillNumbers(speciesId: number, realm: number, scale = 1): PetSkillNumbers {
+  const r = Math.max(0, Math.min(PET_REALM_MAX, Math.floor(realm) || 0));
+  void speciesId; // numbers are realm-driven; species picks the fields it uses
+  // Formation slot scale （阵法 100%/70%/40%): every number scales,
+  // counts round (at least 1 target / particle batch stays whole).
+  const k = Math.max(0, Math.min(1, scale));
+  const pct = (v: number) => Math.round(v * k * 10) / 10;
+  return {
+    targets: Math.max(1, Math.round((3 + r) * k)),
+    drainPct: pct(3 + r),
+    shieldCapPct: pct(15 + 3 * r),
+    slowPct: Math.round((30 + 5 * r) * k),
+    slowDur: pct(3 + 0.5 * r),
+    healPct: pct(8 + 3 * r),
+    particles: Math.max(1, Math.round((15 + 10 * r) * k)),
+    dmg: Math.round((60 + 40 * r) * k),
+    burnDps: Math.round((25 + 15 * r) * k),
+    revivePct: Math.round((25 + 7 * r) * k),
+    vulnPct: Math.round((20 + 8 * r) * k),
+    vulnDur: pct(6 + r),
+  };
+}
+
+// 阵法 (formation, user 2026-12-18): ONE formation, THREE pets —
+// slot power/skill scales 100% / 70% / 40%. Battle shows only the
+// first pet; one pet-button tap casts all three skills at their
+// slot scale. Total pet+formation power caps at the 2,700,000 slot.
+export const FORMATION_SLOT_SCALES = [1, 0.7, 0.4] as const;
+export const FORMATION_SLOT_NAMES = ["一号位", "二号位", "三号位"] as const;
+export const PET_FORMATION_POWER_CAP = 2_700_000;
+
+export function petSkillDesc(species: PetSpecies, realm: number, scale = 1): string {
+  const n = petSkillNumbers(species.id, realm, scale);
+  switch (species.id) {
+    case 1:
+      return `吸取 ${n.targets} 只怪物各 ${n.drainPct}% 最大生命，吸到的血量全额化作高塔护盾（护盾上限为塔血上限的 ${n.shieldCapPct}%）`;
+    case 2:
+      return `全场怪物减速 ${n.slowPct}%，持续 ${n.slowDur} 秒`;
+    case 3:
+      return `治疗高塔 ${n.healPct}% 生命上限`;
+    case 4:
+      return `六种元素各获得 ${n.particles} 颗粒（10 颗粒合成 1 个元素）`;
+    case 5:
+      return `全场怪物受到 ${n.dmg} 点伤害，并点燃 ${n.burnDps}/秒、持续 3 秒`;
+    case 6:
+      return `预置涅槃：高塔血量归零时浴火复活至 ${n.revivePct}% 生命（每局触发一次后需重新释放）`;
+    case 7:
+      return `Boss 受到的全部伤害提高 ${n.vulnPct}%，持续 ${n.vulnDur} 秒`;
+    default:
+      return species.desc;
+  }
+}
+
+// Cumulative share of a species' powerMax at each realm; banked
+// points interpolate toward the next realm, so every swallow moves
+// the total a little and 魔神 is the big final jump.
+const PET_REALM_POWER_FRACTION = [0.02, 0.06, 0.14, 0.3, 0.58, 1];
+
+export function petInstancePower(pet: PetInstance): number {
+  const species = petSpeciesById(pet.speciesId);
+  const realm = Math.max(0, Math.min(PET_REALM_MAX, Math.floor(pet.realm) || 0));
+  const here = PET_REALM_POWER_FRACTION[realm]!;
+  const next = PET_REALM_POWER_FRACTION[Math.min(PET_REALM_MAX, realm + 1)]!;
+  const frac =
+    realm >= PET_REALM_MAX
+      ? 1
+      : here + (next - here) * (Math.max(0, Math.min(9, pet.points)) / PET_POINTS_PER_REALM);
+  return Math.round(species.powerMax * frac);
+}
+
+// Pet+formation power: the three formation pets count at
+// 100%/70%/40% of their instance power, capped at the 2,700,000
+// slot. Pets outside the formation add 0.
+export const PET_BODY_POWER_CAP = 2_000_000;
+export const FORMATION_POWER_RESERVE = 700_000;
+
+export function formationPets(
+  pets: PetInstance[] | undefined,
+  formationPetUids?: Array<string | null> | undefined,
+): Array<{ pet: PetInstance; slot: number; scale: number }> {
+  if (!pets?.length || !formationPetUids?.length) return [];
+  const out: Array<{ pet: PetInstance; slot: number; scale: number }> = [];
+  const seen = new Set<string>();
+  formationPetUids.slice(0, 3).forEach((uid, slot) => {
+    if (!uid || seen.has(uid)) return;
+    const pet = pets.find((x) => x.uid === uid);
+    if (!pet) return;
+    seen.add(uid);
+    out.push({ pet, slot, scale: FORMATION_SLOT_SCALES[slot] ?? 0 });
+  });
+  return out;
+}
+
+export function petPower(
+  pets: PetInstance[] | undefined,
+  formationPetUids?: Array<string | null> | undefined,
+): number {
+  const total = formationPets(pets, formationPetUids).reduce(
+    (sum, entry) => sum + Math.round(petInstancePower(entry.pet) * entry.scale),
+    0,
+  );
+  return Math.min(PET_FORMATION_POWER_CAP, total);
+}
+
+export function bestPetOfSpecies(pets: PetInstance[], speciesId: number): PetInstance | null {
+  let best: PetInstance | null = null;
+  for (const pet of pets) {
+    if (pet.speciesId !== speciesId) continue;
+    if (!best || pet.realm > best.realm || (pet.realm === best.realm && pet.points > best.points)) best = pet;
+  }
+  return best;
+}
+
+// ---------- 元素反应 (elemental reactions, 2026-12-18) ----------
+// User-fixed set of exactly FIVE reactions. A monster carries ONE
+// elemental aura （附着） at a time for a few seconds (engine.ts
+// Monster.aura); a hit of a second element that pairs with the
+// aura triggers the reaction and consumes the aura. Wind never
+// attaches by itself — it only reacts with an aura already there
+// （扩散）, per the user: 风要搭配一个，不能一个元素就触发.
+// Reaction elements are their own axis, separate from the
+// 金木水火土风 element economy above: 雷 is its own element here
+// (the economy folds lightning into 金）, and 冰 is distinct from
+// 水 so 冰+水 can freeze.
+export type ReactionElement = "fire" | "water" | "ice" | "thunder" | "wood" | "wind";
+
+export const REACTION_ELEMENT_META: Record<
+  ReactionElement,
+  { label: string; icon: string; color: string }
+> = {
+  fire: { label: "火", icon: "🔥", color: "#ff922b" },
+  water: { label: "水", icon: "💧", color: "#4dabf7" },
+  ice: { label: "冰", icon: "🧊", color: "#a5f3fc" },
+  thunder: { label: "雷", icon: "⚡", color: "#b197fc" },
+  wood: { label: "木", icon: "🌿", color: "#69db7c" },
+  wind: { label: "风", icon: "🌪️", color: "#5eead4" },
+};
+
+export interface ReactionDef {
+  key: "vaporize" | "overload" | "freeze" | "burning" | "swirl";
+  name: string;
+  combo: string;
+  desc: string;
+  color: string;
+}
+
+// The five reactions and what the engine does with each (numbers
+// in engine.ts triggerReaction; 反应伤害宝石放大全部反应伤害）.
+export const REACTIONS: ReactionDef[] = [
+  { key: "vaporize", name: "蒸发", combo: "水 + 火", desc: "额外造成触发一击 150% 的伤害", color: "#ffa94d" },
+  { key: "overload", name: "超载", combo: "雷 + 火", desc: "原地爆炸，范围伤害并击退周围怪物", color: "#e599f7" },
+  { key: "freeze", name: "冻结", combo: "冰 + 水", desc: "冻结 1.6 秒（吃控制抵抗，控制时长宝石延长）", color: "#a5f3fc" },
+  { key: "burning", name: "燃烧", combo: "木 + 火", desc: "点燃 4 秒，持续掉血（按触发一击折算）", color: "#ff6b6b" },
+  { key: "swirl", name: "扩散", combo: "风 + 任意附着", desc: "把附着元素扩散给周围怪物并造成范围伤害；风单独命中不附着、不触发", color: "#5eead4" },
+];
+
+// Which reaction element each card's hits carry (null = the card
+// is elementless for reactions: holy light, arrows, time, poison).
+export const SKILL_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
+  1: "wood", // 月光藤蔓
+  2: "ice", // 恶魔齿轮（冰齿轮）
+  3: null, // 圣光锁链
+  4: "water", // 迷雾领域（水雾）
+  5: "fire", // 爆裂火球
+  6: "thunder", // 雷电连锁
+  7: null, // 奥术箭雨
+  8: null, // 精灵贯穿箭
+  9: null, // 时间停滞
+  10: "wood", // 世界树根须
+  11: "water", // 月蚀领域
+  12: "fire", // 放逐之门（地狱火）
+  13: "fire", // 陨星坠落
+  14: null, // 圣光审判
+  15: "fire", // 古龙吐息
+  16: null, // 终焉之箭
+};
+
+export const NORMAL_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
+  1: "fire", // 小火球
+  2: "ice", // 冰锥术
+  3: "wood", // 藤蔓毒刺
+  4: "thunder", // 闪电箭
+  5: null, // 毒雾
+  6: "wind", // 疾风波
+};
+
+// Weapon auto-attacks carry an element only for the elemental
+// staves; the rest are plain moonlight.
+export const WEAPON_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
+  5: "ice", // 寒霜法杖
+  7: "fire", // 古龙法杖
+  8: "thunder", // 雷霆法杖
+};
+
+// ---------- 武器核心 · 宝石 (weapon core gems, 2026-12-18) ----------
+// User-fixed design: the weapon has a CORE with 15 gem sockets —
+// 攻击 5 / 控制 5 / 生存 5. Gems are DRAWN (coins), come in eight
+// qualities 白绿蓝紫橙金红彩虹， and each socket only takes a gem
+// of its own category. 冷却缩减 / 控制时长 / 吸血 live here (kept
+// out of the lottery pool on purpose). One kind of gem can only be
+// socketed once, so the 15 sockets are 15 different effects at
+// their best drawn quality. Kind ids encode the category:
+// 1-5 攻击， 6-10 控制， 11-15 生存 (the server mirror relies on it).
+// Quality rises by SWALLOWING gems of the SAME quality (any kind),
+// mirroring the pet rules exactly (user-fixed 2026-12-18): 10 points
+// per quality, one swallowed gem grants 1 + the points that gem
+// itself had banked, a 10% crit grants +5 extra points, and a 1%
+// roll raises the quality directly (banked points are kept).
+// Overflow points carry into the next quality; 彩虹 is the cap.
+export type GemCategory = "attack" | "control" | "survival";
+
+export const GEM_CATEGORY_META: Record<GemCategory, { label: string; icon: string; color: string }> = {
+  attack: { label: "攻击", icon: "⚔️", color: "#ff8787" },
+  control: { label: "控制", icon: "⛓️", color: "#74c0fc" },
+  survival: { label: "生存", icon: "💚", color: "#69db7c" },
+};
+
+export const GEM_SOCKET_COUNT = 15;
+export const GEM_SOCKETS_PER_CATEGORY = 5;
+
+export function gemSocketCategory(socket: number): GemCategory {
+  return socket < 5 ? "attack" : socket < 10 ? "control" : "survival";
+}
+
+// Eight qualities, 白 → 彩虹. `mult` scales a kind's base value;
+// `chance` is the draw probability; `power` is the 战力 one
+// socketed gem of this quality contributes (15 rainbow gems fill
+// the 500,000 武器核心 slot exactly).
+export interface GemQuality {
+  label: string;
+  color: string;
+  bg: string;
+  mult: number;
+  chance: number;
+  power: number;
+  decompose: number; // coins refunded on 分解
+}
+
+export const GEM_QUALITIES: GemQuality[] = [
+  { label: "白色", color: "#e2e8f0", bg: "rgba(226,232,240,0.10)", mult: 1, chance: 0.45, power: 667, decompose: 10 },
+  { label: "绿色", color: "#69db7c", bg: "rgba(105,219,124,0.14)", mult: 1.8, chance: 0.28, power: 1667, decompose: 20 },
+  { label: "蓝色", color: "#60a5fa", bg: "rgba(96,165,250,0.14)", mult: 3, chance: 0.15, power: 3333, decompose: 40 },
+  { label: "紫色", color: "#c084fc", bg: "rgba(192,132,252,0.14)", mult: 4.8, chance: 0.07, power: 6000, decompose: 80 },
+  { label: "橙色", color: "#ffa94d", bg: "rgba(255,169,77,0.16)", mult: 7.5, chance: 0.03, power: 10000, decompose: 160 },
+  { label: "金色", color: "#ffd23f", bg: "rgba(255,210,63,0.14)", mult: 12, chance: 0.014, power: 16667, decompose: 320 },
+  { label: "红色", color: "#ff6b6b", bg: "rgba(255,107,107,0.16)", mult: 19, chance: 0.005, power: 25000, decompose: 640 },
+  { label: "彩虹", color: "#f783ac", bg: "linear-gradient(120deg,rgba(255,107,107,0.20),rgba(255,210,63,0.20),rgba(105,219,124,0.20),rgba(96,165,250,0.20),rgba(192,132,252,0.20))", mult: 30, chance: 0.001, power: 33334, decompose: 1280 },
+];
+
+export const GEM_DRAW_PRICE = 100; // coins per draw
+export const GEM_DRAW_TEN_PRICE = 900;
+export const GEM_PITY_LIMIT = 60; // draws without 橙色+ force the next to 橙色+
+export const GEM_INVENTORY_MAX = 200;
+
+// Swallow-to-upgrade （吞噬升品质）, same numbers as the pet system.
+export const GEM_QUALITY_MAX = GEM_QUALITIES.length - 1; // 彩虹
+export const GEM_POINTS_PER_QUALITY = 10;
+export const GEM_SWALLOW_CRIT_CHANCE = 0.1; // +5 extra points
+export const GEM_SWALLOW_DIRECT_CHANCE = 0.01; // quality up on the spot
+export const GEM_SWALLOW_CRIT_BONUS = 5;
+
+export interface GemKind {
+  id: number;
+  key: string;
+  name: string;
+  category: GemCategory;
+  icon: string;
+  // Effect at 白色 quality, in percentage points (shred: resist
+  // points). Scaled by GEM_QUALITIES[quality].mult.
+  base: number;
+  desc: string;
+}
+
+export const GEM_KINDS: GemKind[] = [
+  // 攻击 5
+  { id: 1, key: "cdr", name: "冷却缩减", category: "attack", icon: "⏱️", base: 0.5, desc: "技能卡冷却循环转得更快（顶部 CD 实例与训练营冷却都缩短，上限 40%）" },
+  { id: 2, key: "critRate", name: "暴击率", category: "attack", icon: "✨", base: 0.6, desc: "平A与卡牌直接伤害有几率暴击（与抽奖暴击率叠加）" },
+  { id: 3, key: "critDmg", name: "暴击伤害", category: "attack", icon: "💥", base: 3, desc: "暴击时伤害更高（基础暴击 150%）" },
+  { id: 4, key: "cardDmg", name: "卡牌伤害", category: "attack", icon: "🃏", base: 1.2, desc: "全部 22 张卡牌造成的伤害提高" },
+  { id: 5, key: "reactionDmg", name: "反应伤害", category: "attack", icon: "🌈", base: 4, desc: "五种元素反应（蒸发/超载/冻结/燃烧/扩散）的伤害提高" },
+  // 控制 5
+  { id: 6, key: "ctrlDur", name: "控制时长", category: "control", icon: "⛓️", base: 2, desc: "冻结/缠绕/麻痹等硬控制持续更久（反应冻结也算）" },
+  { id: 7, key: "slowPotency", name: "减速强化", category: "control", icon: "🐌", base: 2, desc: "所有减速效果更强（迷雾/藤蔓/寒霜等）" },
+  { id: 8, key: "shred", name: "破抗", category: "control", icon: "🛡️", base: 1, desc: "常驻削减怪物控制抵抗（百分点，精英/Boss 的抗性也吃）" },
+  { id: 9, key: "auraDur", name: "附着延长", category: "control", icon: "🫧", base: 3, desc: "元素附着在怪物身上停留更久，更容易凑出反应" },
+  { id: 10, key: "knockback", name: "击退强化", category: "control", icon: "💨", base: 3, desc: "击退距离更远（疾风波/超载爆炸等）" },
+  // 生存 5
+  { id: 11, key: "lifesteal", name: "吸血", category: "survival", icon: "🩸", base: 0.15, desc: "造成伤害时按比例回复高塔生命（上限 8%）" },
+  { id: 12, key: "towerHp", name: "高塔血量", category: "survival", icon: "🏰", base: 1.5, desc: "高塔生命上限提高" },
+  { id: 13, key: "towerArmor", name: "高塔减伤", category: "survival", icon: "🧱", base: 0.8, desc: "高塔受到的伤害降低（上限 60%）" },
+  { id: 14, key: "towerRegen", name: "高塔回复", category: "survival", icon: "💚", base: 0.01, desc: "高塔每秒回复生命上限的一小部分" },
+  { id: 15, key: "waveHeal", name: "波次回复", category: "survival", icon: "🌊", base: 0.3, desc: "每守住一波，高塔回复生命" },
+];
+
+export function gemKindById(id: number): GemKind {
+  return GEM_KINDS.find((k) => k.id === id) ?? GEM_KINDS[0]!;
+}
+
+export function gemCategoryOfKind(kindId: number): GemCategory {
+  return kindId <= 5 ? "attack" : kindId <= 10 ? "control" : "survival";
+}
+
+// One owned gem. `points` is swallow progress toward the next
+// quality (0..9); at 彩虹 it is always 0. The save stores the whole
+// inventory plus the 15 socket uids (null = empty socket).
+export interface GemInstance {
+  uid: string;
+  kindId: number;
+  quality: number; // 0-7 into GEM_QUALITIES
+  points: number;
+}
+
+export interface GemSwallowResult {
+  quality: number;
+  points: number;
+  // Points this swallow granted (0 on a direct quality-up roll).
+  gain: number;
+  kind: "normal" | "crit" | "direct";
+  qualitiesUp: number;
+}
+
+// One swallow, user rules (2026-12-18): food must be the same
+// QUALITY as the target (the caller enforces it); the food's kind /
+// effect is NOT inherited — the target keeps its own effect and
+// only its quality rises. Gain = 1 + food's banked points, 10%
+// crit +5 extra, 1% direct quality-up keeping banked points.
+// Overflow carries over, so one big swallow can cross two
+// qualities. `rng` is injectable for tests. Returns null at 彩虹.
+export function swallowGem(
+  target: GemInstance,
+  food: GemInstance,
+  rng: () => number = Math.random,
+): GemSwallowResult | null {
+  if (target.quality >= GEM_QUALITY_MAX) return null;
+  const roll = rng();
+  if (roll < GEM_SWALLOW_DIRECT_CHANCE) {
+    const quality = target.quality + 1;
+    return {
+      quality,
+      points: quality >= GEM_QUALITY_MAX ? 0 : target.points,
+      gain: 0,
+      kind: "direct",
+      qualitiesUp: 1,
+    };
+  }
+  const crit = roll < GEM_SWALLOW_DIRECT_CHANCE + GEM_SWALLOW_CRIT_CHANCE;
+  const gain =
+    1 + Math.max(0, Math.min(9, Math.floor(food.points) || 0)) + (crit ? GEM_SWALLOW_CRIT_BONUS : 0);
+  let quality = target.quality;
+  let points = target.points + gain;
+  while (points >= GEM_POINTS_PER_QUALITY && quality < GEM_QUALITY_MAX) {
+    points -= GEM_POINTS_PER_QUALITY;
+    quality += 1;
+  }
+  if (quality >= GEM_QUALITY_MAX) points = 0;
+  return { quality, points, gain, kind: crit ? "crit" : "normal", qualitiesUp: quality - target.quality };
+}
+
+// 战力 of one gem: its quality's power, with banked points
+// interpolating toward the next quality (like pet realm points),
+// so every swallow moves the number. 彩虹 = 33,334 exactly.
+export function gemInstancePower(gem: GemInstance): number {
+  const q = Math.max(0, Math.min(GEM_QUALITY_MAX, Math.floor(gem.quality) || 0));
+  const here = GEM_QUALITIES[q]!.power;
+  if (q >= GEM_QUALITY_MAX) return here;
+  const next = GEM_QUALITIES[q + 1]!.power;
+  const points = Math.max(0, Math.min(9, Math.floor(gem.points) || 0));
+  return Math.round(here + (next - here) * (points / GEM_POINTS_PER_QUALITY));
+}
+
+// 分解 refund: the quality's base value plus banked points, so a
+// gem fed partway up is never worth less than a fresh one.
+export function gemDecomposeValue(gem: GemInstance): number {
+  const q = GEM_QUALITIES[Math.max(0, Math.min(GEM_QUALITY_MAX, Math.floor(gem.quality) || 0))]!;
+  return q.decompose + Math.max(0, Math.min(9, Math.floor(gem.points) || 0));
+}
+
+// Effect value of one gem in percentage points (shred: points).
+export function gemValue(gem: GemInstance): number {
+  const kind = gemKindById(gem.kindId);
+  const q = GEM_QUALITIES[Math.max(0, Math.min(7, Math.floor(gem.quality) || 0))]!;
+  return kind.base * q.mult;
+}
+
+export function gemEffectText(gem: GemInstance): string {
+  const kind = gemKindById(gem.kindId);
+  const v = gemValue(gem);
+  const num = Number.isInteger(v) ? `${v}` : v.toFixed(2).replace(/0$/, "");
+  if (kind.key === "shred") return `削控制抵抗 ${num} 点`;
+  if (kind.key === "towerRegen") return `每秒回复 ${num}% 塔血`;
+  if (kind.key === "waveHeal") return `每波回复 ${num}% 塔血`;
+  return `+${num}%`;
+}
+
+// One draw: quality by the published chances (pity forces 橙色+,
+// keeping the relative shares inside that band), kind uniform over
+// the 15. Returns the drawn kind/quality and the new pity count
+// (draws since the last 橙色+). `rng` is injectable for tests.
+export function rollGem(
+  pity: number,
+  rng: () => number = Math.random,
+): { kindId: number; quality: number; pity: number } {
+  let quality: number;
+  if (pity >= GEM_PITY_LIMIT - 1) {
+    const band = GEM_QUALITIES.slice(4);
+    const total = band.reduce((sum, q) => sum + q.chance, 0);
+    let roll = rng() * total;
+    quality = 7;
+    for (let i = 0; i < band.length; i++) {
+      roll -= band[i]!.chance;
+      if (roll < 0) {
+        quality = 4 + i;
+        break;
+      }
+    }
+  } else {
+    let roll = rng();
+    quality = 0;
+    for (let i = 0; i < GEM_QUALITIES.length; i++) {
+      roll -= GEM_QUALITIES[i]!.chance;
+      if (roll < 0) {
+        quality = i;
+        break;
+      }
+      quality = i;
+    }
+  }
+  const kindId = 1 + Math.floor(rng() * GEM_KINDS.length);
+  return { kindId, quality, pity: quality >= 4 ? 0 : pity + 1 };
+}
+
+// The gems actually socketed (valid uid, right category for the
+// socket, one per kind — the best copy wins if a save somehow
+// holds duplicates). Everything downstream reads this.
+export function socketedGems(
+  gems: GemInstance[] | undefined,
+  sockets: Array<string | null> | undefined,
+): Array<{ gem: GemInstance; socket: number }> {
+  if (!gems?.length || !sockets?.length) return [];
+  const byUid = new Map(gems.map((g) => [g.uid, g]));
+  const bestByKind = new Map<number, { gem: GemInstance; socket: number }>();
+  sockets.slice(0, GEM_SOCKET_COUNT).forEach((uid, socket) => {
+    if (!uid) return;
+    const gem = byUid.get(uid);
+    if (!gem || gemCategoryOfKind(gem.kindId) !== gemSocketCategory(socket)) return;
+    const prev = bestByKind.get(gem.kindId);
+    if (
+      !prev ||
+      gem.quality > prev.gem.quality ||
+      (gem.quality === prev.gem.quality && (gem.points ?? 0) > (prev.gem.points ?? 0))
+    ) {
+      bestByKind.set(gem.kindId, { gem, socket });
+    }
+  });
+  return [...bestByKind.values()].sort((a, b) => a.socket - b.socket);
+}
+
+// Aggregated battle multipliers from the socketed gems. Fractions
+// are plain ratios (0.24 = +24%) except shred (resist points).
+export interface GemStats {
+  cdr: number;
+  critRate: number;
+  critDmg: number;
+  cardDmg: number;
+  reactionDmg: number;
+  ctrlDur: number;
+  slowPotency: number;
+  shred: number;
+  auraDur: number;
+  knockback: number;
+  lifesteal: number;
+  towerHpPct: number;
+  towerArmor: number;
+  towerRegenPct: number;
+  waveHealPct: number;
+}
+
+export function gemStats(
+  gems: GemInstance[] | undefined,
+  sockets: Array<string | null> | undefined,
+): GemStats {
+  const st: GemStats = {
+    cdr: 0, critRate: 0, critDmg: 0, cardDmg: 0, reactionDmg: 0,
+    ctrlDur: 0, slowPotency: 0, shred: 0, auraDur: 0, knockback: 0,
+    lifesteal: 0, towerHpPct: 0, towerArmor: 0, towerRegenPct: 0, waveHealPct: 0,
+  };
+  for (const { gem } of socketedGems(gems, sockets)) {
+    const kind = gemKindById(gem.kindId);
+    const v = gemValue(gem) / 100;
+    switch (kind.key) {
+      case "cdr": st.cdr += v; break;
+      case "critRate": st.critRate += v; break;
+      case "critDmg": st.critDmg += v; break;
+      case "cardDmg": st.cardDmg += v; break;
+      case "reactionDmg": st.reactionDmg += v; break;
+      case "ctrlDur": st.ctrlDur += v; break;
+      case "slowPotency": st.slowPotency += v; break;
+      case "shred": st.shred += gemValue(gem); break;
+      case "auraDur": st.auraDur += v; break;
+      case "knockback": st.knockback += v; break;
+      case "lifesteal": st.lifesteal += v; break;
+      case "towerHp": st.towerHpPct += v; break;
+      case "towerArmor": st.towerArmor += v; break;
+      case "towerRegen": st.towerRegenPct += v; break;
+      case "waveHeal": st.waveHealPct += v; break;
+    }
+  }
+  st.cdr = Math.min(0.4, st.cdr);
+  st.towerArmor = Math.min(0.6, st.towerArmor);
+  st.lifesteal = Math.min(0.08, st.lifesteal);
+  return st;
+}
+
+// 战力 from socketed gems alone (the 500,000 武器核心 slot).
+// Banked swallow points interpolate toward the next quality
+// (gemInstancePower); 15 rainbow gems still fill it exactly.
+export function gemPower(
+  gems: GemInstance[] | undefined,
+  sockets: Array<string | null> | undefined,
+): number {
+  const total = socketedGems(gems, sockets).reduce((sum, { gem }) => sum + gemInstancePower(gem), 0);
+  return Math.min(500_000, total);
+}
+
+// ---------- 战力 (combat power) ----------
+// One total power number per player, derived entirely from the save
+// (no extra stored field, so existing accounts get their power the
+// moment this ships). Full build = 10,500,000, split by system
+// (user-fixed 2026-12-18; 武器核心宝石 +500,000 added the same day
+// without shrinking any existing slot):
+//   卡阶 4,000,000 — ALL 22 cards count: 6 normal + 8 高级 + 8 传说，
+//     every card's permanent rank counts whether or not the card is
+//     in the 8-card deck brought into a battle.
+//   武器 1,500,000 — the currently EQUIPPED weapon only; swapping
+//     weapons moves the total.
+//   抽奖加成 1,000,000 — the 30 lottery bonuses above, by level
+//     and quality (lotteryPower).
+//   宠物（含阵法）2,700,000 — the one formation's three pets at
+//     100%/70%/40% of their instance power, capped at the slot.
+//   武器核心宝石 500,000 — the 15 socketed gems by quality
+//     (gemPower; 15 rainbow gems fill it exactly).
+//   衣服 800,000 — reserved slot, contributes 0 until it lands.
+// A brand-new account (all cards 一阶 + 普通法杖） starts at exactly
+// 190,000.
+export const POWER_MAX_TOTAL = 10_500_000;
+
+export const POWER_CAPS = {
+  normalCards: 720_000, // 6 张 × 120,000
+  advancedCards: 1_280_000, // 8 张高级 × 160,000
+  legendaryCards: 2_000_000, // 8 张传说 × 250,000
+  weapon: 1_500_000,
+  clothing: 800_000,
+  lottery: 1_000_000,
+  pet: 2_700_000, // 宠物含阵法
+  gems: 500_000, // 武器核心 15 颗宝石
+} as const;
+
+// Cumulative share of a card's max power at each permanent rank
+// （一阶 → 五阶）: early ranks are cheap, the last rank is the big
+// jump, so a 五阶 card is worth 25x its 一阶 self.
+const RANK_POWER_FRACTION = [0.04, 0.12, 0.28, 0.55, 1];
+
+function rankPower(maxPerCard: number, rank: number): number {
+  const r = Math.max(1, Math.min(RANK_MAX, Math.floor(rank) || 1));
+  return Math.round(maxPerCard * RANK_POWER_FRACTION[r - 1]!);
+}
+
+export function normalCardPower(rank: number): number {
+  return rankPower(120_000, rank);
+}
+
+export function skillCardPower(card: SkillCard, rank: number): number {
+  return rankPower(card.tier === "传说" ? 250_000 : 160_000, rank);
+}
+
+// Power of each weapon while equipped. The strongest weapon
+// （古龙法杖） fills the whole 1,500,000 weapon slot; shop weapons
+// climb with their price, activity weapons sit by their strength.
+export const WEAPON_POWER: Record<number, number> = {
+  0: 30_000, // 普通法杖
+  1: 180_000, // 贯穿法杖
+  2: 360_000, // 爆裂法杖
+  3: 540_000, // 连锁法杖
+  4: 750_000, // 月蚀法杖（活动）
+  5: 720_000, // 寒霜法杖
+  6: 975_000, // 圣光法杖（活动）
+  7: 1_500_000, // 古龙法杖（活动，满配）
+  8: 1_200_000, // 雷霆法杖
+};
+
+export function weaponPower(weaponId: number): number {
+  return WEAPON_POWER[weaponId] ?? WEAPON_POWER[0]!;
+}
+
+export interface PowerBreakdown {
+  normalCards: number;
+  advancedCards: number;
+  legendaryCards: number;
+  cards: number;
+  weapon: number;
+  clothing: number;
+  lottery: number;
+  pet: number; // 宠物含阵法
+  gems: number; // 武器核心宝石
+  total: number;
+  maxTotal: number;
+}
+
+export function computePower(save: {
+  normalRanks: number[];
+  skillRanks: number[];
+  equippedWeapon: number;
+  lotteryLevels?: number[];
+  pets?: PetInstance[];
+  formationPetUids?: Array<string | null>;
+  gems?: GemInstance[];
+  gemSockets?: Array<string | null>;
+}): PowerBreakdown {
+  const normalCards = NORMAL_CARDS.reduce(
+    (sum, c) => sum + normalCardPower(save.normalRanks[c.id - 1] ?? 1),
+    0,
+  );
+  let advancedCards = 0;
+  let legendaryCards = 0;
+  for (const c of SKILL_CARDS) {
+    const p = skillCardPower(c, save.skillRanks[c.id - 1] ?? 1);
+    if (c.tier === "传说") legendaryCards += p;
+    else advancedCards += p;
+  }
+  const cards = normalCards + advancedCards + legendaryCards;
+  const weapon = weaponPower(save.equippedWeapon);
+  // 抽奖加成 feeds its slot from the 30 bonus levels; 宠物 feeds
+  // its slot from the formation's three pets at 100%/70%/40%;
+  // 衣服 is not built yet and contributes 0 until it lands.
+  const clothing = 0;
+  const lottery = lotteryPower(save.lotteryLevels);
+  const pet = petPower(save.pets, save.formationPetUids);
+  const gems = gemPower(save.gems, save.gemSockets);
+  return {
+    normalCards,
+    advancedCards,
+    legendaryCards,
+    cards,
+    weapon,
+    clothing,
+    lottery,
+    pet,
+    gems,
+    total: cards + weapon + clothing + lottery + pet + gems,
+    maxTotal: POWER_MAX_TOTAL,
+  };
+}
+
+export function formatPower(n: number): string {
+  return n.toLocaleString("zh-CN");
+}
+
+// Compact 万 form for tight spots (level grid tiles): 885,000 → 88.5万.
+export function formatPowerShort(n: number): string {
+  if (n < 10_000) return formatPower(n);
+  const wan = n / 10_000;
+  return `${Number.isInteger(wan) ? wan : wan.toFixed(1)}万`;
+}
+
+// Recommended total power for a level: a smooth curve from 150,000
+// at level 1 (a new account starts at 190,000, so level 1 never
+// warns) to 5,500,000 at level 200 — exactly what cards + weapon
+// alone can reach, so the last stretch is clearable today and gets
+// comfortable once 衣服 / 宠物（含阵法） open (抽奖加成 already feeds it). It is a guide,
+// never a gate: below it the game warns 战力不足 but still lets
+// you fight.
+export function recommendedPower(level: number): number {
+  const t = Math.min(1, Math.max(0, (level - 1) / (TOTAL_LEVELS - 1)));
+  const raw = 150_000 + (5_500_000 - 150_000) * Math.pow(t, 1.3);
+  return Math.round(raw / 5_000) * 5_000;
+}
+
+// 战力里程碑： one-time rewards for crossing total-power thresholds,
+// claimed from the 个人信息 panel and stored in the save
+// (powerMilestonesClaimed holds the claimed thresholds). The first
+// tiers are reachable with cards + weapon alone (cap 5,500,000);
+// the last ones wait for 衣服 / 宠物（含阵法） to open.
+export interface PowerMilestone {
+  power: number;
+  coins: number;
+  fragments: number;
+}
+
+export const POWER_MILESTONES: PowerMilestone[] = [
+  { power: 300_000, coins: 100, fragments: 10 },
+  { power: 600_000, coins: 200, fragments: 20 },
+  { power: 1_000_000, coins: 300, fragments: 30 },
+  { power: 1_600_000, coins: 500, fragments: 50 },
+  { power: 2_400_000, coins: 800, fragments: 80 },
+  { power: 3_600_000, coins: 1_200, fragments: 120 },
+  { power: 5_000_000, coins: 2_000, fragments: 200 },
+  { power: 5_500_000, coins: 3_000, fragments: 300 },
+  { power: 7_500_000, coins: 5_000, fragments: 500 },
+  { power: 9_000_000, coins: 8_000, fragments: 800 },
+  { power: 10_000_000, coins: 15_000, fragments: 1_500 },
+];
+
+export function claimableMilestones(totalPower: number, claimed: number[]): PowerMilestone[] {
+  return POWER_MILESTONES.filter((m) => totalPower >= m.power && !claimed.includes(m.power));
 }
 
 export function skillById(id: number): SkillCard {

@@ -16,7 +16,7 @@
 // the full rounded hair dome, the whole staff and both feet.
 
 import { useEffect, useRef, useState } from "react";
-import { ELF_URL } from "./sprites";
+import { CartoonElfSvg } from "./cartoonArt";
 
 const MOTES: { left: string; top: string; size: number; duration: number; delay: number }[] = [
   { left: "7%", top: "42%", size: 6, duration: 8.5, delay: -1.2 },
@@ -75,7 +75,7 @@ export function HeroElf(props: { className?: string; summonNonce?: number }) {
     // containing block is this padding box), so the breathing scale /
     // sway can never push the head, staff tip or feet past the stage
     // edge and get clipped by an overflow-hidden ancestor.
-    <div className={`relative aspect-[614/944] overflow-visible p-[6%] ${props.className ?? ""}`}>
+    <div className={`relative aspect-[200/300] overflow-visible p-[6%] ${props.className ?? ""}`}>
       {summoning && (
         <>
           {/* Light pillar rising out of the circle. */}
@@ -121,12 +121,7 @@ export function HeroElf(props: { className?: string; summonNonce?: number }) {
         {/* Breath layer: the figure swells a touch and lifts as she
             breathes in, settles back as she breathes out. */}
         <div className="hero-breathe absolute inset-0">
-          <img
-            src={ELF_URL}
-            alt="主角：月光精灵法师（选定的 A 建模原图）"
-            className="h-full w-full object-contain"
-            draggable={false}
-          />
+          <CartoonElfSvg className="h-full w-full drop-shadow-[0_6px_0_rgba(36,17,51,0.35)]" />
           {/* Staff-orb moonlight: a soft halo plus a bright core,
               pulsing on the same slow rhythm as the breath. */}
           <div aria-hidden className="hero-orb-halo" />

@@ -1,4 +1,4 @@
-// Card modeling for 精灵守塔: the physical look of a card, shared by the
+// Card modeling for 恶魔童话镇（B 卡通夸张风）: the physical look of a card, shared by the
 // deck builder, the home card-selection panel and the in-battle card
 // bar. The face itself is the actual artwork cropped from the five
 // selection sheets the user approved (see ./cardArt.ts) — frame, name
@@ -14,14 +14,17 @@
 // The outer frame still carries the card's element colour (from the
 // per-card themes below): legendary cards keep the ornate gold frame
 // with an element halo, advanced frames brighten with rank (IV glows,
-// V turns gold-edged), and normal cards wear the simple teal frame
-// that upgrades with star level.
+// V turns gold-edged), and normal cards wear their star colour
+// (user rule, 2026-12-17): 1★ white, 2★ blue, 3★ purple, 4★ gold —
+// frame and star pips alike, in battle and out.
 
 import type { CSSProperties } from "react";
-import { NORMAL_ART, SKILL_ART } from "./cardArt";
+import { CardMotif } from "./cartoonArt";
 import {
 ELEMENT_META,
 ELEMENT_ORDER,
+NORMAL_STAR_MAX,
+NORMAL_STAR_META,
 RANK_MAX,
 RANK_NAMES,
 SKILL_COSTS,
@@ -62,7 +65,7 @@ const SKILL_THEMES: Record<number, CardTheme> = {
   2: { bg: "radial-gradient(circle at 50% 32%, #7dd3fc 0%, #4c1d95 52%, #12041f 100%)", glow: "#bae6fd", accent: "#a78bfa", soft: "#c4b5fd" }, // 恶魔齿轮 · 紫黑恶魔头 + 冰蓝齿轮
   3: { bg: "radial-gradient(circle at 50% 32%, #fde68a 0%, #b45309 55%, #2a1503 100%)", glow: "#fef3c7", accent: "#f59e0b", soft: "#fde68a" }, // 圣光锁链 · 圣光
   4: { bg: "radial-gradient(circle at 50% 32%, #cbd5e1 0%, #475569 55%, #0f172a 100%)", glow: "#e2e8f0", accent: "#94a3b8", soft: "#e2e8f0" }, // 迷雾领域 · 迷雾
-  5: { bg: "radial-gradient(circle at 50% 32%, #fdba74 0%, #c2410c 55%, #2a0a04 100%)", glow: "#fdba74", accent: "#fb923c", soft: "#fed7aa" }, // 爆裂火球 · 火
+  5: { bg: "radial-gradient(circle at 50% 32%, #e8893a 0%, #93301c 55%, #1c0a10 100%)", glow: "#f09a44", accent: "#cf5a26", soft: "#f2b06a" }, // 爆裂火球 · 火
   6: { bg: "radial-gradient(circle at 50% 32%, #ddd6fe 0%, #6d28d9 55%, #1e1033 100%)", glow: "#e9d5ff", accent: "#a78bfa", soft: "#ddd6fe" }, // 雷电连锁 · 紫电
   7: { bg: "radial-gradient(circle at 50% 32%, #d8b4fe 0%, #7c3aed 55%, #2e1065 100%)", glow: "#e9d5ff", accent: "#a78bfa", soft: "#ddd6fe" }, // 奥术箭雨 · 奥术
   8: { bg: "radial-gradient(circle at 50% 32%, #eff6ff 0%, #2563eb 55%, #0a1633 100%)", glow: "#dbeafe", accent: "#93c5fd", soft: "#bfdbfe" }, // 精灵贯穿箭 · 蓝白星光
@@ -70,11 +73,54 @@ const SKILL_THEMES: Record<number, CardTheme> = {
   10: { bg: "radial-gradient(circle at 50% 32%, #86efac 0%, #15803d 55%, #052e16 100%)", glow: "#bbf7d0", accent: "#4ade80", soft: "#bbf7d0" }, // 世界树根须 · 世界树
   11: { bg: "radial-gradient(circle at 50% 32%, #e9d5ff 0%, #6d28d9 55%, #170b2e 100%)", glow: "#ddd6fe", accent: "#c4b5fd", soft: "#ede9fe" }, // 月蚀领域 · 月蚀
   12: { bg: "radial-gradient(circle at 50% 32%, #f87171 0%, #7f1d1d 52%, #0c0505 100%)", glow: "#fca5a5", accent: "#ef4444", soft: "#fecaca" }, // 放逐之门 · 黑曜石地狱之门 + 深红锁链
-  13: { bg: "radial-gradient(circle at 50% 32%, #fed7aa 0%, #dc2626 55%, #1c0505 100%)", glow: "#fecaca", accent: "#f97316", soft: "#ffedd5" }, // 陨星坠落 · 陨星
+  13: { bg: "radial-gradient(circle at 50% 32%, #f09a44 0%, #a83a1e 55%, #180810 100%)", glow: "#f2b06a", accent: "#c24a24", soft: "#f6c078" }, // 陨星坠落 · 陨星
   14: { bg: "radial-gradient(circle at 50% 32%, #fef9c3 0%, #f59e0b 55%, #451a03 100%)", glow: "#ffffff", accent: "#fbbf24", soft: "#fef9c3" }, // 圣光审判 · 圣光
-  15: { bg: "radial-gradient(circle at 50% 32%, #fdba74 0%, #b91c1c 55%, #1c0505 100%)", glow: "#fed7aa", accent: "#f97316", soft: "#ffedd5" }, // 古龙吐息 · 绯红熔金龙焰
+  15: { bg: "radial-gradient(circle at 50% 32%, #e07b2e 0%, #96281c 55%, #160810 100%)", glow: "#f09a44", accent: "#c94a26", soft: "#f2b06a" }, // 古龙吐息 · 绯红熔金龙焰
   16: { bg: "radial-gradient(circle at 50% 32%, #f8fafc 0%, #3b82f6 55%, #0a1430 100%)", glow: "#eff6ff", accent: "#bfdbfe", soft: "#dbeafe" }, // 终焉之箭 · 蓝白月光
 };
+
+
+// B 卡通夸张风卡面主体：平涂元素底色 + 粗描边大色块 motif + 名牌，
+// 替代旧选定图裁切牌面（旧图保留在 assets/ 作回退）。
+const NORMAL_MOTIF_BG: Record<number, string> = {
+  1: "#c2511f",
+  2: "#2f7fc4",
+  3: "#3f9142",
+  4: "#6d4bd8",
+  5: "#7a9a1e",
+  6: "#1e9aa8",
+};
+
+export function CardArtPanel(props: {
+  kind: "skill" | "normal";
+  id: number;
+  name: string;
+  bg: string;
+  mini?: boolean;
+}) {
+  return (
+    <div
+      className={`relative w-full overflow-hidden ${props.mini ? "h-full" : "aspect-[4/5]"}`}
+      style={{ background: props.bg }}
+      aria-hidden
+    >
+      <span className="absolute left-[8%] top-[7%] block h-3 w-3 rotate-45 border-2 border-[#241133] bg-white/70" />
+      <span className="absolute right-[9%] top-[12%] block h-2.5 w-2.5 rotate-45 border-2 border-[#241133] bg-[#ffd23f]" />
+      <CardMotif
+        kind={props.kind}
+        id={props.id}
+        className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 drop-shadow-[0_4px_0_rgba(36,17,51,0.45)] ${
+          props.mini ? "top-1/2 h-[96%] w-[96%]" : "top-[44%] h-[72%] w-[86%]"
+        }`}
+      />
+      {!props.mini && (
+        <span className="absolute inset-x-1 bottom-1 truncate rounded-md border-2 border-[#241133] bg-[#fff3bf] px-1 py-px text-center font-display text-[11px] font-black leading-tight text-[#241133] shadow-[0_2px_0_#241133]">
+          {props.name}
+        </span>
+      )}
+    </div>
+  );
+}
 
 // Five rank pips, filled up to the card's permanent rank. `compact`
 // drops the rank-name text (the small battle-hand faces have no room
@@ -132,16 +178,16 @@ export function SkillCardFace(props: SkillFaceProps) {
     frameStyle = { boxShadow: `0 0 16px ${theme.accent}66, 0 0 8px rgba(232,196,118,0.5)` };
   } else if (rank >= 5) {
     frameStyle = {
-      background: `linear-gradient(to bottom, #f6e2a0, ${theme.accent} 55%, #232046)`,
+      background: `linear-gradient(to bottom, #f6e2a0, ${theme.accent} 55%, #241133)`,
       boxShadow: `0 0 14px ${theme.accent}80`,
     };
   } else if (rank >= 4) {
     frameStyle = {
-      background: `linear-gradient(to bottom, ${theme.soft}, ${theme.accent} 55%, #232046)`,
+      background: `linear-gradient(to bottom, ${theme.soft}, ${theme.accent} 55%, #241133)`,
       boxShadow: `0 0 12px ${theme.accent}66`,
     };
   } else {
-    frameStyle = { background: `linear-gradient(to bottom, ${theme.soft}, ${theme.accent} 55%, #232046)` };
+    frameStyle = { background: `linear-gradient(to bottom, ${theme.soft}, ${theme.accent} 55%, #241133)` };
   }
   if (mini) {
     // Battle page, scheme A （月光蓝白）: the small in-battle faces all
@@ -164,18 +210,10 @@ export function SkillCardFace(props: SkillFaceProps) {
         };
   }
   const cd = props.cooldown ?? 0;
-  const art = SKILL_ART[card.id];
   const inner = (
     <>
-      <div className={`relative overflow-hidden rounded-[8px] bg-[#10142a] ${legendary ? "card-sheen" : ""}`}>
-        {art && (
-          <img
-            src={art}
-            alt=""
-            draggable={false}
-            className="pointer-events-none block w-full select-none"
-          />
-        )}
+      <div className={`relative overflow-hidden rounded-[8px] border-2 border-[#241133] bg-[#2c2470] ${legendary ? "card-sheen" : ""}`}>
+        <CardArtPanel kind="skill" id={card.id} name={card.name} bg={theme.bg} mini={mini} />
         {compact ? (
           // Compact face for the card-selection screens: the picked
           // artwork plus one slim info strip (tier/type, rank, CD,
@@ -184,7 +222,7 @@ export function SkillCardFace(props: SkillFaceProps) {
           <div className="px-1 py-0.5">
             <div className="flex items-center justify-between gap-0.5">
               <span
-                className={`whitespace-nowrap rounded px-0.5 py-px text-[8px] font-bold ${legendary ? "bg-amber-400 text-amber-950" : "text-[#141830]"}`}
+                className={`whitespace-nowrap rounded px-0.5 py-px text-[8px] font-bold ${legendary ? "bg-amber-400 text-amber-950" : "text-[#241133]"}`}
                 style={legendary ? undefined : { background: theme.accent }}
               >
                 {card.tier}·{card.type}
@@ -208,7 +246,7 @@ export function SkillCardFace(props: SkillFaceProps) {
           <div className="px-2 py-1.5">
             <div className="flex items-center justify-between">
               <span
-                className={`whitespace-nowrap rounded px-1 py-px text-[9px] font-bold ${legendary ? "bg-amber-400 text-amber-950" : "text-[#141830]"}`}
+                className={`whitespace-nowrap rounded px-1 py-px text-[9px] font-bold ${legendary ? "bg-amber-400 text-amber-950" : "text-[#241133]"}`}
                 style={legendary ? undefined : { background: theme.accent }}
               >
                 {card.tier}·{card.type}
@@ -252,7 +290,7 @@ export function SkillCardFace(props: SkillFaceProps) {
       )}
     </>
   );
-  const cls = `relative block rounded-[10px] ${mini ? "p-[1px]" : "p-[2px]"} text-left transition ${frameCls} ${
+  const cls = `relative block rounded-[12px] border-[3px] border-[#241133] shadow-[0_4px_0_#241133] ${mini ? "p-[2px]" : "p-[3px]"} text-left transition ${frameCls} ${
     props.armed ? "armed-glow -translate-y-1" : ""
   } ${cd > 0 ? "opacity-70" : ""} ${props.selected === false ? "opacity-75 hover:opacity-100" : ""}`;
   if (props.onClick) {
@@ -291,23 +329,16 @@ export function SkillOrb(props: {
 }) {
   const { card } = props;
   const legendary = card.tier === "传说";
-  const art = SKILL_ART[card.id];
+  const theme = SKILL_THEMES[card.id];
   const inner = (
     <>
       <span
-        className="block h-full w-full overflow-hidden rounded-full border border-sky-100/25 bg-[#0b1526]"
-        style={{ boxShadow: "inset 0 0 0 1px rgba(2,8,23,0.55), inset 0 -8px 12px rgba(2,8,23,0.45)" }}
+        className="relative block h-full w-full overflow-hidden rounded-full border-[3px] border-[#241133]"
+        style={{ background: theme?.bg ?? "#3b2d8f", boxShadow: "0 3px 0 #241133" }}
       >
-        {art && (
-          <img
-            src={art}
-            alt=""
-            draggable={false}
-            className="pointer-events-none block h-full w-full select-none object-cover object-[center_18%]"
-          />
-        )}
+        <CardMotif kind="skill" id={card.id} className="absolute left-1/2 top-1/2 h-[88%] w-[88%] -translate-x-1/2 -translate-y-1/2" />
       </span>
-      <span className="absolute -left-0.5 -top-0.5 z-10 rounded-full border border-sky-100/30 bg-[#081226]/90 px-1 py-px shadow">
+      <span className="absolute -left-0.5 -top-0.5 z-10 rounded-full border border-sky-100/30 bg-[#2c2470]/90 px-1 py-px shadow">
         <CostGlyphs cardId={card.id} className="text-[8px]" />
       </span>
       <span
@@ -350,40 +381,48 @@ export interface NormalFaceProps {
 }
 
 export function NormalCardFace(props: NormalFaceProps) {
-  const { card, star } = props;
+  const { card } = props;
+  const star = Math.max(1, Math.min(NORMAL_STAR_MAX, props.star));
   const mini = props.variant === "mini";
   const compact = props.variant === "compact";
   const rank = Math.max(1, Math.min(RANK_MAX, props.rank ?? 1));
-  // Battle-page mini faces follow scheme A （月光蓝白） unified frames;
-  // full faces keep the teal star frames.
-  const frame = mini
-    ? star >= 3
-      ? "bg-gradient-to-b from-white/60 via-[#7dd3fc]/55 to-[#1d4ed8]/60 shadow-[0_0_8px_rgba(191,219,254,0.28)]"
-      : star === 2
-        ? "bg-gradient-to-b from-[#e0f2fe]/55 via-[#93c5fd]/50 to-[#1e40af]/60"
-        : "bg-gradient-to-b from-[#bfdbfe]/55 via-[#60a5fa]/50 to-[#1e3a8a]/60"
-    : star >= 3
-      ? "bg-gradient-to-b from-[#f6e2a0] via-[#0d9488] to-[#134e4a] shadow-[0_0_14px_rgba(45,212,191,0.5)]"
-      : star === 2
-        ? "bg-gradient-to-b from-[#99f6e4] via-[#0f766e] to-[#134e4a]"
-        : "bg-gradient-to-b from-[#2dd4bf] to-[#115e59]";
-  const art = NORMAL_ART[card.id];
-  const stars = (
-    <span className="whitespace-nowrap text-[10px] leading-none text-amber-300" aria-label={`本局 ${star} 星`}>
+  // Star colour (user rule, 2026-12-17): 1★ white / 2★ blue /
+  // 3★ purple / 4★ gold — the frame and the star pips share it on
+  // every variant, so a hand card's tier reads at a glance.
+  const meta = NORMAL_STAR_META[star - 1] ?? NORMAL_STAR_META[0]!;
+  const frameStyle: CSSProperties = {
+    background: `linear-gradient(to bottom, ${meta.light}, ${meta.main} 55%, ${meta.deep})`,
+    boxShadow: `0 0 ${mini ? 7 : 12}px ${meta.glow}`,
+  };
+  const motifBg = NORMAL_MOTIF_BG[card.id] ?? "#2c2470";
+  // Mini faces are only 40-46px wide: filled stars only, a size
+  // down, so a gold 4★ row still fits the slot. Larger faces show
+  // all four slots with the unfilled ones dimmed.
+  const stars = mini ? (
+    <span
+      className="whitespace-nowrap text-[8px] leading-none"
+      style={{ color: meta.star, textShadow: `0 0 4px ${meta.glow}` }}
+      aria-label={`本局 ${star} 星（${meta.label}）`}
+    >
       {"★".repeat(star)}
-      <span className="text-white/30">{"★".repeat(3 - star)}</span>
+    </span>
+  ) : (
+    <span
+      className="whitespace-nowrap text-[10px] leading-none"
+      style={{ color: meta.star, textShadow: `0 0 4px ${meta.glow}` }}
+      aria-label={`本局 ${star} 星（${meta.label}）`}
+    >
+      {"★".repeat(star)}
+      <span className="text-white/30" style={{ textShadow: "none" }}>
+        {"★".repeat(NORMAL_STAR_MAX - star)}
+      </span>
     </span>
   );
   const inner = (
-    <div className={`relative overflow-hidden rounded-[8px] bg-[#0d1f22] ${star >= 3 ? "card-sheen" : ""}`}>
-      {art && (
-        <img
-          src={art}
-          alt=""
-          draggable={false}
-          className="pointer-events-none block w-full select-none"
-        />
-      )}
+    <div
+      className={`relative overflow-hidden rounded-[8px] border-2 border-[#241133] bg-[#2c2470] ${mini ? "h-full" : ""} ${star >= NORMAL_STAR_MAX ? "card-sheen" : ""}`}
+    >
+      <CardArtPanel kind="normal" id={card.id} name={card.name} bg={motifBg} mini={mini} />
       {compact ? (
         // Compact face for the card-selection screens: artwork plus a
         // slim strip (rank pips + star level), no description text.
@@ -394,13 +433,18 @@ export function NormalCardFace(props: NormalFaceProps) {
       ) : mini ? (
         // In battle the hand shows the bare card face plus the
         // in-battle star level only — no rank pips (user request).
-        <div className="absolute inset-x-0 bottom-0 flex items-end justify-end bg-gradient-to-t from-black/75 via-black/25 to-transparent px-1 pb-1 pt-4">
-          <span className="rounded bg-black/55 px-1 py-px">{stars}</span>
+        <div className="absolute inset-x-0 bottom-0 flex items-end justify-end bg-gradient-to-t from-black/75 via-black/25 to-transparent px-[2px] pb-1 pt-4">
+          <span className="rounded bg-black/55 px-[2px] py-px">{stars}</span>
         </div>
       ) : (
         <div className="px-2 py-1.5">
           <div className="flex items-center justify-between">
-            <span className="whitespace-nowrap rounded bg-teal-800 px-1 py-px text-[9px] font-bold text-teal-100">普通卡</span>
+            <span
+              className="whitespace-nowrap rounded px-1 py-px text-[9px] font-bold text-white"
+              style={{ background: meta.deep }}
+            >
+              普通卡 · {star} 星{meta.label}
+            </span>
             {stars}
           </div>
           <div className="mt-1 flex items-center justify-between">
@@ -412,13 +456,16 @@ export function NormalCardFace(props: NormalFaceProps) {
             {normalStatLine(card.id, star, rank)}
           </div>
           <div className="mt-0.5 text-[9px] text-white/55">
-            实际数值（含阶位与星级）；星级是本局临时合成，3 张同名同星合成升星
+            实际数值（含阶位与星级）；星级是本局临时合成，3 张同名同星合成升星，最高 4 星（1 白 · 2 蓝 · 3 紫 · 4 金）
           </div>
         </div>
       )}
     </div>
   );
-  const cls = `relative block rounded-[10px] ${mini ? "p-[1px]" : "p-[2px]"} text-left transition ${frame} ${props.armed ? "armed-glow -translate-y-1" : ""}`;
+  // Mini (battle) faces fill their slot exactly: Battle.tsx sizes
+  // the slot a step above the advanced/legendary medallion height
+  // (60px vs 52px in battle; user, 2026-12-14).
+  const cls = `relative block rounded-[12px] border-[3px] border-[#241133] shadow-[0_4px_0_#241133] ${mini ? "h-full w-full p-[2px]" : "p-[3px]"} text-left transition ${props.armed ? "armed-glow -translate-y-1" : ""}`;
   if (props.onClick) {
     return (
       <button
@@ -426,10 +473,15 @@ export function NormalCardFace(props: NormalFaceProps) {
         aria-label={props.ariaLabel ?? `普通卡 ${card.name} ${star} 星`}
         onClick={props.onClick}
         className={`${cls} w-full`}
+        style={frameStyle}
       >
         {inner}
       </button>
     );
   }
-  return <div className={cls}>{inner}</div>;
+  return (
+    <div className={cls} style={frameStyle}>
+      {inner}
+    </div>
+  );
 }
