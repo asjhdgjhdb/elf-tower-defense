@@ -81,10 +81,10 @@ export const NORMAL_WIND_R = [90, 145, 190, 600];
 // 藤蔓毒刺 ground-spike damage per second while a monster stands on
 // the thorns, and (3★+) the poison each stack ticks for.
 export function thornSpikeDps(star: number, rank: number): number {
-  return (10 + 6 * star) * normalRankMult(rank);
+  return (400 + 240 * star) * normalRankMult(rank);
 }
 export function thornPoisonDps(star: number, rank: number): number {
-  return (star >= 4 ? 8 : 6) * normalRankMult(rank);
+  return (star >= 4 ? 320 : 240) * normalRankMult(rank);
 }
 
 // In-battle normal-card star level (user rule, 2026-12-17): merging
@@ -122,16 +122,19 @@ export interface Weapon {
   icon: string;
 }
 
+// Weapon 平A damage is on the x40 balance scale (see the balance
+// note above TOWER_BASE_HP): 普通法杖 920/hit against a 3,680-HP
+// 骷髅士兵 at level 1 — the same 4 hits as before the rescale.
 export const WEAPONS: Weapon[] = [
-  { id: 0, name: "普通法杖", cost: 0, dmg: 23, rate: 0.67, mode: "single", desc: "没有任何特殊效果，只能造成伤害", icon: "🪄" },
-  { id: 1, name: "贯穿法杖", cost: 120, dmg: 21, rate: 0.73, mode: "pierce", desc: "平 A 贯穿最多 3 只怪", icon: "🪄" },
-  { id: 2, name: "爆裂法杖", cost: 220, dmg: 27, rate: 0.9, mode: "splash", desc: "平 A 命中后小范围爆炸", icon: "🪄" },
-  { id: 3, name: "连锁法杖", cost: 340, dmg: 22, rate: 0.8, mode: "chain", desc: "平 A 在 3 只怪之间连锁", icon: "🪄" },
-  { id: 4, name: "月蚀法杖", cost: 0, dmg: 30, rate: 0.75, mode: "eclipse", desc: "活动武器：爆炸，平 A 有 25% 几率秒杀小怪", activity: true, icon: "🌙" },
-  { id: 5, name: "寒霜法杖", cost: 450, dmg: 26, rate: 0.73, mode: "frost", desc: "平 A 减速并短暂冻结目标", icon: "❄️" },
-  { id: 6, name: "圣光法杖", cost: 0, dmg: 30, rate: 0.73, mode: "holy", desc: "活动武器：对黑暗生物造成额外伤害", activity: true, icon: "✨" },
-  { id: 7, name: "古龙法杖", cost: 0, dmg: 36, rate: 0.96, mode: "dragon", desc: "活动武器：爆炸并点燃怪物", activity: true, icon: "🐉" },
-  { id: 8, name: "雷霆法杖", cost: 650, dmg: 28, rate: 0.8, mode: "thunder", desc: "平 A 连锁并短暂麻痹", icon: "⚡" },
+  { id: 0, name: "普通法杖", cost: 0, dmg: 920, rate: 0.67, mode: "single", desc: "没有任何特殊效果，只能造成伤害", icon: "🪄" },
+  { id: 1, name: "贯穿法杖", cost: 120, dmg: 840, rate: 0.73, mode: "pierce", desc: "平 A 贯穿最多 3 只怪", icon: "🪄" },
+  { id: 2, name: "爆裂法杖", cost: 220, dmg: 1080, rate: 0.9, mode: "splash", desc: "平 A 命中后小范围爆炸", icon: "🪄" },
+  { id: 3, name: "连锁法杖", cost: 340, dmg: 880, rate: 0.8, mode: "chain", desc: "平 A 在 3 只怪之间连锁", icon: "🪄" },
+  { id: 4, name: "月蚀法杖", cost: 0, dmg: 1200, rate: 0.75, mode: "eclipse", desc: "活动武器：爆炸；镶嵌「术法灭小」宝石时，平 A 秒杀小怪几率 +8 个百分点", activity: true, icon: "🌙" },
+  { id: 5, name: "寒霜法杖", cost: 450, dmg: 1040, rate: 0.73, mode: "frost", desc: "平 A 减速并短暂冻结目标", icon: "❄️" },
+  { id: 6, name: "圣光法杖", cost: 0, dmg: 1200, rate: 0.73, mode: "holy", desc: "活动武器：对黑暗生物造成额外伤害", activity: true, icon: "✨" },
+  { id: 7, name: "古龙法杖", cost: 0, dmg: 1440, rate: 0.96, mode: "dragon", desc: "活动武器：爆炸并点燃怪物", activity: true, icon: "🐉" },
+  { id: 8, name: "雷霆法杖", cost: 650, dmg: 1120, rate: 0.8, mode: "thunder", desc: "平 A 连锁并短暂麻痹", icon: "⚡" },
 ];
 
 export interface MonsterType {
@@ -154,21 +157,105 @@ export interface MonsterType {
   desc: string;
 }
 
+// Monster strength curve (2026-12-20, user: 继续增强怪物单位，
+// 现在的基础上提升五倍；Boss 继续增强；随后纠正：前期变简单一些，
+// 哪有游戏前期就这么难的）. The x5 is therefore NOT applied flat
+// from level 1. It is the late-game OVERALL threat relative to the
+// pre-x5 tuning, split evenly between durability and damage
+// (HP/shield and damage each take the square root of the curve, so
+// their product is the curve — never HP x5 AND damage x5, which
+// would compound to ~x25):
+//   level 1 x0.85 (a touch BELOW pre-x5 strength — the first levels
+//   are for learning, and a 190,000-power new account starts above
+//   the 150,000 recommendation), 10 x0.96, 30 x1.34, 65 x2.23,
+//   100 x3.29, 150 x5.00, then flat x5 through 200.
+// The Boss's extra tier ramps on the same progress instead of
+// landing in full on the first Boss: it starts as a discount
+// (x0.70 HP / x0.75 damage — early Boss HP otherwise doubles by
+// level 3 on log growth alone and walls a new account), crosses
+// x1.00 around level 80, and reaches +35%/+25% at level 150.
+// Permanent proportional immunity
+// climbs 10% (level 1) -> 22% (30) -> 39% (65) -> 56% (100) ->
+// 82% (150) -> 88% (200). Control resistance and the three-layer
+// resistances （术法护体 / 精英韧性 / 平A减伤） likewise only grow
+// into their late caps (monsterBuffs), so the early game teaches
+// the loop and farms resources while the late game keeps the full
+// x5 + Boss tier exactly as calibrated: level 200 is unchanged.
+export const MONSTER_STRENGTH_MULT = 5; // late-game overall threat cap
+export const MONSTER_STRENGTH_FULL_LEVEL = 150;
+export const MONSTER_HP_MULT = Math.sqrt(MONSTER_STRENGTH_MULT); // late cap ≈2.236
+export const MONSTER_DMG_MULT = Math.sqrt(MONSTER_STRENGTH_MULT); // late cap ≈2.236
+export const BOSS_EXTRA_HP_MULT = 1.35; // late cap, ramped in below
+export const BOSS_EXTRA_DMG_MULT = 1.25; // late cap, ramped in below
+export const BOSS_WARD_BASE = 0.1; // level-1 Boss permanent immunity
+export const BOSS_WARD_MAX = 0.88; // level-200 Boss permanent immunity
+export const BOSS_CTRL_RESIST_MAX = 85;
+
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+
+// 0 at level 1, 1 from level 150 on. `wave` lets monsterBuffs roll
+// the Boss tier in smoothly inside a level as well as across levels.
+export function monsterStrengthProgress(level: number, wave = 30): number {
+  const lv = Math.max(1, Math.floor(level) || 1);
+  const wv = Math.min(30, Math.max(1, Math.floor(wave) || 30));
+  return clamp01((lv - 1 + (wv - 1) / 30) / (MONSTER_STRENGTH_FULL_LEVEL - 1));
+}
+
+// Overall monster threat vs the pre-x5 tuning at this level. The
+// exponent keeps levels 1-30 gentle, then pressure builds through
+// 31-65 and 66-100 with no cliff at any difficulty-band boundary.
+export function monsterStrengthMult(level: number): number {
+  const q = clamp01((Math.max(1, level) - 1) / (MONSTER_STRENGTH_FULL_LEVEL - 1));
+  return 0.85 + (MONSTER_STRENGTH_MULT - 0.85) * Math.pow(q, 1.3);
+}
+
+// Per-stat split of the curve above (HP/shield and damage alike).
+export function monsterStrengthSplit(level: number): number {
+  return Math.sqrt(monsterStrengthMult(level));
+}
+
+// Boss extra tier, ramped: a discount on the first Bosses
+// (x0.70 HP / x0.75 damage), crossing x1.00 around level 80 and
+// reaching the full x1.35 HP / x1.25 damage from level 150 on
+// (200 unchanged).
+export function bossExtraHpMult(level: number, wave = 30): number {
+  return 0.7 + (BOSS_EXTRA_HP_MULT - 0.7) * Math.pow(monsterStrengthProgress(level, wave), 1.1);
+}
+export function bossExtraDmgMult(level: number, wave = 30): number {
+  return 0.75 + (BOSS_EXTRA_DMG_MULT - 0.75) * Math.pow(monsterStrengthProgress(level, wave), 1.1);
+}
+
+// Boss permanent proportional immunity in percent. Always on from
+// the first Boss, but only 10% there; the last six points arrive
+// across 150-200 so the level-200 Boss keeps its full 88%.
+export function bossWardPct(level: number, wave = 30): number {
+  const q = Math.pow(monsterStrengthProgress(level, wave), 1.1);
+  const tail = clamp01((Math.max(1, level) - MONSTER_STRENGTH_FULL_LEVEL) / 50);
+  return Math.round(BOSS_WARD_BASE * 100 + 72 * q + (BOSS_WARD_MAX * 100 - BOSS_WARD_BASE * 100 - 72) * tail);
+}
+
+// Base HP / damage / shield on the x40 balance scale (see the
+// balance note above TOWER_BASE_HP). Level growth multiplies these
+// in engine spawnMonster, and levelScaling folds in the strength
+// curve above, so at level 200 wave 30 the 骨龙 still ends at
+// ~13,980,000 HP with 88% permanent immunity hitting the tower
+// for ~36,400 raw (~20,400 through a full build's 44% armor),
+// while level 1 monsters sit slightly below their pre-x5 values.
 export const MONSTER_TYPES: Record<string, MonsterType> = {
-  bat: { key: "bat", name: "墓园蝙蝠", model: "A 紫黑墓园蝙蝠", tier: "小怪", kind: "近战", hp: 38, speed: 82, dmg: 7, range: 265, coin: 8, color: "#3b1163", r: 19, fly: true, dark: true, desc: "紫黑墓园蝙蝠：破损的紫黑翅膀、血红眼睛、尖牙与尖刺项圈，成群飞扑到塔下咬塔，数量多但血量低。" },
-  thrower: { key: "thrower", name: "小骷髅投手", model: "B 墓园投手", tier: "小怪", kind: "远程", hp: 48, speed: 55, dmg: 8, range: 520, coin: 9, color: "#e7e5e4", r: 19, dark: true, desc: "戴破铁盔、背着装满骨头的布袋，幽绿眼睛的小骷髅投手，站在远处扔骨头，不杀掉会一直攻击高塔。" },
-  spider: { key: "spider", name: "墓穴蜘蛛", model: "B 骨纹蜘蛛", tier: "小怪", kind: "近战", hp: 44, speed: 96, dmg: 9, range: 264, coin: 9, color: "#4b5563", r: 18, dark: true, desc: "背甲带骨白骷髅纹的墓穴蜘蛛，移动最快的小怪，贴塔后造成一次伤害消失。" },
-  skeleton: { key: "skeleton", name: "骷髅士兵", model: "C 青铜骷髅士兵", tier: "普通", kind: "近战", hp: 92, speed: 48, dmg: 12, range: 268, coin: 13, color: "#b0793c", r: 23, dark: true, desc: "全套青铜盔甲、弯刀与镶蓝宝石的圆盾，幽蓝眼睛的骷髅士兵，亡灵军团的基础步兵。" },
-  zombie: { key: "zombie", name: "墓碑行尸", model: "A 背墓碑行尸", tier: "普通", kind: "近战", hp: 165, speed: 34, dmg: 17, range: 270, coin: 17, color: "#65a30d", r: 26, dark: true, desc: "背着整块刻十字墓碑的行尸，血厚速度慢，撞塔伤害高。" },
-  archer: { key: "archer", name: "骷髅弓箭手", model: "A 兜帽骷髅弓箭手", tier: "普通", kind: "远程", hp: 80, speed: 46, dmg: 13, range: 610, coin: 16, color: "#a8a29e", r: 22, dark: true, desc: "披兜帽的骷髅弓箭手，射程很远，停在后排持续射箭。" },
-  cultist: { key: "cultist", name: "黑暗信徒", model: "A 紫袍信徒", tier: "普通", kind: "远程", hp: 105, speed: 44, dmg: 16, range: 575, coin: 20, color: "#5b21b6", r: 23, dark: true, desc: "紫袍蒙面的黑暗信徒，面容藏在兜帽阴影里，吟唱黑暗法术攻击高塔。" },
-  gargoyle: { key: "gargoyle", name: "石像鬼", model: "B 黑曜石石像鬼", tier: "精英", kind: "近战", hp: 285, speed: 36, dmg: 24, range: 278, coin: 45, color: "#171a26", r: 31, shield: 130, desc: "黑曜石身躯上长满紫色水晶，带石盾挡在前面保护后排，先破盾再打本体。" },
-  werewolf: { key: "werewolf", name: "狼人", model: "C 白狼王", tier: "精英", kind: "近战", hp: 320, speed: 58, dmg: 27, range: 272, coin: 50, color: "#e8ecf4", r: 29, desc: "雪白毛发、银色肩甲与额冠、寒气环绕的四足白狼王，残血后会加速冲塔，留控制卡防它最后一扑。" },
-  vampire: { key: "vampire", name: "吸血鬼贵族", model: "C 血月女王", tier: "精英", kind: "远程", hp: 300, speed: 45, dmg: 22, range: 560, coin: 55, color: "#991b1b", r: 27, dark: true, desc: "血月光环下的吸血鬼女王：红色长发、蝙蝠翅膀与血色王冠，释放血魔法并回复自身生命。" },
-  necromancer: { key: "necromancer", name: "亡灵法师", model: "C 幽魂亡灵法师", tier: "精英", kind: "远程", hp: 275, speed: 40, dmg: 19, range: 590, coin: 55, color: "#67e8f9", r: 27, dark: true, desc: "半透明的幽魂亡灵法师：无面幽光、灵魂锁链缠身，会不断召唤骷髅士兵，优先击杀。" },
-  knight: { key: "knight", name: "死亡骑士", model: "C 血月死亡骑士", tier: "精英", kind: "近战", hp: 430, speed: 42, dmg: 34, range: 276, coin: 70, color: "#7f1d1d", r: 30, shield: 180, dark: true, desc: "黑红重甲、血月胸纹、金色眼睛与红色巨剑的死亡骑士，重甲带盾，撞塔伤害极高。" },
-  banshee: { key: "banshee", name: "女妖", model: "C 幽魂女妖", tier: "精英", kind: "远程", hp: 310, speed: 52, dmg: 25, range: 600, coin: 65, color: "#a5f3fc", r: 26, fly: true, dark: true, desc: "半透明的幽魂女妖：白色长发、灵魂锁链缠身，飘在空中尖啸攻击，移动较快。" },
-  boss: { key: "boss", name: "骨龙", model: "C 血月骨龙", tier: "Boss", kind: "混合", hp: 1900, speed: 27, dmg: 38, range: 430, coin: 220, color: "#7c1d26", r: 58, dark: true, desc: "血月骨龙：深红黑骨、金色龙角、翼膜带血月纹路。近战与远程混合，远处喷亡灵火焰，靠近后爪击，还能召唤小怪。胸腔的血红心脏是弱点。" },
+  bat: { key: "bat", name: "墓园蝙蝠", model: "A 紫黑墓园蝙蝠", tier: "小怪", kind: "近战", hp: 1520, speed: 82, dmg: 280, range: 265, coin: 8, color: "#3b1163", r: 19, fly: true, dark: true, desc: "紫黑墓园蝙蝠：破损的紫黑翅膀、血红眼睛、尖牙与尖刺项圈，成群飞扑到塔下咬塔，数量多但血量低。" },
+  thrower: { key: "thrower", name: "小骷髅投手", model: "B 墓园投手", tier: "小怪", kind: "远程", hp: 1920, speed: 55, dmg: 320, range: 520, coin: 9, color: "#e7e5e4", r: 19, dark: true, desc: "戴破铁盔、背着装满骨头的布袋，幽绿眼睛的小骷髅投手，站在远处扔骨头，不杀掉会一直攻击高塔。" },
+  spider: { key: "spider", name: "墓穴蜘蛛", model: "B 骨纹蜘蛛", tier: "小怪", kind: "近战", hp: 1760, speed: 96, dmg: 360, range: 264, coin: 9, color: "#4b5563", r: 18, dark: true, desc: "背甲带骨白骷髅纹的墓穴蜘蛛，移动最快的小怪，贴塔后造成一次伤害消失。" },
+  skeleton: { key: "skeleton", name: "骷髅士兵", model: "C 青铜骷髅士兵", tier: "普通", kind: "近战", hp: 3680, speed: 48, dmg: 480, range: 268, coin: 13, color: "#b0793c", r: 23, dark: true, desc: "全套青铜盔甲、弯刀与镶蓝宝石的圆盾，幽蓝眼睛的骷髅士兵，亡灵军团的基础步兵。" },
+  zombie: { key: "zombie", name: "墓碑行尸", model: "A 背墓碑行尸", tier: "普通", kind: "近战", hp: 6600, speed: 34, dmg: 680, range: 270, coin: 17, color: "#65a30d", r: 26, dark: true, desc: "背着整块刻十字墓碑的行尸，血厚速度慢，撞塔伤害高。" },
+  archer: { key: "archer", name: "骷髅弓箭手", model: "A 兜帽骷髅弓箭手", tier: "普通", kind: "远程", hp: 3200, speed: 46, dmg: 520, range: 610, coin: 16, color: "#a8a29e", r: 22, dark: true, desc: "披兜帽的骷髅弓箭手，射程很远，停在后排持续射箭。" },
+  cultist: { key: "cultist", name: "黑暗信徒", model: "A 紫袍信徒", tier: "普通", kind: "远程", hp: 4200, speed: 44, dmg: 640, range: 575, coin: 20, color: "#5b21b6", r: 23, dark: true, desc: "紫袍蒙面的黑暗信徒，面容藏在兜帽阴影里，吟唱黑暗法术攻击高塔。" },
+  gargoyle: { key: "gargoyle", name: "石像鬼", model: "B 黑曜石石像鬼", tier: "精英", kind: "近战", hp: 11400, speed: 36, dmg: 960, range: 278, coin: 45, color: "#171a26", r: 31, shield: 5200, desc: "黑曜石身躯上长满紫色水晶，带石盾挡在前面保护后排，先破盾再打本体。" },
+  werewolf: { key: "werewolf", name: "狼人", model: "C 白狼王", tier: "精英", kind: "近战", hp: 12800, speed: 58, dmg: 1080, range: 272, coin: 50, color: "#e8ecf4", r: 29, desc: "雪白毛发、银色肩甲与额冠、寒气环绕的四足白狼王，残血后会加速冲塔，留控制卡防它最后一扑。" },
+  vampire: { key: "vampire", name: "吸血鬼贵族", model: "C 血月女王", tier: "精英", kind: "远程", hp: 12000, speed: 45, dmg: 880, range: 560, coin: 55, color: "#991b1b", r: 27, dark: true, desc: "血月光环下的吸血鬼女王：红色长发、蝙蝠翅膀与血色王冠，释放血魔法并回复自身生命。" },
+  necromancer: { key: "necromancer", name: "亡灵法师", model: "C 幽魂亡灵法师", tier: "精英", kind: "远程", hp: 11000, speed: 40, dmg: 760, range: 590, coin: 55, color: "#67e8f9", r: 27, dark: true, desc: "半透明的幽魂亡灵法师：无面幽光、灵魂锁链缠身，会不断召唤骷髅士兵，优先击杀。" },
+  knight: { key: "knight", name: "死亡骑士", model: "C 血月死亡骑士", tier: "精英", kind: "近战", hp: 17200, speed: 42, dmg: 1360, range: 276, coin: 70, color: "#7f1d1d", r: 30, shield: 7200, dark: true, desc: "黑红重甲、血月胸纹、金色眼睛与红色巨剑的死亡骑士，重甲带盾，撞塔伤害极高。" },
+  banshee: { key: "banshee", name: "女妖", model: "C 幽魂女妖", tier: "精英", kind: "远程", hp: 12400, speed: 52, dmg: 1000, range: 600, coin: 65, color: "#a5f3fc", r: 26, fly: true, dark: true, desc: "半透明的幽魂女妖：白色长发、灵魂锁链缠身，飘在空中尖啸攻击，移动较快。" },
+  boss: { key: "boss", name: "骨龙", model: "C 血月骨龙", tier: "Boss", kind: "混合", hp: 76000, speed: 27, dmg: 1520, range: 430, coin: 220, color: "#7c1d26", r: 58, dark: true, desc: "血月骨龙：深红黑骨、金色龙角、翼膜带血月纹路。近战与远程混合，远处喷亡灵火焰，靠近后爪击，还能召唤小怪。胸腔的血红心脏是弱点。" },
 };
 
 export interface LevelDef {
@@ -210,21 +297,38 @@ export interface LevelScaling {
   countMul: number;
   rewardMul: number;
   spawnInterval: number;
+  // Overall threat vs pre-x5 tuning (monsterStrengthMult) and the
+  // final-wave Boss tier at this level, for the 备战说明 readout.
+  strengthMult: number;
+  bossExtraHpMult: number;
+  bossExtraDmgMult: number;
+  bossWardPct: number;
 }
 
 // Smooth per-level strength: every level is a little harder than the one
 // before it. Monster HP / damage / count / kill coins / clear reward all
 // rise monotonically with the level number and the spawn interval
 // shrinks, as continuous curves — no steps at the 普通/困难/噩梦 bands.
+// The shared growth (hpMul x2.6 / dmgMul x1.9 at level 200) is
+// multiplied by the strength curve's per-stat split, which is
+// ~x0.92 at level 1 and only reaches x√5 from level 150 on — so
+// hpMul tops
+// out at x5.81 and dmgMul at x4.25 exactly as before, but the
+// early game no longer pays the late-game multiplier.
 export function levelScaling(level: number): LevelScaling {
   const t = Math.min(1, Math.max(0, (level - 1) / (TOTAL_LEVELS - 1)));
+  const split = monsterStrengthSplit(level);
   return {
-    hpMul: 1 + 1.9 * Math.pow(t, 1.25),
-    dmgMul: 1 + 0.9 * Math.pow(t, 1.2),
+    hpMul: (1 + 1.6 * Math.pow(t, 1.25)) * split,
+    dmgMul: (1 + 0.9 * Math.pow(t, 1.2)) * split,
     coinMul: 1 + 1.1 * t,
     countMul: 1 + 0.7 * t,
     rewardMul: 1 + 1.6 * t,
     spawnInterval: 1.15 * (1 - 0.37 * t),
+    strengthMult: monsterStrengthMult(level),
+    bossExtraHpMult: bossExtraHpMult(level),
+    bossExtraDmgMult: bossExtraDmgMult(level),
+    bossWardPct: bossWardPct(level),
   };
 }
 
@@ -368,8 +472,11 @@ function seededRandom(seed: number): () => number {
 // countMul). Distribution is tier-aware and always safe early:
 //   waves 1-10  : only 小怪 / 普通 — NEVER an elite in wave 1 (or any
 //                 of the first ten waves);
-//   waves 11-21 : a few elites mixed in (~12% of slots);
-//   waves 22-30 : elites grow common (~26%, final wave ~34%).
+//   waves 11-21 : a few elites mixed in (up to ~12% of slots);
+//   waves 22-30 : elites grow common (up to ~26%, final ~34%).
+// The elite share itself also ramps with the strength curve
+// (x0.40 of those rates at level 1, full rates from level 150),
+// so early final waves are not elite walls for a new account.
 // Every level has exactly ONE bone-dragon Boss, and it appears ONLY
 // in the final wave (wave 30) — never anywhere else, never two
 // (user rule, 2026-12-18).
@@ -381,17 +488,23 @@ export function buildWaves(level: number): string[][] {
   let smalls = byTier("小怪");
   let normals = byTier("普通");
   const poolElites = byTier("精英");
-  if (smalls.length === 0) smalls = normals;
+  // Every level fields real 小怪 (2026-12-20 three-layer balance):
+  // several chapter pools contain none — level 200's pool was
+  // necromancer/banshee/zombie/archer, so the final level had no
+  // 术法护体 fodder at all and the weapon core's 术法灭小 had
+  // nothing to do there. A rotating small type joins those pools.
+  if (smalls.length === 0) smalls = [["bat", "thrower", "spider"][level % 3]!];
   if (normals.length === 0) normals = smalls;
   const basic = [...smalls, ...normals];
   const elites = poolElites.length > 0 ? poolElites : ELITE_KEYS;
   const waves: string[][] = [];
+  const eliteShare = 0.4 + 0.6 * monsterStrengthProgress(level);
   let eliteCursor = level % elites.length;
   for (let i = 0; i < WAVES_PER_LEVEL; i++) {
     const f = i / (WAVES_PER_LEVEL - 1);
     const weight = 0.55 + 1.5 * Math.pow(f, 1.15);
     const size = Math.max(2, Math.round((total / WAVES_PER_LEVEL) * weight * 1.35));
-    const eliteChance = i === WAVES_PER_LEVEL - 1 ? 0.34 : f < 0.34 ? 0 : f < 0.7 ? 0.12 : 0.26;
+    const eliteChance = (i === WAVES_PER_LEVEL - 1 ? 0.34 : f < 0.34 ? 0 : f < 0.7 ? 0.12 : 0.26) * eliteShare;
     const rand = seededRandom(level * 1000 + i * 37 + 11);
     const wave: string[] = [];
     for (let j = 0; j < size; j++) {
@@ -413,21 +526,57 @@ export function buildWaves(level: number): string[][] {
 // ---------- late-game monster buffs ----------
 // Buffs grow on ONE smooth progress curve p in [0,1] that combines the
 // level and the wave, so nothing ever jumps suddenly: p = ((level-1)
-// + (wave-1)/30) / 199. Effects:
-//   hpPct      — +% max HP for every monster (up to +260%);
-//   ctrlResist — elites / bosses only: control durations are cut by
-//                this % (elites up to 55%, bosses up to 70%); control
-//                cards can shred it back down;
+// + (wave-1)/30) / 199. The three combat layers the user fixed on
+// 2026-12-20 are deliberately different:
+//   小怪 — late HP grows far past the shared curve and 术法护体 cuts
+//          EVERY conventional damage source (平A / cards / DoT /
+//          reactions / pets / %-of-max-HP) by up to 98%. Conventional
+//          damage only scratches them; the weapon core （术法核心）
+//          「术法灭小」gem's 平A instant-kill is the real kill path,
+//          with cards mainly buying control time. Without that core
+//          effect a late build is meant to visibly stall.
+//   精英 — NO instant-kill rule at all. Late elites instead get much
+//          more HP (+750% at 200/30), up to 60% conventional-damage
+//          toughness （精英韧性）, up to 78% control resistance, +20%
+//          damage and faster feet, so they reach the tower and are
+//          killed by tower HP tanking + a shred/control chain +
+//          several legendary-card CD rounds pouring damage in — not
+//          by one burst and not for free.
+//   Boss — NO instant-kill either; permanent proportional immunity
+//          applies to every hit from the first Boss on, and on top
+//          of the strength curve it carries one extra tier — both
+//          ramped with progress (bossExtraHpMult / bossWardPct
+//          above): extra HP/damage ~+0% early up to +35%/+25% from
+//          level 150, immunity 10% -> 88%, control resistance up
+//          to 85%. Nothing about the Boss lands in full early.
+// Shared effects:
+//   hpPct      — +% max HP (shared up to +200%, then tier extras;
+//                the Boss's total is then multiplied by its ramped
+//                extra-HP tier, +508% at 200/30);
+//   ctrlResist — elites up to 78%, bosses up to 85%; control cards
+//                and the 破抗 gem shred it back down;
 //   ctrlImmune — full hard-control immunity, ONLY for the final-wave
 //                Boss from level 150 on (slows still work);
-//   aaResist   — the elf's auto-attack (平A) damage is cut by this %
-//                for every monster (up to 65%): late game the 平A only
-//                finishes off stragglers, cards do the real damage.
+//   aaResist   — 平A damage cut for every monster (up to 35%);
+//   coreWardPct— 小怪 only, conventional-damage cut (up to 98%);
+//   eliteWardPct— 精英 only late conventional-damage cut (up to 60%);
+//   bossWardPct — Boss only permanent proportional immunity on every
+//                hit, 10% on the first Boss up to 88% at 200/30;
+//   damageMul  — 精英 late damage multiplier (up to x1.20) and the
+//                Boss's ramped extra tier (x1.00 early -> x1.25);
+//   speedMul   — 精英 / Boss late speed multiplier, so the two tiers
+//                that must be tanked actually reach tower range
+//                instead of dying on the walk in at full build.
 export interface MonsterBuffs {
   hpPct: number;
   ctrlResist: number;
   ctrlImmune: boolean;
   aaResist: number;
+  coreWardPct: number;
+  eliteWardPct: number;
+  bossWardPct: number;
+  damageMul: number;
+  speedMul: number;
 }
 
 export function buffProgress(level: number, wave: number): number {
@@ -437,13 +586,33 @@ export function buffProgress(level: number, wave: number): number {
 
 export function monsterBuffs(level: number, wave: number, tier: string): MonsterBuffs {
   const p = buffProgress(level, wave);
-  const hpPct = Math.round(260 * Math.pow(p, 1.3));
-  const aaResist = Math.round(65 * Math.pow(p, 1.2));
+  // The tier split only bites in the back half of the game, so early
+  // and mid levels keep their old feel and the core gem has time to
+  // grow into its job before 术法护体 becomes near-total.
+  const late = Math.min(1, Math.max(0, (p - 0.35) / 0.65));
+  let hpPct = Math.round(200 * Math.pow(p, 1.3));
+  if (tier === "小怪") hpPct += Math.round(450 * Math.pow(late, 1.2));
+  if (tier === "精英") hpPct += Math.round(550 * Math.pow(late, 1.2));
+  if (tier === "Boss") {
+    hpPct += Math.round(150 * Math.pow(late, 1.2));
+    // Boss extra tier, ramped with the strength curve: x0.70 on
+    // the first Boss, the full x1.35 from level 150 on
+    // (200/30 +350% -> +508%, unchanged).
+    hpPct = Math.round(((1 + hpPct / 100) * bossExtraHpMult(level, wave) - 1) * 100);
+  }
+  const aaResist = Math.round(35 * Math.pow(p, 1.2));
+  const coreWardPct = tier === "小怪" ? Math.round(98 * Math.pow(late, 1.35)) : 0;
+  const eliteWardPct = tier === "精英" ? Math.round(60 * Math.pow(late, 1.2)) : 0;
+  const bossWard = tier === "Boss" ? bossWardPct(level, wave) : 0;
+  const damageMul =
+    tier === "精英" ? 1 + 0.2 * Math.pow(late, 1.2) : tier === "Boss" ? bossExtraDmgMult(level, wave) : 1;
+  const speedMul =
+    tier === "精英" ? 1 + 0.15 * late : tier === "Boss" ? 1 + 0.35 * late : 1;
   let ctrlResist = 0;
-  if (tier === "精英") ctrlResist = Math.round(55 * Math.max(0, (p - 0.15) / 0.85));
-  if (tier === "Boss") ctrlResist = Math.round(70 * Math.max(0, (p - 0.1) / 0.9));
+  if (tier === "精英") ctrlResist = Math.round(78 * Math.max(0, (p - 0.15) / 0.85));
+  if (tier === "Boss") ctrlResist = Math.round(BOSS_CTRL_RESIST_MAX * Math.max(0, (p - 0.1) / 0.9));
   const ctrlImmune = tier === "Boss" && level >= 150 && wave >= WAVES_PER_LEVEL;
-  return { hpPct, ctrlResist, ctrlImmune, aaResist };
+  return { hpPct, ctrlResist, ctrlImmune, aaResist, coreWardPct, eliteWardPct, bossWardPct: bossWard, damageMul, speedMul };
 }
 
 // ---------- card numbers (single source for engine + card faces) ----------
@@ -470,22 +639,30 @@ export interface SkillNumbers {
 // Redesigned card-by-card with the user (2026-12-11). Each entry is
 // the A/B/C pick the user made for that card.
 export const SKILL_NUMBERS: Record<number, SkillNumbers> = {
-  1: { ctrl: 5, shred: 15, zoneDps: 12 }, // 月光藤蔓 A： 缠绕消耗
-  2: { dmg: 55, ctrl: 1.6, shred: 10 }, // 恶魔齿轮： 齿轮砸落伤害 + 接触冻结（齿轮数/停留时长随阶位，见 engine)
+  1: { ctrl: 5, shred: 15, zoneDps: 480 }, // 月光藤蔓 A： 缠绕消耗
+  2: { dmg: 2200, ctrl: 1.6, shred: 10 }, // 恶魔齿轮： 齿轮砸落伤害 + 接触冻结（齿轮数/停留时长随阶位，见 engine)
   3: { ctrl: 3, shred: 25 }, // 圣光锁链 A： 束缚削抗
   4: { ctrl: 6 }, // 迷雾领域 A： 减速落空
-  5: { dmg: 120, shieldMul: 1.5, zoneDps: 25 }, // 爆裂火球 A： 爆炸燃烧（zoneDps = 燃烧/秒）
-  6: { dmg: 90, eliteMul: 1.3, ctrl: 0.6 }, // 雷电连锁 A： 连锁麻痹（ctrl = 麻痹秒数）
-  7: { zoneDps: 30, pct: 0.01 }, // 奥术箭雨 A： 多段百分比（pct = 每秒最大生命 %)
-  8: { dmg: 65, shieldMul: 2 }, // 精灵贯穿箭 C： 多重贯穿箭（dmg = 每支）
+  5: { dmg: 4800, shieldMul: 1.5, zoneDps: 1000 }, // 爆裂火球 A： 爆炸燃烧（zoneDps = 燃烧/秒）
+  6: { dmg: 3600, eliteMul: 1.3, ctrl: 0.6 }, // 雷电连锁 A： 连锁麻痹（ctrl = 麻痹秒数）
+  7: { zoneDps: 1200, pct: 0.01 }, // 奥术箭雨 A： 多段百分比（pct = 每秒最大生命 %)
+  8: { dmg: 2600, shieldMul: 2 }, // 精灵贯穿箭 C： 多重贯穿箭（dmg = 每支）
   9: { ctrl: 3, shred: 20 }, // 时间停滞 A： 全屏停滞
   10: { ctrl: 2.5, shred: 20 }, // 世界树根须 A： 全屏缠绕消耗
   11: { vuln: 0.3, ctrl: 6 }, // 月蚀领域 C： 月蚀增伤（领域内卡牌伤害 +30%)
-  12: { dmg: 120, pct: 0.15 }, // 放逐之门 A： 放逐精英（回归伤害 = dmg + pct×最大生命）
-  13: { dmg: 260, pct: 0.04, shieldMul: 1.5, zoneDps: 30 }, // 陨星坠落 A： 陨星燃烧
-  14: { dmg: 110, darkDmg: 160, eliteMul: 1.6 }, // 圣光审判 C： 审判精英
-  15: { dmg: 80, eliteMul: 1.2, zoneDps: 40 }, // 古龙吐息： 常驻古龙每道冷却吐一次、扫射全场灼烧（zoneDps = 燃烧/秒）
-  16: { dmg: 260, pct: 0.06, eliteMul: 1.4 }, // 终焉之箭 B： 贯穿全屏（每只命中）
+  // Legendary damage was cut on 2026-12-20 together with the Boss's
+  // permanent proportional immunity (user: balance BOTH sides —
+  // lower legendaries AND buff the Boss, neither alone). Flat/zone
+  // damage is down 10%; the %-of-max-HP parts, which were the real
+  // Boss-killing outliers once card/Boss bonuses, crit and
+  // vulnerability stacked on them, are down 50-67%. Against elites
+  // and normal monsters the cards still hit like legendaries; the
+  // Boss fight is what now needs several CD rounds.
+  12: { dmg: 4320, pct: 0.05 }, // 放逐之门 A： 放逐精英（回归伤害 = dmg + pct×最大生命；原 4800 + 15%）
+  13: { dmg: 9360, pct: 0.02, shieldMul: 1.5, zoneDps: 1080 }, // 陨星坠落 A： 陨星燃烧（原 10400 + 4% + 1200/秒）
+  14: { dmg: 3960, darkDmg: 5760, eliteMul: 1.6 }, // 圣光审判 C： 审判精英（原 4400 / 对黑暗 6400）
+  15: { dmg: 2880, eliteMul: 1.2, zoneDps: 1440 }, // 古龙吐息： 常驻古龙每道冷却吐一次、扫射全场灼烧（zoneDps = 燃烧/秒；原 3200 + 1600/秒）
+  16: { dmg: 9360, pct: 0.025, eliteMul: 1.4 }, // 终焉之箭 B： 贯穿全屏（每只命中；原 10400 + 6%）
 };
 
 export interface NormalNumbers {
@@ -503,13 +680,17 @@ export interface NormalNumbers {
 // by star in the engine; merging to 2★/3★/4★ is meant to hit
 // noticeably harder, and the rank multiplier stacks on top).
 export const NORMAL_NUMBERS: Record<number, NormalNumbers> = {
-  1: { dmg: 55, shieldMul: 1.3, zoneDps: 12 }, // 小火球： 单发小爆/范围加大/落地燃烧（zoneDps×星 = 燃烧地面/秒）/三连大爆
-  2: { dmg: 40, pct: 0.01, ctrl: 0.9 }, // 冰锥术： 1/2/3 根冻结（3 星范围加大），4 星全屏冻结（ctrl 另 +0.3/星）
-  3: { zoneDps: 16 }, // 藤蔓毒刺： 地面毒刺（实际每秒见 thornSpikeDps，3 星起加减速+中毒）
-  4: { dmg: 40, eliteMul: 1.2, ctrl: 0.8 }, // 闪电箭： 连锁 3/5 只，3 星起麻痹（ctrl 秒），4 星全屏雷暴
-  5: { zoneDps: 9 }, // 毒雾： 叠毒（zoneDps×星 = 每层毒/秒，最高 5 层；4 星全屏满层）
-  6: { dmg: 20 }, // 疾风波： 微击退/击退更远/强击退，4 星三阵龙卷（每阵 dmg×2）
+  1: { dmg: 2200, shieldMul: 1.3, zoneDps: 480 }, // 小火球： 单发小爆/范围加大/落地燃烧（zoneDps×星 = 燃烧地面/秒）/三连大爆
+  2: { dmg: 1600, pct: 0.01, ctrl: 0.9 }, // 冰锥术： 1/2/3 根冻结（3 星范围加大），4 星全屏冻结（ctrl 另 +0.3/星）
+  3: { zoneDps: 640 }, // 藤蔓毒刺： 地面毒刺（实际每秒见 thornSpikeDps，3 星起加减速+中毒）
+  4: { dmg: 1600, eliteMul: 1.2, ctrl: 0.8 }, // 闪电箭： 连锁 3/5 只，3 星起麻痹（ctrl 秒），4 星全屏雷暴
+  5: { zoneDps: 360 }, // 毒雾： 叠毒（zoneDps×星 = 每层毒/秒，最高 5 层；4 星全屏满层）
+  6: { dmg: 800 }, // 疾风波： 微击退/击退更远/强击退，4 星三阵龙卷（每阵 dmg×2）
 };
+
+// Thousands separators for the x40 balance scale's five-figure
+// card numbers on card faces / codex lines.
+const fmtNum = (n: number): string => Math.round(n).toLocaleString("en-US");
 
 // Human-readable stat line for card faces / codex, computed from the
 // same constants the engine uses (rank/star scaling included).
@@ -519,9 +700,9 @@ export function skillStatLine(id: number, rank: number): string {
   const parts: string[] = [];
   const el = SKILL_REACTION_ELEMENT[id];
   if (el) parts.push(`${REACTION_ELEMENT_META[el].icon}${REACTION_ELEMENT_META[el].label}元素`);
-  if (n.dmg) parts.push(`伤害 ${Math.round(n.dmg * M.dmg)}`);
-  if (n.darkDmg) parts.push(`对黑暗 ${Math.round(n.darkDmg * M.dmg)}`);
-  if (n.zoneDps) parts.push(`持续 ${Math.round(n.zoneDps * M.dmg)}/秒`);
+  if (n.dmg) parts.push(`伤害 ${fmtNum(n.dmg * M.dmg)}`);
+  if (n.darkDmg) parts.push(`对黑暗 ${fmtNum(n.darkDmg * M.dmg)}`);
+  if (n.zoneDps) parts.push(`持续 ${fmtNum(n.zoneDps * M.dmg)}/秒`);
   if (n.pct) parts.push(`+目标生命上限 ${Math.round(n.pct * 100)}% 伤害`);
   if (n.shieldMul && n.shieldMul > 1) parts.push(`破盾 ×${n.shieldMul}`);
   if (n.eliteMul && n.eliteMul > 1) parts.push(`精英/Boss 增伤 +${Math.round((n.eliteMul - 1) * 100)}%`);
@@ -553,45 +734,45 @@ function normalStatLineInner(id: number, star: number, rank: number): string {
   const dmg = Math.round((n.dmg ?? 0) * star * RM);
   switch (id) {
     case 1: { // 小火球
-      if (star === 1) return `单发小爆 · 伤害 ${dmg} · 破盾 ×${n.shieldMul}`;
-      if (star === 2) return `爆炸范围加大 · 伤害 ${dmg} · 破盾 ×${n.shieldMul}`;
-      const burn = Math.round((n.zoneDps ?? 12) * star * RM);
-      if (star === 3) return `落地燃烧 · 伤害 ${dmg} · 燃烧地面 ${burn}/秒持续 3 秒`;
-      return `三连火球大爆 · 每发伤害 ${Math.round((n.dmg ?? 55) * 2 * RM)} · 落地燃烧 ${burn}/秒`;
+      if (star === 1) return `单发小爆 · 伤害 ${fmtNum(dmg)} · 破盾 ×${n.shieldMul}`;
+      if (star === 2) return `爆炸范围加大 · 伤害 ${fmtNum(dmg)} · 破盾 ×${n.shieldMul}`;
+      const burn = Math.round((n.zoneDps ?? 480) * star * RM);
+      if (star === 3) return `落地燃烧 · 伤害 ${fmtNum(dmg)} · 燃烧地面 ${fmtNum(burn)}/秒持续 3 秒`;
+      return `三连火球大爆 · 每发伤害 ${fmtNum((n.dmg ?? 2200) * 2 * RM)} · 落地燃烧 ${fmtNum(burn)}/秒`;
     }
     case 2: { // 冰锥术
       const freeze = ((0.9 + star * 0.3) * RM).toFixed(1);
-      if (star === 4) return `全屏冻结 · 全体伤害 ${dmg} · 冻结 ${freeze} 秒`;
+      if (star === 4) return `全屏冻结 · 全体伤害 ${fmtNum(dmg)} · 冻结 ${freeze} 秒`;
       const cones = star === 1 ? "一根冰锥" : star === 2 ? "两根冰锥" : "三根冰锥 · 范围加大";
-      return `${cones} · 伤害 ${dmg} · 冻结 ${freeze} 秒`;
+      return `${cones} · 伤害 ${fmtNum(dmg)} · 冻结 ${freeze} 秒`;
     }
     case 3: { // 藤蔓毒刺
       const spike = Math.round(thornSpikeDps(star, rank));
-      if (star === 1) return `小范围地刺 · 站上毒刺 ${spike}/秒 · 持续 3.5 秒`;
-      if (star === 2) return `地刺范围加大 · 站上毒刺 ${spike}/秒 · 持续 3.5 秒`;
+      if (star === 1) return `小范围地刺 · 站上毒刺 ${fmtNum(spike)}/秒 · 持续 3.5 秒`;
+      if (star === 2) return `地刺范围加大 · 站上毒刺 ${fmtNum(spike)}/秒 · 持续 3.5 秒`;
       const poison = Math.round(thornPoisonDps(star, rank));
       if (star === 3)
-        return `毒刺范围加大 · 减速 45% · 地刺 ${spike}/秒 · 中毒每层 ${poison}/秒最高 5 层 · 持续 4.5 秒`;
-      return `地面长满毒刺 · 全场地面减速 50% · 地刺 ${spike}/秒 · 中毒每层 ${poison}/秒最高 5 层 · 持续 5.5 秒`;
+        return `毒刺范围加大 · 减速 45% · 地刺 ${fmtNum(spike)}/秒 · 中毒每层 ${fmtNum(poison)}/秒最高 5 层 · 持续 4.5 秒`;
+      return `地面长满毒刺 · 全场地面减速 50% · 地刺 ${fmtNum(spike)}/秒 · 中毒每层 ${fmtNum(poison)}/秒最高 5 层 · 持续 5.5 秒`;
     }
     case 4: { // 闪电箭
-      if (star === 1) return `连锁 3 只 · 伤害 ${dmg} · 精英/Boss 增伤 +20%`;
-      if (star === 2) return `连锁 5 只 · 伤害 ${dmg} · 精英/Boss 增伤 +20%`;
-      if (star === 3) return `连锁 5 只并麻痹 · 伤害 ${dmg} · 麻痹 ${(n.ctrl ?? 0.8).toFixed(1)} 秒`;
-      return `全屏雷暴 · 全体伤害 ${dmg} · 麻痹 1.1 秒`;
+      if (star === 1) return `连锁 3 只 · 伤害 ${fmtNum(dmg)} · 精英/Boss 增伤 +20%`;
+      if (star === 2) return `连锁 5 只 · 伤害 ${fmtNum(dmg)} · 精英/Boss 增伤 +20%`;
+      if (star === 3) return `连锁 5 只并麻痹 · 伤害 ${fmtNum(dmg)} · 麻痹 ${(n.ctrl ?? 0.8).toFixed(1)} 秒`;
+      return `全屏雷暴 · 全体伤害 ${fmtNum(dmg)} · 麻痹 1.1 秒`;
     }
     case 5: { // 毒雾
-      const per = Math.round((n.zoneDps ?? 9) * star * RM);
-      if (star === 1) return `小范围叠毒 · 每层毒 ${per}/秒 · 最高 5 层`;
-      if (star === 2) return `范围加大 · 叠毒更快 · 每层毒 ${per}/秒 · 最高 5 层`;
-      if (star === 3) return `毒雾停留 7 秒持续叠毒 · 每层毒 ${per}/秒 · 最高 5 层`;
-      return `全屏毒雾 · 全体直接满层 5 层 · 每层毒 ${per}/秒`;
+      const per = Math.round((n.zoneDps ?? 360) * star * RM);
+      if (star === 1) return `小范围叠毒 · 每层毒 ${fmtNum(per)}/秒 · 最高 5 层`;
+      if (star === 2) return `范围加大 · 叠毒更快 · 每层毒 ${fmtNum(per)}/秒 · 最高 5 层`;
+      if (star === 3) return `毒雾停留 7 秒持续叠毒 · 每层毒 ${fmtNum(per)}/秒 · 最高 5 层`;
+      return `全屏毒雾 · 全体直接满层 5 层 · 每层毒 ${fmtNum(per)}/秒`;
     }
     case 6: { // 疾风波
-      if (star === 1) return `小范围微击退 · 伤害 ${dmg}`;
-      if (star === 2) return `范围变大 · 击退更远 · 伤害 ${dmg}`;
-      if (star === 3) return `大范围强击退 · 伤害 ${dmg}`;
-      return `三阵龙卷依次向右吹 · 每阵伤害 ${Math.round((n.dmg ?? 20) * 2 * RM)} · 概率卷起怪物向后抛`;
+      if (star === 1) return `小范围微击退 · 伤害 ${fmtNum(dmg)}`;
+      if (star === 2) return `范围变大 · 击退更远 · 伤害 ${fmtNum(dmg)}`;
+      if (star === 3) return `大范围强击退 · 伤害 ${fmtNum(dmg)}`;
+      return `三阵龙卷依次向右吹 · 每阵伤害 ${fmtNum((n.dmg ?? 800) * 2 * RM)} · 概率卷起怪物向后抛`;
     }
     default:
       return "";
@@ -615,8 +796,44 @@ export const ACTIVITIES: Activity[] = [
   { level: 20, text: "通关第 20 关：500 游戏币 + 100 宠物币", coins: 500, petCoins: 100 },
 ];
 
-export const TOWER_BASE_HP = 520;
-export const TOWER_HP_PER_LEVEL = 90;
+// ---------- balance scale (2026-12-20, user: 高塔满配最少15万血，
+// 怪物血量/伤害、高塔血量、主角平A、卡牌伤害做平衡） ----------
+// Every combat number (tower HP, monster HP/damage/shield, weapon
+// 平A, card damage/DoT, pet damage, flat lottery bonuses) sits on
+// one x40 scale vs the original tuning, so early-game ratios are
+// unchanged (level 1: tower 20,800, 骷髅士兵 3,680 HP, 平A 920 =
+// 4 hits, 蝙蝠 leak 280) while the full build lands where the user
+// asked: tower level 10 + flat bonus + all % bonuses =
+// (53,200 + 12,000) x 2.45 = 159,740 HP (>= 150,000).
+// The late-game curves were rebalanced on top of the rescale,
+// because the old growth rates had drifted apart (level 200 full
+// build before: tower 3,994 vs Boss 103,229 HP hitting for 96
+// after armor = 42 hits, 平A 104/hit = ~1,000 hits on the Boss,
+// max card ~60,000 = 58% of Boss HP):
+//   - monster HP growth trimmed (levelScaling hpMul x2.9 -> x2.6,
+//     buff hpPct +260% -> +200%): Boss ~3,085,000 HP at 200/30;
+//   - monster damage gains a late boost (engine spawnMonster
+//     x(1 + 0.9t^2)): Boss hits ~13,000 raw / ~7,300 through full
+//     armor = ~22 hits on the full tower, elite leaks ~4% each;
+//   - 平A growth raised (engine aaScale + 6.5t^2, aaResist cap
+//     65% -> 35%, flatAa 120/level): full 平A ~23,600/hit
+//     (蝙蝠 2.6 hits, 骷髅 6.3 hits, Boss ~82 hits solo);
+//   - card growth trimmed (engine powerScale 0.5 -> 0.42 log
+//     coefficient, wave factor 3.5% -> 1.5%/wave, %-of-max-HP
+//     damage no longer double-scaled by powerScale): full
+//     终焉之箭 ~1,382,000 = ~45% of Boss HP, 爆裂火球 ~100,000
+//     per target. Anchors verified by simulation at levels
+//     1/3/5/30/65/100/150/200, new / mid / full builds.
+// Later the same day the user fixed the three-layer endgame on top
+// of this scale (see monsterBuffs / BOSS_DAMAGE_IMMUNITY / the
+// 术法灭小 gem): late 小怪 are conventionally unkillable and die to
+// the weapon core's instant-kill, 精英 never eat instant-kill and
+// are tanked + control-chained + poured down by legendaries, and
+// Bosses immunize 45%->80% of every hit while legendary damage came
+// down — so the 蝙蝠 2.6-hits / 终焉 45% anchors above describe the
+// pre-layer scale, not the current late game.
+export const TOWER_BASE_HP = 20800;
+export const TOWER_HP_PER_LEVEL = 3600;
 export const TOWER_UPGRADE_COST = (level: number) => 150 + (level - 1) * 120;
 export const LEVEL_REWARD = (levelIndex: number) => 100 + Math.round(Math.sqrt(levelIndex) * 60);
 // Normal-card draw interval (user rule, 2026-12-11: slowed to 8s
@@ -625,10 +842,11 @@ export const LEVEL_REWARD = (levelIndex: number) => 100 + Math.round(Math.sqrt(l
 // 3s tuning — the first 高级 skill card takes a few minutes of
 // draws and merges to afford, legendaries later still.
 export const NORMAL_CARD_INTERVAL = 8;
-// In-battle hand cap (user rule, 2026-12-11): at most 10 normal
-// cards in hand; when full, the draw timer waits for a free slot
-// instead of dealing. Merging is automatic — 3 same name+star fuse
-// into the next star the moment they exist, chaining included.
+// In-battle hand cap (user rule, 2026-12-20): hard cap of 10 normal
+// cards. The draw timer keeps running on a full hand and a card
+// drawn at 10/10 is discarded outright （不存、不合成、错过就没了）.
+// Merging never happens early: 3 same name+star only fuse (chaining
+// included) once a draw fills the hand to 10.
 export const NORMAL_HAND_LIMIT = 10;
 
 // ---------- elements （金木水火土） & particles （颗粒） ----------
@@ -860,6 +1078,95 @@ export function normalRankRangeMult(rank: number): number {
   return r <= RANK_MAX ? 1 + 0.05 * (r - 1) : 1.2 + 0.005 * (r - RANK_MAX);
 }
 
+// ---------- 暴击上限 (crit caps, 2026-12-20, user: 压暴伤上限，
+// 别让终焉一发秒 Boss，平衡暴击堆叠） ----------
+// Crit rate / crit damage stack from THREE systems (lottery +
+// gems + clothing). Uncapped, a full build reached 58% crit rate
+// and a 3.8x crit multiplier (base 150% + lottery 80% + rainbow
+// gem 90% + Lv5 crown 60%), so a crit 终焉之箭 (~1,382,000
+// non-crit = 45% of the level-200 Boss's ~3,085,000 HP) dealt
+// ~5,250,000 and one-shot the Boss. The three sources keep their
+// printed values, but the SUMMED bonus now diminishes:
+//   - crit damage bonus: the first +20% counts in full, the
+//     excess counts at 1/8, hard cap +50% (multiplier cap 200%).
+//     Full build: raw +230% -> effective +46.25% -> 196% crits,
+//     and every source still adds something (no dead stat).
+//   - crit rate: the first 30% counts in full, the excess at
+//     1/2, hard cap 50%. Full build: raw 58% -> effective 44%.
+// A full-build crit 终焉之箭 is then ~2,712,000 = 88% of Boss HP
+// — still no one-shot, but 月蚀领域易伤 (+30% card damage) or
+// 麒麟易伤 (+60% all damage) stacked on top could push one hit
+// past 100%. The first fix was an 85% single-hit cap; the user
+// corrected that on 2026-12-20: Boss 免伤 means PERMANENT
+// proportional immunity on every hit (their example: 100 damage
+// in, 90% immunized, 10 dealt — the 90% was only an example).
+// So the cap is gone and Bosses instead immunize a permanent
+// share of every conventional damage instance from spawn to
+// death — 10% on the first Boss, ramping with the strength curve
+// to 88% at level 200 wave 30 (the x5 + Boss extra tier only land
+// in full late; see monsterStrengthMult / bossWardPct above)
+// (monsterBuffs bossWardPct; BOSS_DAMAGE_IMMUNITY is that late
+// maximum) — 平A, skill and normal cards, DoT, control drain,
+// reactions, pet damage, %-of-max-HP damage and banish return
+// damage alike — while legendary flat/zone damage came down 10%
+// and legendary %-of-max-HP damage 50-67% at the same time
+// (SKILL_NUMBERS), sustained DoT/control ticks halved, and
+// same-card CD loops stack with diminishing returns
+// (LOOP_STACK_FACTOR). Neither side carries the balance alone:
+// the two strongest legendaries （终焉之箭 + 放逐之门） at full
+// build vs the level-200 Boss (13,980,506 HP, 88% immunity,
+// after the x5 strength split + Boss extra tier) remove 562,685
+// (4.0%) non-crit, and 1,832,635 (13.1%) even when both crit
+// under 月蚀 + 麒麟 double vulnerability — the countdown/CD
+// loops have to run for several rounds, which is the design. Training dummies are exempt so the camp still
+// shows true card numbers; elites get 精英韧性 instead (see
+// monsterBuffs), and no instant-kill effect ever applies to a
+// Boss or an elite.
+export const CRIT_BASE_MULT = 1.5;
+export const CRIT_DMG_FULL_BONUS = 0.2;
+export const CRIT_DMG_EXCESS_RATE = 1 / 8;
+export const CRIT_DMG_BONUS_CAP = 0.5; // multiplier cap 200%
+export const CRIT_RATE_FULL = 0.3;
+export const CRIT_RATE_EXCESS_RATE = 1 / 2;
+export const CRIT_RATE_CAP = 0.5;
+export const BOSS_DAMAGE_IMMUNITY = BOSS_WARD_MAX; // 0.88, level-200 cap
+// Same-card CD-loop stacking diminishing returns (2026-12-20): the
+// first loop of a card is full strength, each additional loop of
+// the SAME card multiplies damage / control / %-of-max-HP / shred
+// by another 0.78. Multiple instances still coexist and loop
+// forever (the countdown design), but five stacked 终焉之箭 loops
+// no longer delete a Boss in the two seconds after it spawns —
+// the loops have to keep running through several rounds.
+export const LOOP_STACK_FACTOR = 0.78;
+// 月蚀法杖 no longer instant-kills on its own (that bypassed the
+// weapon core entirely); it amplifies the core gem instead, and
+// only when the gem is actually socketed.
+export const MOON_STAFF_EXECUTE_BONUS = 0.08;
+
+// Effective crit-damage bonus from the summed raw bonus of all
+// three systems (fraction: 0.4625 = +46.25% over the 150% base).
+export function effectiveCritDmgBonus(rawBonus: number): number {
+  const b = Math.max(0, rawBonus);
+  const eff =
+    b <= CRIT_DMG_FULL_BONUS
+      ? b
+      : CRIT_DMG_FULL_BONUS + (b - CRIT_DMG_FULL_BONUS) * CRIT_DMG_EXCESS_RATE;
+  return Math.min(CRIT_DMG_BONUS_CAP, eff);
+}
+
+export function critMultiplier(rawBonus: number): number {
+  return CRIT_BASE_MULT + effectiveCritDmgBonus(rawBonus);
+}
+
+// Effective crit rate from the summed raw rate of all three
+// systems (fraction: 0.44 = 44%).
+export function effectiveCritRate(rawRate: number): number {
+  const r = Math.max(0, rawRate);
+  const eff =
+    r <= CRIT_RATE_FULL ? r : CRIT_RATE_FULL + (r - CRIT_RATE_FULL) * CRIT_RATE_EXCESS_RATE;
+  return Math.min(CRIT_RATE_CAP, eff);
+}
+
 // ---------- 抽奖加成 (lottery bonuses, 2026-12-18) ----------
 // 30 permanent bonuses in five qualities (user-fixed split):
 // 红 5 / 金 7 / 紫 8 / 蓝 6 / 白 4. The five reds are the user's:
@@ -912,12 +1219,12 @@ export interface LotteryBonus {
 export const LOTTERY_BONUSES: LotteryBonus[] = [
   // 红 5（用户定）
   { key: "multiTarget", name: "多目标攻击", quality: "red", icon: "🎯", perLevel: 0, unit: "special", desc: "平A额外锁定更多目标（额外目标造成70%伤害；贯穿/连锁武器同步多打）" },
-  { key: "critDmg", name: "暴击伤害", quality: "red", icon: "💥", perLevel: 8, unit: "%", desc: "暴击时伤害更高（基础暴击150%）" },
+  { key: "critDmg", name: "暴击伤害", quality: "red", icon: "💥", perLevel: 8, unit: "%", desc: "暴击时伤害更高（基础暴击150%；三系统暴伤合计+20%内全额、超出按1/8生效，暴击倍率上限200%）" },
   { key: "cardDmg", name: "卡牌伤害", quality: "red", icon: "🃏", perLevel: 4, unit: "%", desc: "全部22张卡牌造成的伤害提高" },
   { key: "bossDmg", name: "Boss增伤", quality: "red", icon: "🐉", perLevel: 6, unit: "%", desc: "对Boss造成的全部伤害提高" },
   { key: "elementGain", name: "元素获取", quality: "red", icon: "🔮", perLevel: 6, unit: "%", desc: "获得元素颗粒时额外多得（发牌与合成都算）" },
   // 金 7
-  { key: "critRate", name: "暴击率", quality: "gold", icon: "✨", perLevel: 2, unit: "%", desc: "平A与卡牌直接伤害有几率暴击（持续伤害不暴击）" },
+  { key: "critRate", name: "暴击率", quality: "gold", icon: "✨", perLevel: 2, unit: "%", desc: "平A与卡牌直接伤害有几率暴击（持续伤害不暴击；三系统暴击率合计30%内全额、超出减半，上限50%）" },
   { key: "attackSpeed", name: "攻击速度", quality: "gold", icon: "⚡", perLevel: 3, unit: "%", desc: "主角平A出手更快" },
   { key: "aaDmg", name: "平A伤害", quality: "gold", icon: "🪄", perLevel: 5, unit: "%", desc: "主角平A伤害提高" },
   { key: "eliteDmg", name: "精英增伤", quality: "gold", icon: "👑", perLevel: 5, unit: "%", desc: "对精英怪造成的全部伤害提高" },
@@ -935,14 +1242,14 @@ export const LOTTERY_BONUSES: LotteryBonus[] = [
   { key: "towerArmor", name: "高塔减伤", quality: "purple", icon: "🧱", perLevel: 2, unit: "%", desc: "高塔受到的伤害降低" },
   // 蓝 6
   { key: "openingParticles", name: "开局颗粒", quality: "blue", icon: "🌱", perLevel: 1, unit: "flat", desc: "每局开局六种元素各多得颗粒" },
-  { key: "handLimit", name: "手牌上限", quality: "blue", icon: "🖐️", perLevel: 0, unit: "special", desc: "普通卡手牌上限提高（5级+1、10级+2）" },
+  { key: "handLimit", name: "手牌上限", quality: "blue", icon: "🖐️", perLevel: 0, unit: "special", desc: "普通卡手牌上限固定 10 张，满手才合成升星；满手后右下角继续抽，抽到的直接丢弃" },
   { key: "waveHeal", name: "波次回复", quality: "blue", icon: "🌊", perLevel: 0.4, unit: "%", desc: "每守住一波，高塔回复生命" },
   { key: "splashRadius", name: "溅射范围", quality: "blue", icon: "💦", perLevel: 4, unit: "%", desc: "爆裂/月蚀/古龙法杖平A爆炸范围变大" },
   { key: "chainRange", name: "连锁范围", quality: "blue", icon: "🔗", perLevel: 4, unit: "%", desc: "连锁类平A与闪电卡跳跃得更远" },
   { key: "slowPotency", name: "减速效果", quality: "blue", icon: "🐌", perLevel: 3, unit: "%", desc: "所有减速效果更强（迷雾/藤蔓/寒霜等）" },
   // 白 4
-  { key: "flatAa", name: "平A攻击", quality: "white", icon: "⚔️", perLevel: 1, unit: "flat", desc: "主角平A固定伤害提高" },
-  { key: "flatTowerHp", name: "高塔生命", quality: "white", icon: "❤️", perLevel: 30, unit: "flat", desc: "高塔生命上限固定提高" },
+  { key: "flatAa", name: "平A攻击", quality: "white", icon: "⚔️", perLevel: 120, unit: "flat", desc: "主角平A固定伤害提高" },
+  { key: "flatTowerHp", name: "高塔生命", quality: "white", icon: "❤️", perLevel: 1200, unit: "flat", desc: "高塔生命上限固定提高" },
   { key: "eliteCoin", name: "精英金币", quality: "white", icon: "💰", perLevel: 8, unit: "%", desc: "击杀精英怪的金币提高" },
   { key: "bossCoin", name: "Boss金币", quality: "white", icon: "👛", perLevel: 10, unit: "%", desc: "击杀Boss的金币提高" },
 ];
@@ -968,9 +1275,9 @@ export function lotteryLevelOf(levels: number[] | undefined, key: string): numbe
 export function lotteryEffectText(bonus: LotteryBonus, level: number): string {
   if (level <= 0) return "未获得";
   if (bonus.key === "multiTarget") return `平A额外 +${multiTargetExtra(level)} 个目标`;
-  if (bonus.key === "handLimit") return `手牌上限 +${Math.floor(level / 5)}`;
+  if (bonus.key === "handLimit") return "手牌上限 10 张";
   const total = bonus.perLevel * level;
-  const num = Number.isInteger(total) ? `${total}` : total.toFixed(2).replace(/0$/, "");
+  const num = Number.isInteger(total) ? total.toLocaleString("en-US") : total.toFixed(2).replace(/0$/, "");
   if (bonus.key === "towerRegen") return `每秒回复 ${num}% 塔血`;
   if (bonus.key === "waveHeal") return `每波回复 ${num}% 塔血`;
   if (bonus.key === "openingParticles") return `开局每种元素 +${num} 颗粒`;
@@ -979,7 +1286,7 @@ export function lotteryEffectText(bonus: LotteryBonus, level: number): string {
 
 export function lotteryPerLevelText(bonus: LotteryBonus): string {
   if (bonus.key === "multiTarget") return "1/4/7/10级各+1目标";
-  if (bonus.key === "handLimit") return "5级+1、10级+2";
+  if (bonus.key === "handLimit") return "固定 10 张";
   const num = Number.isInteger(bonus.perLevel) ? `${bonus.perLevel}` : `${bonus.perLevel}`;
   return bonus.unit === "%" ? `每级 +${num}%` : `每级 +${num}`;
 }
@@ -1118,8 +1425,8 @@ export function lotteryStats(levels: number[] | undefined): LotteryStats {
     splashRadius: pct("splashRadius"),
     chainRange: pct("chainRange"),
     slowPotency: pct("slowPotency"),
-    flatAa: lv("flatAa"),
-    flatTowerHp: 30 * lv("flatTowerHp"),
+    flatAa: 120 * lv("flatAa"),
+    flatTowerHp: 1200 * lv("flatTowerHp"),
     eliteCoin: pct("eliteCoin"),
     bossCoin: pct("bossCoin"),
   };
@@ -1342,8 +1649,8 @@ export function petSkillNumbers(speciesId: number, realm: number, scale = 1): Pe
     slowDur: pct(3 + 0.5 * r),
     healPct: pct(8 + 3 * r),
     particles: Math.max(1, Math.round((15 + 10 * r) * k)),
-    dmg: Math.round((60 + 40 * r) * k),
-    burnDps: Math.round((25 + 15 * r) * k),
+    dmg: Math.round((2400 + 1600 * r) * k),
+    burnDps: Math.round((1000 + 600 * r) * k),
     revivePct: Math.round((25 + 7 * r) * k),
     vulnPct: Math.round((20 + 8 * r) * k),
     vulnDur: pct(6 + r),
@@ -1370,7 +1677,7 @@ export function petSkillDesc(species: PetSpecies, realm: number, scale = 1): str
     case 4:
       return `六种元素各获得 ${n.particles} 颗粒（10 颗粒合成 1 个元素）`;
     case 5:
-      return `全场怪物受到 ${n.dmg} 点伤害，并点燃 ${n.burnDps}/秒、持续 3 秒`;
+      return `全场怪物受到 ${n.dmg.toLocaleString("en-US")} 点伤害，并点燃 ${n.burnDps.toLocaleString("en-US")}/秒、持续 3 秒`;
     case 6:
       return `预置涅槃：高塔血量归零时浴火复活至 ${n.revivePct}% 生命（每局触发一次后需重新释放）`;
     case 7:
@@ -1474,7 +1781,7 @@ export interface ReactionDef {
 }
 
 // The five reactions and what the engine does with each (numbers
-// in engine.ts triggerReaction; 反应伤害宝石放大全部反应伤害）.
+// in engine.ts triggerReaction; 术法灭小宝石放大全部反应伤害）.
 export const REACTIONS: ReactionDef[] = [
   { key: "vaporize", name: "蒸发", combo: "水 + 火", desc: "额外造成触发一击 150% 的伤害", color: "#ffa94d" },
   { key: "overload", name: "超载", combo: "雷 + 火", desc: "原地爆炸，范围伤害并击退周围怪物", color: "#e599f7" },
@@ -1522,6 +1829,14 @@ export const WEAPON_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
 };
 
 // ---------- 武器核心 · 宝石 (weapon core gems, 2026-12-18) ----------
+// The weapon core IS the original 术法核心 design (user correction,
+// 2026-12-20): late 小怪 carry 术法护体 that conventional damage
+// cannot meaningfully hurt (monsterBuffs), and the core's
+// 「术法灭小」gem (kind 5) is what actually kills them — 平A hits
+// roll a chance to instantly kill a 小怪-tier monster, bypassing
+// the ward. 普通 / 精英 / Boss never eat that rule: elites are
+// tanked + control-chained + poured down by legendary cards, and
+// Bosses carry permanent proportional immunity instead.
 // User-fixed design: the weapon has a CORE with 15 gem sockets —
 // 攻击 5 / 控制 5 / 生存 5. Gems are DRAWN (coins), come in eight
 // qualities 白绿蓝紫橙金红彩虹， and each socket only takes a gem
@@ -1598,16 +1913,22 @@ export interface GemKind {
   // Effect at 白色 quality, in percentage points (shred: resist
   // points). Scaled by GEM_QUALITIES[quality].mult.
   base: number;
+  // 术法灭小 only: 平A instant-kill chance vs 小怪 at 白色 quality,
+  // in percentage points, scaled by the same quality multiplier
+  // (白色 0.5% → 彩虹 15%). Rides on kind 5 alongside its original
+  // reaction-damage bonus so existing saves keep both effects and
+  // the swallow / socket / 战力 accounting is untouched.
+  executeBase?: number;
   desc: string;
 }
 
 export const GEM_KINDS: GemKind[] = [
   // 攻击 5
   { id: 1, key: "cdr", name: "冷却缩减", category: "attack", icon: "⏱️", base: 0.5, desc: "技能卡冷却循环转得更快（顶部 CD 实例与训练营冷却都缩短，上限 40%）" },
-  { id: 2, key: "critRate", name: "暴击率", category: "attack", icon: "✨", base: 0.6, desc: "平A与卡牌直接伤害有几率暴击（与抽奖暴击率叠加）" },
-  { id: 3, key: "critDmg", name: "暴击伤害", category: "attack", icon: "💥", base: 3, desc: "暴击时伤害更高（基础暴击 150%）" },
+  { id: 2, key: "critRate", name: "暴击率", category: "attack", icon: "✨", base: 0.6, desc: "平A与卡牌直接伤害有几率暴击（与抽奖/饰品叠加，合计30%内全额、超出减半，上限50%）" },
+  { id: 3, key: "critDmg", name: "暴击伤害", category: "attack", icon: "💥", base: 3, desc: "暴击时伤害更高（基础暴击150%；三系统暴伤合计+20%内全额、超出按1/8生效，倍率上限200%）" },
   { id: 4, key: "cardDmg", name: "卡牌伤害", category: "attack", icon: "🃏", base: 1.2, desc: "全部 22 张卡牌造成的伤害提高" },
-  { id: 5, key: "reactionDmg", name: "反应伤害", category: "attack", icon: "🌈", base: 4, desc: "五种元素反应（蒸发/超载/冻结/燃烧/扩散）的伤害提高" },
+  { id: 5, key: "reactionDmg", name: "术法灭小", category: "attack", icon: "☠️", base: 4, executeBase: 0.5, desc: "武器核心（术法核心）的核心效果：平 A 命中时有几率直接秒杀小怪（无视后期小怪的术法护体；只秒小怪这一层，普通怪/精英/Boss 都不吃秒杀），同时五种元素反应（蒸发/超载/冻结/燃烧/扩散）的伤害提高" },
   // 控制 5
   { id: 6, key: "ctrlDur", name: "控制时长", category: "control", icon: "⛓️", base: 2, desc: "冻结/缠绕/麻痹等硬控制持续更久（反应冻结也算）" },
   { id: 7, key: "slowPotency", name: "减速强化", category: "control", icon: "🐌", base: 2, desc: "所有减速效果更强（迷雾/藤蔓/寒霜等）" },
@@ -1716,10 +2037,24 @@ export function gemValue(gem: GemInstance): number {
   return kind.base * q.mult;
 }
 
+// 术法灭小 instant-kill chance of one gem as a fraction
+// (0.005 = 0.5% at 白色 … 0.15 = 15% at 彩虹）; 0 for other kinds.
+export function gemExecuteChance(gem: GemInstance): number {
+  const kind = gemKindById(gem.kindId);
+  if (!kind.executeBase) return 0;
+  const q = GEM_QUALITIES[Math.max(0, Math.min(7, Math.floor(gem.quality) || 0))]!;
+  return (kind.executeBase * q.mult) / 100;
+}
+
 export function gemEffectText(gem: GemInstance): string {
   const kind = gemKindById(gem.kindId);
   const v = gemValue(gem);
   const num = Number.isInteger(v) ? `${v}` : v.toFixed(2).replace(/0$/, "");
+  if (kind.executeBase) {
+    const pct = gemExecuteChance(gem) * 100;
+    const pctText = Number.isInteger(pct) ? `${pct}` : pct.toFixed(2).replace(/0$/, "");
+    return `平A秒小怪 ${pctText}% · 反应伤害 +${num}%`;
+  }
   if (kind.key === "shred") return `削控制抵抗 ${num} 点`;
   if (kind.key === "towerRegen") return `每秒回复 ${num}% 塔血`;
   if (kind.key === "waveHeal") return `每波回复 ${num}% 塔血`;
@@ -1797,6 +2132,9 @@ export interface GemStats {
   critDmg: number;
   cardDmg: number;
   reactionDmg: number;
+  // 术法灭小： fraction chance for a landed 平A hit to instantly
+  // kill a 小怪-tier monster (0 without the gem socketed).
+  smallExecuteChance: number;
   ctrlDur: number;
   slowPotency: number;
   shred: number;
@@ -1814,13 +2152,14 @@ export function gemStats(
   sockets: Array<string | null> | undefined,
 ): GemStats {
   const st: GemStats = {
-    cdr: 0, critRate: 0, critDmg: 0, cardDmg: 0, reactionDmg: 0,
+    cdr: 0, critRate: 0, critDmg: 0, cardDmg: 0, reactionDmg: 0, smallExecuteChance: 0,
     ctrlDur: 0, slowPotency: 0, shred: 0, auraDur: 0, knockback: 0,
     lifesteal: 0, towerHpPct: 0, towerArmor: 0, towerRegenPct: 0, waveHealPct: 0,
   };
   for (const { gem } of socketedGems(gems, sockets)) {
     const kind = gemKindById(gem.kindId);
     const v = gemValue(gem) / 100;
+    st.smallExecuteChance += gemExecuteChance(gem);
     switch (kind.key) {
       case "cdr": st.cdr += v; break;
       case "critRate": st.critRate += v; break;
@@ -1842,6 +2181,7 @@ export function gemStats(
   st.cdr = Math.min(0.4, st.cdr);
   st.towerArmor = Math.min(0.6, st.towerArmor);
   st.lifesteal = Math.min(0.08, st.lifesteal);
+  st.smallExecuteChance = Math.min(0.25, st.smallExecuteChance);
   return st;
 }
 
@@ -2221,17 +2561,44 @@ export function formatPowerShort(n: number): string {
   return `${Number.isInteger(wan) ? wan : wan.toFixed(1)}万`;
 }
 
-// Recommended total power for a level: a smooth curve from 150,000
-// at level 1 (a new account starts at 190,000, so level 1 never
-// warns) to 5,500,000 at level 200 — exactly what cards + weapon
-// alone can reach, so the last stretch is clearable today and gets
-// comfortable once 衣服 / 宠物（含阵法） open (抽奖加成 already feeds it). It is a guide,
+// Recommended total power for a level, following the strength
+// curve (monsterStrengthMult): gentle while the player learns and
+// farms (levels 1-30), building pressure through 31-65 and 66-100,
+// and only reaching the full-build cap once the x5 + Boss tier are
+// fully online late. Anchors (log-interpolated between, so growth
+// is smooth with no cliff): 1:150,000 (a new account's 190,000
+// starts ABOVE it — no 战力不足 warning on the first levels),
+// 10:205,000, 30:460,000, 65:1,550,000, 100:3,350,000,
+// 150:7,600,000, 200:11,920,000 (full-build cap; autoplay
+// calibration 2026-12-20: full build clears 200 with almost
+// nothing to spare, hence the recommendation sits at the cap).
+// The late game needs the weapon core's 术法灭小 gem for late
+// 小怪， plus 衣服 / 宠物（含阵法）/ 抽奖加成 to tank elites and
+// pour legendary damage through 88% Boss immunity. It is a guide,
 // never a gate: below it the game warns 战力不足 but still lets
 // you fight.
+const RECOMMENDED_POWER_ANCHORS: Array<[number, number]> = [
+  [1, 150_000],
+  [10, 205_000],
+  [30, 460_000],
+  [65, 1_550_000],
+  [100, 3_350_000],
+  [150, 7_600_000],
+  [200, POWER_MAX_TOTAL],
+];
+
 export function recommendedPower(level: number): number {
-  const t = Math.min(1, Math.max(0, (level - 1) / (TOTAL_LEVELS - 1)));
-  const raw = 150_000 + (5_500_000 - 150_000) * Math.pow(t, 1.3);
-  return Math.round(raw / 5_000) * 5_000;
+  const lv = Math.min(TOTAL_LEVELS, Math.max(1, Math.floor(level) || 1));
+  for (let i = 1; i < RECOMMENDED_POWER_ANCHORS.length; i++) {
+    const [hiLevel, hiPower] = RECOMMENDED_POWER_ANCHORS[i]!;
+    if (lv <= hiLevel) {
+      const [loLevel, loPower] = RECOMMENDED_POWER_ANCHORS[i - 1]!;
+      const f = (lv - loLevel) / (hiLevel - loLevel);
+      const raw = Math.exp(Math.log(loPower) + (Math.log(hiPower) - Math.log(loPower)) * f);
+      return Math.round(raw / 5_000) * 5_000;
+    }
+  }
+  return POWER_MAX_TOTAL;
 }
 
 // 战力里程碑： one-time rewards for crossing total-power thresholds,

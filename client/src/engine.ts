@@ -47,6 +47,10 @@ weaponById,
 lotteryStats,
 gemStats,
 clothingStats,
+critMultiplier,
+effectiveCritRate,
+MOON_STAFF_EXECUTE_BONUS,
+LOOP_STACK_FACTOR,
 REACTION_ELEMENT_META,
 ELEMENT_ORDER,
 petSkillDesc,
@@ -443,7 +447,19 @@ export function isOnGround(y: number): boolean {
 // TOWER_X directly. The ancient dragon's circle is NOT part of
 // the group and stays where it was.
 export const TOWER_X = -64;
-export const SPAWN_X = 985;
+// Monster entry (user, 2026-12-20: 怪物得从屏幕最右侧走进来）:
+// monsters spawn just OUTSIDE the visible right edge
+// (BATTLE_VIEW_X + BATTLE_VIEW_W ≈ 1217) and walk in, instead of
+// the old SPAWN_X = 985, which sat at ~84% of the screen width
+// after the 0.68x camera widening — monsters popped into view
+// mid-road. spawnMonster offsets each type by roughly its own
+// half body width so the whole sprite starts off-screen and
+// enters nose-first with no slice pop and no long invisible
+// walk. SPAWN_X itself is now the rightmost point a monster can
+// occupy (the knockback / tornado-throw cap), set past the
+// widest spawn offset (the Boss) so a knockback can push a
+// monster back out the way it came but never teleport it left.
+export const SPAWN_X = BATTLE_VIEW_X + BATTLE_VIEW_W + 110;
 
 // The tower gatehouse door (draw.ts drawTowerGate): its mouth sits
 // on the tower's right flank, angled toward the battlefield, and
@@ -503,6 +519,13 @@ export interface Monster {
   silenced: boolean;
   inMist: boolean;
   hitFlash: number;
+  // 打击感分档 (2026-12-20): visual-only flinch. hitKick is a px
+  // offset away from the tower applied at draw time (the monster's
+  // real x never moves, so balance / targeting are untouched) and
+  // hitSquashT drives the squash-and-jitter beat. Both decay in
+  // the monster pass.
+  hitKick: number;
+  hitSquashT: number;
   // Late-game buffs rolled at spawn (see monsterBuffs in gameData):
   // +% HP already folded into hp/maxHp; these drive the head icons,
   // control resistance and the 平A damage cut.
@@ -510,6 +533,19 @@ export interface Monster {
   ctrlResist: number;
   ctrlImmune: boolean;
   aaResist: number;
+  // 术法护体 (小怪 only): % of EVERY conventional damage instance
+  // immunized late-game; only the weapon core's 术法灭小 instant-kill
+  // bypasses it. 0 for 普通 / 精英 / Boss.
+  coreWardPct: number;
+  // 精英韧性 (精英 only): % of every conventional damage instance cut
+  // late-game. Elites never eat instant-kill; this is what makes
+  // them a tower-tank + control-chain + legendary-pour problem
+  // instead of dying to accumulated loops on the walk in.
+  eliteWardPct: number;
+  // Boss permanent proportional immunity （免伤一直有）: % of every
+  // conventional damage instance immunized from spawn to death,
+  // 10% on the first Boss, ramping to 88% at level 200 wave 30.
+  bossWardPct: number;
   // Control-resistance shred applied by control cards (percentage
   // points), with its remaining duration.
   resistShred: number;
@@ -562,6 +598,9 @@ export interface Monster {
   banishGateX: number;
   banishFromX: number;
   banishFromY: number;
+  // Whether the cast that banished this monster was a CD-loop
+  // auto re-cast (打击感降一档： no banner, softer impact).
+  banishAuto?: boolean;
   // World-tree roots （世界树根须）: seconds this monster has been
   // wrapped by roots bursting out at its own feet (saturates at
   // 0.45, decays when the hold ends) — draw.ts grows and tightens
@@ -629,10 +668,17 @@ export interface Zone {
   // spreading, the arrow rain's first volley still in flight) and
   // must not damage, stack, slow, bind or expose anything yet.
   armT?: number;
+  // Same-card loop stacking factor for skill zones （月光藤蔓 shred /
+  // 迷雾 slow / 月蚀 vulnerability scale with it; dps already does).
+  factor?: number;
   // 元素反应： standing in this zone (once armed) attaches this
   // element — 藤蔓/毒刺木、迷雾/月蚀水、燃烧地面火. Attachment
   // only; reactions trigger on direct hits.
   element?: ReactionElement;
+  // 打击感分档： the impact beat fired the frame this zone finishes
+  // forming (armT crossing to 0) — never at cast time.
+  feel?: FeelKind;
+  feelColor?: string;
 }
 
 // A single monster's deferred card hit (timing audit #2): queued at
@@ -678,6 +724,11 @@ export interface PendingHit {
   boltMag?: number;
   // 元素反应 element this hit carries on arrival.
   element?: ReactionElement;
+  // 打击感分档： impact beat fired at this hit's arrival frame, at
+  // the monster's live position (first hop / bind frame only —
+  // later hops get flinch + spark, not another full impact).
+  feel?: FeelKind;
+  feelColor?: string;
 }
 
 // A deferred AREA blast (timing audit #2): queued at cast time,
@@ -709,6 +760,8 @@ export interface PendingBlast {
   spawnZone?: { kind: string; r: number; dur: number; dps: number; star?: number };
   // 元素反应 element this blast carries on landing.
   element?: ReactionElement;
+  // 打击感分档： impact beat fired on the landing frame.
+  feel?: FeelKind;
 }
 
 // 恶魔齿轮 (skill card 2, redesigned from 寒霜陷阱 with a whole new
@@ -780,7 +833,9 @@ export interface Demon {
 // queued breath may start. `born` drives the one-off fly-in.
 export interface AncientDragon {
   born: number;
-  breathQueue: number[];
+  // manual = queued by a hand cast (vs a CD loop); breaths always
+  // play the dragonBreath impact tier, never the full banner.
+  breathQueue: Array<{ mul: number; manual: boolean }>;
   breathStart: number;
   nextBreathAt: number;
   breaths: number;
@@ -847,6 +902,9 @@ export interface Tornado {
   dmg: number;
   hitUids: Set<number>;
   spin: number;
+  // 打击感： the 4★ impact beat fires once per funnel, on its
+  // first monster contact.
+  feelDone?: boolean;
 }
 
 export interface FloatText {
@@ -855,6 +913,8 @@ export interface FloatText {
   text: string;
   color: string;
   t: number;
+  // 打击感： crit / execute numbers render bigger with an outline.
+  scale?: number;
 }
 
 export interface HandCard {
@@ -942,7 +1002,7 @@ export interface BattleState {
   // the full-screen damage lands the moment the blade plants in the
   // ground (0.71 s later, synced with the effect's landing frame),
   // so each entry carries its cast's damage multiplier.
-  judgmentQueue: Array<{ t: number; mul: number }>;
+  judgmentQueue: Array<{ t: number; mul: number; auto?: boolean }>;
   // 陨星坠落： pending impacts, one entry per meteor. The cast
   // only calls the rocks down; each entry's damage beat, lava
   // zone, explosion sound and shake land on that rock's own
@@ -950,13 +1010,24 @@ export interface BattleState {
   // (audit fix, 2026-12-13). Entries from one cast share the
   // `struck` set so the full-screen hit lands on every monster
   // exactly once across the five staggered landings.
-  meteorQueue: Array<{ t: number; x: number; mul: number; rangeMul: number; struck: Set<number> }>;
+  meteorQueue: Array<{ t: number; x: number; mul: number; pct?: number; rangeMul: number; struck: Set<number>; auto?: boolean }>;
   // 终焉之箭： pending per-monster strikes. The cast only looses the
   // arrow; each monster is damaged (and its doomburst spawned) at
   // the moment the arrow's head reaches its x — nearer monsters are
   // struck first, far ones later, none before the arrow arrives
   // (audit fix, 2026-12-13).
-  doomQueue: Array<{ t: number; uid: number; dmg: number; pct?: number; eliteMul?: number; rk: number }>;
+  doomQueue: Array<{
+    t: number;
+    uid: number;
+    dmg: number;
+    pct?: number;
+    eliteMul?: number;
+    rk: number;
+    auto?: boolean;
+    // Shared per cast: the legendary impact beat fires on the
+    // first monster the arrow actually strikes.
+    feel?: { done: boolean };
+  }>;
   // Timing audit #2 deferred work (see PendingHit / PendingBlast /
   // ZONE_FORM_T above): per-monster card hits and area blasts that
   // land when their visuals arrive, plus the two full-screen
@@ -968,9 +1039,19 @@ export interface BattleState {
   // belongs to a visual moment after the cast — e.g. each pierce
   // arrow's release frame, staggered per arrow — never to the cast
   // frame itself.
-  soundQueue: Array<{ t: number; snd: string; shake?: number }>;
-  timeStopQueue: Array<{ t: number; dur: number; shred: number }>;
-  worldRootQueue: Array<{ t: number; dur: number; shred: number }>;
+  soundQueue: Array<{
+    t: number;
+    snd: string;
+    shake?: number;
+    // 打击感： a full impact beat riding this deferred moment
+    // （古龙吐息点火帧）.
+    feel?: FeelKind;
+    feelX?: number;
+    feelY?: number;
+    feelColor?: string;
+  }>;
+  timeStopQueue: Array<{ t: number; dur: number; shred: number; auto?: boolean }>;
+  worldRootQueue: Array<{ t: number; dur: number; shred: number; auto?: boolean }>;
   // Element economy: whole elements available to spend on casts,
   // and the particle progress (0-9) toward the next one, per element.
   elements: Record<ElementKey, number>;
@@ -1034,12 +1115,42 @@ export interface BattleState {
   // when worldRootQueue fires worldRoot at the end of the warmup.
   worldRootWarmup: number;
   // screen-shake magnitude (world px), set by heavy card impacts and
-  // decayed in stepBattle; drawScene offsets the whole frame by it
+  // decayed in stepBattle; drawScene offsets the whole frame by it.
+  // The shake lives INSIDE the canvas only — the DOM HUD / card bar
+  // and the drag coordinate mapping never move with it.
   shake: number;
+  // ---- 打击感分档 (2026-12-20) ----
+  // Hitstop: real seconds the whole simulation freezes on an
+  // impact frame (consumed in stepBattle before dt is scaled).
+  // Everything freezes together — monsters, CD loops, wave timer,
+  // effects — so no timer gains or loses against another; the
+  // battle simply holds its breath for 16-90 ms.
+  hitstopT: number;
+  lastHitstopAt: number;
+  // Slow motion: real seconds left, and the uniform dt scale while
+  // active. Uniform = every clock (CD / waves / time limit /
+  // monsters / effects) slows by the same factor, so relative
+  // timing and balance are unchanged; only the player's reaction
+  // window widens for a beat on a legendary impact.
+  slowmoT: number;
+  slowmoScale: number;
+  // Legendary manual-cast banner （卡面特写 + 名牌 + 光柱）, drawn by
+  // draw.ts. Auto CD re-casts never raise it. It is a plate, not a
+  // fullscreen dim/flash — 终焉之箭 keeps its no-dim rule.
+  legendBanner: { id: number; name: string; color: string; t: number; dur: number } | null;
+  // Per-category impact-sound / ring throttles (battle-elapsed
+  // stamps) so multi-target hits never stack into 音爆 or a ring
+  // per monster.
+  feelSoundAt: Record<string, number>;
+  feelRingAt: Record<string, number>;
+  aaSparkAt: number;
   coinsEarned: number;
   kills: number;
   // Bosses killed this battle — settlement pays 宠物币 per Boss.
   bossKills: number;
+  // 小怪 killed by the weapon core's 术法灭小 instant-kill this
+  // battle (balance telemetry; not shown in the HUD).
+  smallExecuteKills: number;
   phase: BattlePhase;
   paused: boolean;
   speed: number;
@@ -1066,6 +1177,10 @@ export interface SkillLoop {
   // length it restarts with after each successful re-cast.
   t: number;
   dur: number;
+  // Same-card stacking strength of this instance: 1 for the first
+  // loop of the card, LOOP_STACK_FACTOR^n for later ones. Every
+  // automatic re-cast of this instance fires at this strength.
+  factor: number;
   // 恶魔齿轮 only: the persistent demon head this instance owns. The
   // head hangs at the cast spot for the whole battle (that hanging
   // IS the visible CD); each automatic re-cast spits gears from this
@@ -1124,9 +1239,16 @@ export function createBattle(
     levelId,
     levelIndex: levelId - 1,
     mods,
-    // Card damage grows gently with level so late-game / nightmare stays playable.
-    powerScale: 1 + Math.log2(levelId) * 0.5,
-    aaScale: 1 + Math.log2(levelId) * 0.22,
+    // Card damage grows gently with level so late-game / nightmare
+    // stays playable (2026-12-20 balance: log coefficient 0.5 ->
+    // 0.42, x4.21 at level 200). The 平A scale keeps its old early
+    // curve and adds a late term (+6.5t^2, x9.18 at 200) so the
+    // auto-attack stays real sustained damage late instead of
+    // falling ~600x behind a max card; see the balance note above
+    // TOWER_BASE_HP in gameData.
+    powerScale: 1 + Math.log2(levelId) * 0.42,
+    aaScale:
+      1 + Math.log2(levelId) * 0.22 + 6.5 * Math.pow(Math.min(1, Math.max(0, (levelId - 1) / 199)), 2),
     waves,
     wave: 1,
     totalWaves: waves.length,
@@ -1188,9 +1310,18 @@ export function createBattle(
     worldRoot: 0,
     worldRootWarmup: 0,
     shake: 0,
+    hitstopT: 0,
+    lastHitstopAt: -99,
+    slowmoT: 0,
+    slowmoScale: 1,
+    legendBanner: null,
+    feelSoundAt: {},
+    feelRingAt: {},
+    aaSparkAt: -99,
     coinsEarned: 0,
     kills: 0,
     bossKills: 0,
+    smallExecuteKills: 0,
     phase: "fighting",
     paused: false,
     speed: 1,
@@ -1202,7 +1333,8 @@ export function createBattle(
     timeLimit: levelTimeLimit(levelId),
     timedOut: false,
   };
-  // The opening hand obeys the same auto-merge rule as drawn cards.
+  // Opening hand is only 3 cards: no early merge before the hand is
+  // full (mergeHand itself enforces the full-hand gate).
   mergeHand(state);
   return state;
 }
@@ -1225,7 +1357,7 @@ export function createTraining(
   gems?: GemStats,
   clothing?: ClothingStats,
 ): BattleState {
-  const s = createBattle(1, [], deck, weaponId, 999999, { hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }, ranks, lotteryLevels, formation, gems, clothing);
+  const s = createBattle(1, [], deck, weaponId, 9999999, { hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }, ranks, lotteryLevels, formation, gems, clothing);
   s.training = true;
   s.totalWaves = 0;
   // Training camp: pet charges start full so the formation skills
@@ -1276,6 +1408,9 @@ export function resetTrainingDummies(s: BattleState) {
     m.reactionCd = 0;
     m.petVulnPct = 0;
     m.petVulnT = 0;
+    m.hitKick = 0;
+    m.hitSquashT = 0;
+    m.hitFlash = 0;
     m.banishedT = 0;
     m.banishPullT = 0;
     m.banishChainT = 0;
@@ -1335,6 +1470,11 @@ export function clearTrainingEffects(s: BattleState) {
   }
   s.projectiles = s.projectiles.filter((p) => p.hostile);
   s.floats = [];
+  s.legendBanner = null;
+  s.hitstopT = 0;
+  s.slowmoT = 0;
+  s.slowmoScale = 1;
+  s.shake = 0;
   s.timeStop = 0;
   s.worldRoot = 0;
   s.worldRootWarmup = 0;
@@ -1345,8 +1485,8 @@ function say(s: BattleState, text: string) {
   s.messageT = 3;
 }
 
-function addFloat(s: BattleState, x: number, y: number, text: string, color: string) {
-  s.floats.push({ x, y, text, color, t: 0.9 });
+function addFloat(s: BattleState, x: number, y: number, text: string, color: string, scale?: number) {
+  s.floats.push({ x, y, text, color, t: scale && scale > 1 ? 1.05 : 0.9, scale });
   if (s.floats.length > 40) s.floats.splice(0, s.floats.length - 40);
 }
 
@@ -1375,6 +1515,21 @@ function petSkillBlockReason(s: BattleState, pet: PetInstance): string | null {
   return null;
 }
 
+// The share of a conventional damage instance that actually lands
+// after the tier rules (2026-12-20 three-layer endgame): Bosses
+// immunize their bossWardPct share of every hit, late 小怪 immunize
+// their 术法护体 share, late 精英 cut their 精英韧性 share, 普通 take
+// it all. Training dummies are exempt so the camp shows true
+// numbers. The ONLY bypass is the weapon core's 术法灭小
+// instant-kill in damageMonster, and it only ever applies to 小怪.
+function conventionalDamageFactor(m: Monster): number {
+  if (m.dummy) return 1;
+  if (m.tier === "Boss") return 1 - m.bossWardPct / 100;
+  if (m.tier === "小怪") return 1 - m.coreWardPct / 100;
+  if (m.tier === "精英") return 1 - m.eliteWardPct / 100;
+  return 1;
+}
+
 function castOnePetSkill(s: BattleState, entry: FormationPet): string {
   const { pet, scale } = entry;
   const species = petSpeciesById(pet.speciesId);
@@ -1387,7 +1542,10 @@ function castOnePetSkill(s: BattleState, entry: FormationPet): string {
       const targets = [...alive].sort((a, b) => b.maxHp - a.maxHp).slice(0, n.targets);
       let drained = 0;
       for (const m of targets) {
-        const bite = Math.min(m.hp, (m.maxHp * n.drainPct) / 100);
+        // The drain is conventional damage: Boss immunity and the
+        // 小怪 术法护体 cut what actually comes out (and therefore
+        // what the tower shield gains) exactly like any other hit.
+        const bite = Math.min(m.hp, ((m.maxHp * n.drainPct) / 100) * conventionalDamageFactor(m));
         if (bite <= 0) continue;
         m.hp -= bite;
         drained += bite;
@@ -1501,30 +1659,151 @@ export function castPetSkill(s: BattleState): boolean {
 
 function addEffect(s: BattleState, kind: string, x: number, y: number, x2 = 0, y2 = 0, dur = 0.4, color = "#fff", mag?: number, targetUid?: number, delay?: number) {
   s.effects.push({ kind, x, y, x2, y2, t: dur, dur, color, mag, targetUid, delay });
-  // heavy impacts kick the whole frame (decayed in stepBattle).
-  // NOTE (timing audit, 2026-12-13): meteor / judgment / doomarrow
-  // are deliberately ABSENT here — their effects are created at
-  // cast time but their impacts land later (meteor fall, sword
-  // planting, arrow arrival), so their shakes are applied by the
-  // queue passes in stepBattle at the true impact frame. Shaking
-  // at cast time was the "没插地先闪震" bug.
-  const SHAKE: Record<string, number> = {
-    explosion: 7.5,
-    // fireball / arcfire absent on purpose: their shakes ride
-    // blastQueue to the landing frame (PendingBlast.shake)
-    stormwind: 8.5,
-    // dragonfire absent on purpose: its roar + shake ride
-    // soundQueue to the ignition frame, not the cast frame
-    holychain: 3.5,
-    timecircle: 4.5,
-    portal: 4,
-    hellgate: 6.5,
-    // pierce absent on purpose: its three arrows release one by
-    // one after their draw, so each release's small shake rides
-    // soundQueue to that arrow's launch frame
-  };
-  const kick = SHAKE[kind];
-  if (kick) s.shake = Math.max(s.shake, kick);
+  // No shake here (打击感分档， 2026-12-20): effects are created at
+  // cast time, but shake / hitstop / impact sound belong to the
+  // LANDING or CONTACT frame. Every card's impact beat goes
+  // through impact() below, fired by the queue passes in
+  // stepBattle when the visual actually arrives. The old
+  // cast-time SHAKE map (holychain / timecircle / hellgate shook
+  // the frame the card was released, before anything landed) is
+  // gone for exactly that reason.
+}
+
+// ---------- 打击感分档 (impact-feel tiers, 2026-12-20) ----------
+// Four tiers, feedback only — no damage, control time, CD,
+// element, difficulty or save value changes anywhere in here:
+//   平A            flash + flinch + spark + tick sound, micro
+//                  hitstop; crit clearly stronger. Multi-target
+//                  hits share one throttled sound / hitstop, and
+//                  平A never shakes the screen (crit: a nudge).
+//   普通卡 1-4★    landing/contact impact: small shake, short
+//                  hitstop, ground shockwave ring, tier sound —
+//                  strictly increasing with star, 4★ still below
+//                  高级卡.
+//   高级卡         cast charge ring at the staff orb (manual
+//                  only), landing/bind impact: mid shake,
+//                  shockwave, hitstop, tier sound. Control cards
+//                  get the same confirmation beat as damage cards.
+//   传说卡         manual cast: card-face banner + charge +
+//                  legendary cast sound; impact: big shake,
+//                  fullscreen-width shockwave, long hitstop and a
+//                  brief uniform slow-motion. CD-loop auto
+//                  re-casts drop one tier (legendaryReplay: no
+//                  banner, smaller shake/hitstop, shorter and
+//                  shallower slow-mo) so stacked loops never
+//                  spam the full演出. 古龙吐息 breaths use the
+//                  dragonBreath tier every time — legendary-grade
+//                  contact feedback, never a banner per breath.
+// 终焉之箭 keeps its hard rule: no fullscreen dim, white flash or
+// vignette is added for it anywhere — its weight comes from the
+// charge, the banner plate, first-contact slow-mo, shockwave and
+// sound. 迷雾领域's existing dimming is untouched.
+export type FeelKind =
+  | "aa"
+  | "aaCrit"
+  | "normal1"
+  | "normal2"
+  | "normal3"
+  | "normal4"
+  | "advancedSoft"
+  | "advanced"
+  | "legendaryReplay"
+  | "legendary"
+  | "dragonBreath";
+
+export interface FeelSpec {
+  shake: number; // world px, canvas-internal only
+  hitstop: number; // real seconds frozen (at 1x speed)
+  ring: number; // shockwave radius px (0 = none)
+  ringDur: number;
+  sound: string; // fx name routed in Battle.tsx playFx
+  slowmoT?: number; // real seconds (at 1x)
+  slowmoScale?: number;
+}
+
+export const FEEL_SPECS: Record<FeelKind, FeelSpec> = {
+  aa: { shake: 0, hitstop: 0.016, ring: 0, ringDur: 0, sound: "aaHit" },
+  aaCrit: { shake: 1.4, hitstop: 0.034, ring: 52, ringDur: 0.3, sound: "aaCrit" },
+  normal1: { shake: 2, hitstop: 0.016, ring: 74, ringDur: 0.34, sound: "normalImpact1" },
+  normal2: { shake: 2.9, hitstop: 0.023, ring: 92, ringDur: 0.36, sound: "normalImpact2" },
+  normal3: { shake: 3.9, hitstop: 0.031, ring: 114, ringDur: 0.4, sound: "normalImpact3" },
+  normal4: { shake: 5.1, hitstop: 0.042, ring: 156, ringDur: 0.46, sound: "normalImpact4" },
+  advancedSoft: { shake: 4.6, hitstop: 0.036, ring: 176, ringDur: 0.46, sound: "advancedImpact" },
+  advanced: { shake: 7, hitstop: 0.055, ring: 216, ringDur: 0.52, sound: "advancedImpact" },
+  legendaryReplay: {
+    shake: 8.6, hitstop: 0.05, ring: 320, ringDur: 0.58, sound: "legendaryImpact",
+    slowmoT: 0.16, slowmoScale: 0.55,
+  },
+  legendary: {
+    shake: 12, hitstop: 0.09, ring: 480, ringDur: 0.7, sound: "legendaryImpact",
+    slowmoT: 0.42, slowmoScale: 0.32,
+  },
+  dragonBreath: { shake: 8, hitstop: 0.045, ring: 270, ringDur: 0.55, sound: "dragonBreath" },
+};
+
+export function normalFeelKind(star: number): FeelKind {
+  return star >= 4 ? "normal4" : star === 3 ? "normal3" : star === 2 ? "normal2" : "normal1";
+}
+
+export function legendaryFeelKind(auto: boolean | undefined): FeelKind {
+  return auto ? "legendaryReplay" : "legendary";
+}
+
+// Theme colour per skill card for the banner plate / charge ring /
+// shockwave tint (matches the card faces' own palettes).
+export const SKILL_FEEL_COLOR: Record<number, string> = {
+  1: "#a7f3d0", 2: "#7dd3fc", 3: "#fbbf24", 4: "#c4b5fd",
+  5: "#fb923c", 6: "#a78bfa", 7: "#c4b5fd", 8: "#93c5fd",
+  9: "#7dd3fc", 10: "#86efac", 11: "#c084fc", 12: "#f87171",
+  13: "#fb923c", 14: "#fde68a", 15: "#fbbf24", 16: "#bfdbfe",
+};
+
+const FEEL_SOUND_GAP: Record<string, number> = {
+  aaHit: 0.07, aaCrit: 0.09,
+  normalImpact1: 0.06, normalImpact2: 0.06, normalImpact3: 0.06, normalImpact4: 0.07,
+  advancedImpact: 0.09, legendaryImpact: 0.16, dragonBreath: 0.2,
+};
+
+// One impact beat at (x, y): shake + hitstop + shockwave ring +
+// tier sound (+ slow-mo for legendary tiers), all throttled so a
+// multi-target frame produces ONE beat, not one per monster. A
+// strictly bigger beat may always override the hitstop throttle.
+export function impact(s: BattleState, kind: FeelKind, x: number, y: number, color: string) {
+  const spec = FEEL_SPECS[kind];
+  if (spec.shake > 0) s.shake = Math.max(s.shake, spec.shake);
+  if (spec.hitstop > 0) {
+    const want = spec.hitstop / Math.max(0.5, s.speed);
+    if (s.elapsed - s.lastHitstopAt > 0.1 || want > s.hitstopT + 0.015) {
+      s.hitstopT = Math.max(s.hitstopT, want);
+      s.lastHitstopAt = s.elapsed;
+    }
+  }
+  if (spec.ring > 0 && s.elapsed - (s.feelRingAt[kind] ?? -99) > 0.055) {
+    s.feelRingAt[kind] = s.elapsed;
+    // x2 carries the shockwave radius; cartoon.ts draws the ring.
+    addEffect(s, "impactring", x, y, spec.ring, 0, spec.ringDur, color);
+  }
+  const gap = FEEL_SOUND_GAP[spec.sound] ?? 0.08;
+  if (s.elapsed - (s.feelSoundAt[spec.sound] ?? -99) > gap) {
+    s.feelSoundAt[spec.sound] = s.elapsed;
+    s.fx.push(spec.sound);
+  }
+  if (spec.slowmoT && spec.slowmoScale) {
+    const want = spec.slowmoT / Math.max(0.5, s.speed);
+    const active = s.slowmoT > 0;
+    s.slowmoT = Math.max(s.slowmoT, want);
+    s.slowmoScale = active ? Math.min(s.slowmoScale, spec.slowmoScale) : spec.slowmoScale;
+  }
+}
+
+// Visual flinch: flash + draw-time knock offset + squash. The
+// monster's real position never changes. Bigger tiers flinch
+// less; dummies flinch in place so training shows the same beat.
+export function flinch(m: Monster, amp: number) {
+  const tierScale = m.tier === "Boss" ? 0.16 : m.tier === "精英" ? 0.42 : m.tier === "普通" ? 0.78 : 1;
+  m.hitKick = Math.min(14, Math.max(m.hitKick, amp * tierScale));
+  m.hitSquashT = 0.16;
+  m.hitFlash = Math.max(m.hitFlash, 0.13);
 }
 
 // Element particles: every 10 particles of an element convert into 1
@@ -1564,10 +1843,12 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
   // Late-game buffs (smooth level+wave curve): +% HP folded in here,
   // control resistance / immunity and the 平A cut ride along as fields.
   const buffs = dummy
-    ? { hpPct: 0, ctrlResist: 0, ctrlImmune: false, aaResist: 0 }
+    ? { hpPct: 0, ctrlResist: 0, ctrlImmune: false, aaResist: 0, coreWardPct: 0, eliteWardPct: 0, bossWardPct: 0, damageMul: 1, speedMul: 1 }
     : monsterBuffs(lv, monsterWave, t.tier);
   const buffMul = 1 + buffs.hpPct / 100;
-  const hp = dummy ? 100000 : Math.round(t.hp * hpScale * buffMul);
+  // Training dummies carry late-Boss-scale HP so full-build cards
+  // can be watched without instantly refilling the dummy.
+  const hp = dummy ? 3200000 : Math.round(t.hp * hpScale * buffMul);
   const jitter = Math.random() * (t.kind === "近战" ? 26 : 60);
   const m: Monster = {
     uid: nextUid(),
@@ -1575,7 +1856,12 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
     name: t.name,
     tier: t.tier,
     kind: t.kind,
-    x: atX ?? SPAWN_X,
+    // Default entry: just past the visible right edge, offset by
+    // ~half the drawn body width (draw.ts dispW ≈ r * 2.55) plus
+    // a small margin, so every type walks in from the screen's
+    // rightmost edge. Explicit atX (training dummies, Boss
+    // summons beside the Boss) is unchanged.
+    x: atX ?? BATTLE_VIEW_X + BATTLE_VIEW_W + t.r * 1.4 + 12,
     y: t.fly ? ROAD_Y - 100 : ROAD_Y - 28,
     hp,
     maxHp: hp,
@@ -1585,6 +1871,9 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
     ctrlResist: buffs.ctrlResist,
     ctrlImmune: buffs.ctrlImmune,
     aaResist: buffs.aaResist,
+    coreWardPct: buffs.coreWardPct,
+    eliteWardPct: buffs.eliteWardPct,
+    bossWardPct: buffs.bossWardPct,
     resistShred: 0,
     resistShredT: 0,
     poisonStacks: 0,
@@ -1617,8 +1906,25 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
     dummy,
     wave: monsterWave,
     ctrlAcc: 0,
-    speed: t.speed,
-    dmg: Math.round(t.dmg * (1 + Math.log2(lv) * 0.18) * s.mods.dmgMul),
+    speed: t.speed * buffs.speedMul,
+    // Monster damage: log growth x difficulty (mods.dmgMul folds
+    // in the strength curve split, x1 early -> x√5 late), plus a
+    // late boost (x1.9 at
+    // level 200) — the level-200 Boss lands ~36,440 raw (~20,400
+    // through a full build's 44% armor, ~8 hits on a 159,740-HP
+    // tower). Elites get a further late multiplier
+    // (buffs.damageMul, x1.20 at 200/30) and the Boss its ramped
+    // extra tier (x1.00 early -> x1.25 late): neither eats
+    // instant-kill, so while
+    // the control chain and legendary loops pour them down the
+    // tower must visibly pay for every second they spend in range.
+    dmg: Math.round(
+      t.dmg *
+        (1 + Math.log2(lv) * 0.18) *
+        s.mods.dmgMul *
+        buffs.damageMul *
+        (1 + 0.9 * Math.pow(Math.min(1, Math.max(0, (lv - 1) / 199)), 2)),
+    ),
     range: t.range,
     // Monster "range" values were tuned as absolute stop positions
     // against the old tower anchor (x=200); re-anchor them on the
@@ -1641,6 +1947,8 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
     silenced: false,
     inMist: false,
     hitFlash: 0,
+    hitKick: 0,
+    hitSquashT: 0,
     walkPhase: Math.random() * 6,
     attackT: 0,
     attackDur: 0.35,
@@ -1799,7 +2107,7 @@ export function applyElementHit(
     for (const other of monstersIn(s, m.x, m.y, 175)) {
       if (other === m) continue;
       attachAura(s, other, spread, false);
-      damageMonster(s, other, Math.max(10, dealtDmg * 0.6 * rd), "#5eead4", { reaction: true });
+      damageMonster(s, other, Math.max(400, dealtDmg * 0.6 * rd), "#5eead4", { reaction: true });
     }
     return;
   }
@@ -1819,7 +2127,7 @@ export function applyElementHit(
   m.aura = null;
   m.auraT = 0;
   m.reactionCd = 1;
-  const base = Math.max(12, dealtDmg);
+  const base = Math.max(480, dealtDmg);
   if (pair === "vaporize") {
     addFloat(s, m.x, m.y - m.r - 34, "💨 蒸发！", "#ffa94d");
     addEffect(s, "burst", m.x, m.y, 0, 0, 0.4, "#ffa94d");
@@ -1860,47 +2168,131 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
   const L = s.lottery;
   const G = s.gems;
   const C = s.clothing;
-  let rest =
-    source === "aa"
-      ? (rawDmg + L.flatAa) * (1 + L.aaDmg) * s.aaScale * (1 - m.aaResist / 100)
-      : rawDmg * (1 + L.cardDmg + G.cardDmg + C.cardDmg) * s.powerScale * (1 + (s.wave - 1) * 0.035) * (m.vulnT > 0 ? 1 + m.vulnPct : 1);
-  if (opts?.pctMaxHp) rest += m.maxHp * opts.pctMaxHp * (source === "aa" ? 1 : s.powerScale * 0.6);
-  if (opts?.eliteMul && (m.tier === "精英" || m.tier === "Boss")) rest *= opts.eliteMul;
-  // Lottery tier bonuses: 精英增伤 / Boss增伤 stack on every source.
-  if (m.tier === "精英") rest *= 1 + L.eliteDmg;
-  if (m.tier === "Boss") rest *= 1 + L.bossDmg;
-  if (opts?.dot) rest *= 1 + L.dotDmg;
-  if (opts?.ctrl) rest *= 1 + L.controlDmg;
-  // 麒麟易伤 amplifies every source, ticks included.
-  if (m.petVulnT > 0) rest *= 1 + m.petVulnPct;
-  // 暴击率 / 暴击伤害 (lottery + gems + 饰品/王冠）: direct hits
-  // only, base crit 150%. Reaction damage never crits.
+  // 术法灭小 (weapon core = 术法核心）: a landed 平A hit — primary,
+  // splash, chain, pierce, multi-target alike — rolls the socketed
+  // gem's chance to instantly kill a 小怪-tier monster, bypassing
+  // its late-game 术法护体. This is the ONLY instant-kill in the
+  // game and it never applies to 普通 / 精英 / Boss: elites are
+  // tanked + control-chained + poured down by legendary cards,
+  // Bosses carry permanent proportional immunity. 月蚀法杖 only
+  // amplifies the gem (+8 points) and does nothing without it, so
+  // a no-core build cannot bypass the core requirement. An execute
+  // deals no conventional damage: no crit, no element reaction,
+  // no lifesteal off the removed HP — the pet-charge credit below
+  // still counts the landed hit.
+  const executeChance =
+    source === "aa" && m.tier === "小怪" && rawDmg > 0 && G.smallExecuteChance > 0
+      ? Math.min(0.35, G.smallExecuteChance + (s.weapon.mode === "eclipse" ? MOON_STAFF_EXECUTE_BONUS : 0))
+      : 0;
+  const executed = executeChance > 0 && Math.random() < executeChance;
   let crit = false;
-  const critRate = L.critRate + G.critRate + C.critRate;
-  if (!opts?.dot && !opts?.ctrl && !opts?.reaction && critRate > 0 && rest > 0 && Math.random() < critRate) {
-    crit = true;
-    rest *= 1.5 + L.critDmg + G.critDmg + C.critDmg;
-  }
-  if (m.shield > 0) {
-    const shieldMul = (opts?.shieldMul ?? 1) * (1 + L.shieldBreak);
-    const absorbed = Math.min(m.shield, rest * shieldMul);
-    m.shield -= absorbed;
-    rest -= absorbed / shieldMul;
-    addFloat(s, m.x, m.y - m.r - 16, `盾-${Math.round(absorbed)}`, "#93c5fd");
+  let rest = 0;
+  if (executed) {
+    rest = m.hp;
+    m.shield = 0;
+  } else {
+    rest =
+      source === "aa"
+        ? (rawDmg + L.flatAa) * (1 + L.aaDmg) * s.aaScale * (1 - m.aaResist / 100)
+        : rawDmg * (1 + L.cardDmg + G.cardDmg + C.cardDmg) * s.powerScale * (1 + (s.wave - 1) * 0.015) * (m.vulnT > 0 ? 1 + m.vulnPct : 1);
+    // %-of-max-HP damage already scales with monster HP growth, so
+    // it takes the card-damage bonuses but NOT powerScale again
+    // (the old powerScale x0.6 double-counted late HP inflation).
+    if (opts?.pctMaxHp)
+      rest += m.maxHp * opts.pctMaxHp * (source === "aa" ? 1 : 1 + L.cardDmg + G.cardDmg + C.cardDmg);
+    if (opts?.eliteMul && (m.tier === "精英" || m.tier === "Boss")) rest *= opts.eliteMul;
+    // Lottery tier bonuses: 精英增伤 / Boss增伤 stack on every source.
+    if (m.tier === "精英") rest *= 1 + L.eliteDmg;
+    if (m.tier === "Boss") rest *= 1 + L.bossDmg;
+    if (opts?.dot) rest *= 1 + L.dotDmg;
+    if (opts?.ctrl) rest *= 1 + L.controlDmg;
+    // Sustained ticks take the full card-damage stack above, which
+    // made late poison / burn / control-drain out-DPS the legendary
+    // direct hits they are meant to support (full-build 5-stack
+    // poison was ~860k/s into an elite). Halve every DoT / control
+    // tick after bonuses so direct legendary rounds stay the main
+    // elite/Boss kill path and ticks are pressure, not the melt.
+    if (opts?.dot || opts?.ctrl) rest *= 0.5;
+    // 麒麟易伤 amplifies every source, ticks included.
+    if (m.petVulnT > 0) rest *= 1 + m.petVulnPct;
+    // 暴击率 / 暴击伤害 (lottery + gems + 饰品/王冠）: direct hits
+    // only, base crit 150%. The three systems' summed rate/bonus
+    // diminish past a threshold (gameData 暴击上限： rate 30% full
+    // then half, cap 50%; damage bonus +20% full then 1/8, crit
+    // multiplier cap 200%) so a full build crits at 44% / 196%
+    // instead of 58% / 380%. Reaction damage never crits.
+    const critRate = effectiveCritRate(L.critRate + G.critRate + C.critRate);
+    if (!opts?.dot && !opts?.ctrl && !opts?.reaction && critRate > 0 && rest > 0 && Math.random() < critRate) {
+      crit = true;
+      rest *= critMultiplier(L.critDmg + G.critDmg + C.critDmg);
+    }
+    // Tier immunity, applied AFTER every bonus / crit / vulnerability
+    // so no stacking combination dilutes it: Bosses immunize their
+    // bossWardPct share of every conventional hit from spawn to
+    // death （免伤一直有 — not a single-hit cap), late 小怪 immunize
+    // their 术法护体 share, late 精英 their 精英韧性 share.
+    rest *= conventionalDamageFactor(m);
+    if (m.shield > 0) {
+      const shieldMul = (opts?.shieldMul ?? 1) * (1 + L.shieldBreak);
+      const absorbed = Math.min(m.shield, rest * shieldMul);
+      m.shield -= absorbed;
+      rest -= absorbed / shieldMul;
+      addFloat(s, m.x, m.y - m.r - 16, `盾-${Math.round(absorbed)}`, "#93c5fd");
+    }
   }
   if (rest > 0) {
     m.hp -= rest;
-    addFloat(s, m.x, m.y - m.r - 4, crit ? `暴击 -${Math.round(rest)}` : `-${Math.round(rest)}`, crit ? "#fb923c" : color);
-    // 吸血 (gem): a share of damage dealt patches the tower.
-    if (G.lifesteal > 0 && s.towerHp > 0 && s.towerHp < s.towerMax) {
+    // Direct hits on an immunizing tier name the cut, so the player
+    // can see the Boss's permanent 免伤 / the 小怪's 护体 working
+    // instead of wondering where the damage went. Ticks stay quiet.
+    const immunityTag =
+      !executed && !opts?.dot && !opts?.ctrl && !opts?.reaction && !m.dummy
+        ? m.tier === "Boss"
+          ? `（免伤${m.bossWardPct}%）`
+          : m.tier === "小怪" && m.coreWardPct >= 20
+            ? `（护体${m.coreWardPct}%）`
+            : m.tier === "精英" && m.eliteWardPct >= 20
+              ? `（韧性${m.eliteWardPct}%）`
+              : ""
+        : "";
+    addFloat(
+      s,
+      m.x,
+      m.y - m.r - 4,
+      executed
+        ? "☠️ 术法灭小！"
+        : `${crit ? "暴击 " : ""}-${Math.round(rest).toLocaleString("en-US")}${immunityTag}`,
+      executed ? "#f0abfc" : crit ? "#fb923c" : color,
+      executed ? 1.35 : crit ? 1.5 : undefined,
+    );
+    // 吸血 (gem): a share of conventional damage dealt patches the
+    // tower. Executes do not lifesteal off the removed HP.
+    if (!executed && G.lifesteal > 0 && s.towerHp > 0 && s.towerHp < s.towerMax) {
       s.towerHp = Math.min(s.towerMax, s.towerHp + rest * G.lifesteal);
     }
   }
-  m.hitFlash = 0.12;
+  m.hitFlash = crit || executed ? 0.2 : 0.12;
+  // 打击感分档： direct hits flinch the monster (flash + visual
+  // knock offset + squash); DoT / control-drain ticks do not, so
+  // a burning monster does not jitter every tick. 平A additionally
+  // throws a small hit spark and its throttled tick sound /
+  // micro-hitstop beat — one beat per frame however many targets
+  // the weapon splashed, chained or pierced. Crits and 术法灭小
+  // hit visibly and audibly harder.
+  if (!opts?.dot && !opts?.ctrl && (rawDmg > 0 || executed)) {
+    flinch(m, executed ? 9 : crit ? 7.5 : source === "aa" ? 3.6 : 5);
+    if (source === "aa") {
+      if (crit || executed || s.elapsed - s.aaSparkAt > 0.045) {
+        s.aaSparkAt = s.elapsed;
+        addEffect(s, "hitspark", m.x - m.r * 0.35, m.y - 12, 0, 0, 0.22, crit || executed ? "#fdba74" : "#bfe3ff", crit || executed ? 2 : 1);
+      }
+      impact(s, crit || executed ? "aaCrit" : "aa", m.x, m.y, crit || executed ? "#fdba74" : "#bfe3ff");
+    }
+  }
   // 元素反应： a direct elemental hit attaches / reacts (dummies
   // included, so reactions can be watched in the training camp;
   // a monster this hit just killed does not react).
-  if (opts?.element && !opts.dot && !opts.ctrl && !opts.reaction && (m.hp > 0 || m.dummy)) {
+  if (!executed && opts?.element && !opts.dot && !opts.ctrl && !opts.reaction && (m.hp > 0 || m.dummy)) {
     applyElementHit(s, m, opts.element, Math.max(0, rest));
   }
   // Pet skill charging: every landed auto-attack hit banks
@@ -1927,6 +2319,7 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
     m.dead = true;
     noteMonsterGone(s, m);
     s.kills++;
+    if (executed) s.smallExecuteKills++;
     if (m.tier === "Boss") s.bossKills++;
     // 金币获取 / 精英金币 / Boss金币 (lottery) stack on kill coins.
     s.coinsEarned += Math.round(
@@ -1969,6 +2362,10 @@ export function applyControl(s: BattleState, m: Monster, kind: "freeze" | "root"
     return 0;
   }
   m[kind] = Math.max(m[kind], eff);
+  // 打击感： a landed hard control confirms itself on the body —
+  // flash + flinch — so control cards read as hits, not as
+  // nothing happening. (Resisted / immune already float text.)
+  flinch(m, 4.2);
   return eff;
 }
 
@@ -2044,7 +2441,14 @@ function elfPos(): { x: number; y: number } {
 }
 
 function fireWeapon(s: BattleState) {
-  const alive = s.monsters.filter((m) => !m.dead && m.banishedT <= 0);
+  // Only monsters that have actually walked in from the right
+  // edge (centre past the visible boundary) are auto-attack
+  // targets: the 平A has no range limit, so without this gate
+  // the elf would snipe each wave off-screen during its entry
+  // walk and waves would clear before a monster was ever seen
+  // (2026-12-20, with the spawn moved outside the right edge).
+  const enteredX = BATTLE_VIEW_X + BATTLE_VIEW_W;
+  const alive = s.monsters.filter((m) => !m.dead && m.banishedT <= 0 && m.x <= enteredX);
   if (!alive.length) return;
   const target = alive.reduce((a, b) => (a.x < b.x ? a : b));
   const w = s.weapon;
@@ -2122,10 +2526,9 @@ function applyWeaponHit(s: BattleState, p: Projectile) {
       for (const other of monstersIn(s, m.x, m.y, 70 * (1 + s.lottery.splashRadius))) {
         if (other !== m) damageMonster(s, other, p.dmg * 0.6, "#fde68a", { source: "aa" });
       }
-      if (w.mode === "eclipse" && m.tier === "小怪" && !m.dead && Math.random() < 0.25) {
-        damageMonster(s, m, 99999, "#e9d5ff", { source: "aa" });
-        say(s, "月蚀法杖秒杀了小怪");
-      }
+      // 月蚀法杖 has no instant-kill of its own any more: it only
+      // amplifies the weapon core's 术法灭小 gem inside
+      // damageMonster, and only when that gem is socketed.
       s.fx.push("explosion");
       break;
     }
@@ -2144,7 +2547,7 @@ function applyWeaponHit(s: BattleState, p: Projectile) {
     }
     case "dragon": {
       damageMonster(s, m, p.dmg, "#e0a05c", { source: "aa", element: "fire" });
-      m.burnDps = Math.max(m.burnDps, 12);
+      m.burnDps = Math.max(m.burnDps, 480);
       m.burnTime = Math.max(m.burnTime, 2.5);
       for (const other of monstersIn(s, m.x, m.y, 70 * (1 + s.lottery.splashRadius))) {
         if (other !== m) damageMonster(s, other, p.dmg * 0.5, "#fde68a", { source: "aa", element: "fire" });
@@ -2238,7 +2641,7 @@ export function tapBattle(s: BattleState, x: number, y: number) {
 // card can be live on the field at once.
 // There is deliberately NO generic cast ring / impact ring any more:
 // each case below produces exactly the visual its card face shows.
-function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = false, demonUid?: number): boolean {
+function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = false, demonUid?: number, loopFactor?: number): boolean {
   const card = skillById(id);
   // Element cost: charged on every manual cast, deducted only after
   // the cast actually succeeds (a failed target check costs nothing).
@@ -2265,10 +2668,19 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
   const groundY = areaCard ? GROUND_Y : Math.max(240, Math.min(ROAD_Y, y));
   // Permanent rank scaling: damage / control time / zone radius / cooldown.
   const rk = s.skillRanks[id - 1] ?? 1;
-  const M = skillRankMults(rk);
+  const rankM = skillRankMults(rk);
+  // Same-card loop stacking diminishing returns: a manual cast is
+  // weakened by every loop of this card already running; an
+  // automatic re-cast keeps the strength its instance was created
+  // with. Damage and control time scale here; %-of-max-HP and
+  // shred scale at their call sites below.
+  const factor = auto ? (loopFactor ?? 1) : Math.pow(LOOP_STACK_FACTOR, s.loops.filter((l) => l.id === id).length);
+  const M = { ...rankM, dmg: rankM.dmg * factor, ctrl: rankM.ctrl * factor };
   // 恶魔齿轮： set when this cast materialises a NEW demon head; the
   // CD instance created below then owns that head for the battle.
   let spawnedDemonUid: number | undefined;
+  // 古龙 first summon (banner) vs later manual casts (no banner).
+  let spawnedDragon = false;
   switch (id) {
     case 1: // 月光藤蔓 — vines burst out of the ground at the drop point
       // The vine zone now also drains HP and shreds control resistance
@@ -2276,7 +2688,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       // Only the blue-white vine cage (user 2026-12-14): no green
       // vineburst overlay on this card — that green layer belongs to
       // the normal 藤蔓束缚 alone.
-      s.zones.push({ kind: "vinecage", x, y: groundY, r: 95 * M.range, t: 5 * M.ctrl, dur: 5 * M.ctrl, dps: (SKILL_NUMBERS[1]?.zoneDps ?? 12) * M.dmg, tickAcc: 0, armT: ZONE_FORM_T["vinecage"], element: "wood" });
+      s.zones.push({ kind: "vinecage", x, y: groundY, r: 95 * M.range, t: 5 * M.ctrl, dur: 5 * M.ctrl, dps: (SKILL_NUMBERS[1]?.zoneDps ?? 480) * M.dmg, tickAcc: 0, armT: ZONE_FORM_T["vinecage"], factor, element: "wood", feel: "advancedSoft", feelColor: SKILL_FEEL_COLOR[1] });
       break;
     case 2: {
       // 恶魔齿轮 (skill 2 redesigned from 寒霜陷阱， new mechanic): the
@@ -2325,8 +2737,8 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
           t: 0,
           stayDur,
           freezeDur,
-          dmg: (SKILL_NUMBERS[2]?.dmg ?? 55) * M.dmg,
-          shred: SKILL_NUMBERS[2]?.shred ?? 10,
+          dmg: (SKILL_NUMBERS[2]?.dmg ?? 2200) * M.dmg,
+          shred: (SKILL_NUMBERS[2]?.shred ?? 10) * factor,
           contactR,
           spin: Math.random() * Math.PI * 2,
           hitAt: new Map(),
@@ -2355,8 +2767,10 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
         ctrlDur: 3 * M.ctrl,
         ctrlKind2: "stun",
         ctrlDur2: 3 * M.ctrl,
-        shred: SKILL_NUMBERS[3]?.shred ?? 25,
+        shred: (SKILL_NUMBERS[3]?.shred ?? 25) * factor,
         shredDur: 8,
+        feel: "advanced",
+        feelColor: SKILL_FEEL_COLOR[3],
       });
       // 圣光锁链 (user 2026-12-15): several chains extend out of
       // the GROUND and lock the monster unit. The formation forms
@@ -2373,7 +2787,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       break;
     }
     case 4: // 迷雾领域 — the violet-grey vortex fog itself is the visual
-      s.zones.push({ kind: "mist", x, y: groundY, r: 105 * M.range, t: 6 * M.ctrl, dur: 6 * M.ctrl, dps: 0, tickAcc: 0, armT: ZONE_FORM_T["mist"], element: "water" });
+      s.zones.push({ kind: "mist", x, y: groundY, r: 105 * M.range, t: 6 * M.ctrl, dur: 6 * M.ctrl, dps: 0, tickAcc: 0, armT: ZONE_FORM_T["mist"], factor, element: "water", feel: "advancedSoft", feelColor: SKILL_FEEL_COLOR[4] });
       break;
     case 5: { // 爆裂火球 A — ONE merged effect on one clock: the
       // fire array forms above her head, the ball condenses in it,
@@ -2389,14 +2803,14 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
         x,
         y: groundY,
         r: 95 * M.range,
-        dmg: (SKILL_NUMBERS[5]?.dmg ?? 120) * M.dmg,
+        dmg: (SKILL_NUMBERS[5]?.dmg ?? 4800) * M.dmg,
         color: "#e0a05c",
         shieldMul: SKILL_NUMBERS[5]?.shieldMul,
-        burnDps: (SKILL_NUMBERS[5]?.zoneDps ?? 25) * M.dmg,
+        burnDps: (SKILL_NUMBERS[5]?.zoneDps ?? 1000) * M.dmg,
         burnTime: 3,
         element: "fire",
         sound: "explosion",
-        shake: 6.5,
+        feel: "advanced",
       });
       break;
     }
@@ -2426,7 +2840,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
         s.hitQueue.push({
           t: CHAIN_HOP_T * (i + 1),
           uid: m.uid,
-          dmg: (SKILL_NUMBERS[6]?.dmg ?? 90) * M.dmg,
+          dmg: (SKILL_NUMBERS[6]?.dmg ?? 3600) * M.dmg,
           color: "#fef08a",
           eliteMul: SKILL_NUMBERS[6]?.eliteMul,
           // A 连锁麻痹： every hop also paralyses briefly.
@@ -2436,6 +2850,8 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
           chainId,
           hop: i,
           boltDur: 0.8,
+          feel: i === 0 ? "advanced" : undefined,
+          feelColor: SKILL_FEEL_COLOR[6],
         });
       });
       s.fx.push("thunder");
@@ -2444,7 +2860,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
     case 7: // 奥术箭雨 A — multi-hit arrow rain with % max-HP damage.
       // No armT: damage is per-arrow on each landing frame (see the
       // arrowrain branch in stepBattle), tickAcc counts landed arrows.
-      s.zones.push({ kind: "arrowrain", x, y: groundY, r: 100 * M.range, t: ARROWRAIN_DUR, dur: ARROWRAIN_DUR, dps: (SKILL_NUMBERS[7]?.zoneDps ?? 30) * M.dmg, tickAcc: 0, pct: (SKILL_NUMBERS[7]?.pct ?? 0.01) * M.dmg });
+      s.zones.push({ kind: "arrowrain", x, y: groundY, r: 100 * M.range, t: ARROWRAIN_DUR, dur: ARROWRAIN_DUR, dps: (SKILL_NUMBERS[7]?.zoneDps ?? 1200) * M.dmg, tickAcc: 0, pct: (SKILL_NUMBERS[7]?.pct ?? 0.01) * M.dmg });
       break;
     case 8: { // 精灵贯穿箭 C — THREE crystal arrows, drawn and loosed one by one
       const row = s.monsters
@@ -2478,11 +2894,13 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
           s.hitQueue.push({
             t: pierceDelayForX(m.x, elfPos().x, a),
             uid: m.uid,
-            dmg: (SKILL_NUMBERS[8]?.dmg ?? 65) * M.dmg * Math.pow(0.9, i),
+            dmg: (SKILL_NUMBERS[8]?.dmg ?? 2600) * M.dmg * Math.pow(0.9, i),
             color: "#bbf7d0",
             shieldMul: SKILL_NUMBERS[8]?.shieldMul,
             burstKind: "moonburst",
             burstMag: rk,
+            feel: a === 0 && i === 0 ? "advancedSoft" : undefined,
+            feelColor: SKILL_FEEL_COLOR[8],
           });
         }
       });
@@ -2493,7 +2911,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       // the clock was still gathering / slamming into place for
       // its first ~0.67 s. The stop (and its shred) now starts
       // when the slam completes (TIMESTOP_FORM_T, timeStopQueue).
-      s.timeStopQueue.push({ t: TIMESTOP_FORM_T, dur: 3 * M.ctrl, shred: SKILL_NUMBERS[9]?.shred ?? 20 });
+      s.timeStopQueue.push({ t: TIMESTOP_FORM_T, dur: 3 * M.ctrl, shred: (SKILL_NUMBERS[9]?.shred ?? 20) * factor, auto });
       addEffect(s, "timecircle", W / 2, 185, rk, 0, 2.1, "#7dd3fc");
       s.fx.push("freeze");
       break;
@@ -2502,12 +2920,12 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       // but the roots at each monster's feet need WORLDROOT_GROW_T
       // to grow in (rootBindT saturating) — worldRoot (and its
       // shred) now starts through worldRootQueue at that frame.
-      s.worldRootQueue.push({ t: WORLDROOT_GROW_T, dur: 2.5 * M.ctrl, shred: SKILL_NUMBERS[10]?.shred ?? 20 });
+      s.worldRootQueue.push({ t: WORLDROOT_GROW_T, dur: 2.5 * M.ctrl, shred: (SKILL_NUMBERS[10]?.shred ?? 20) * factor, auto });
       s.worldRootWarmup = WORLDROOT_GROW_T;
       break;
     case 11: // 月蚀领域 C — black moon disc + rune circle; monsters inside
       // take amplified CARD damage (applied in the zone-influence pass).
-      s.zones.push({ kind: "eclipse", x, y: groundY, r: 140 * M.range, t: 6 * M.ctrl, dur: 6 * M.ctrl, dps: 0, tickAcc: 0, armT: ZONE_FORM_T["eclipse"], element: "water" });
+      s.zones.push({ kind: "eclipse", x, y: groundY, r: 140 * M.range, t: 6 * M.ctrl, dur: 6 * M.ctrl, dps: 0, tickAcc: 0, armT: ZONE_FORM_T["eclipse"], factor, element: "water", feel: legendaryFeelKind(auto), feelColor: SKILL_FEEL_COLOR[11] });
       break;
     case 12: { // 放逐之门 — a HELL GATE tears open beside the locked
       // target, chains lash out of its mouth, wrap the monster and
@@ -2537,8 +2955,9 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       target.banishGateX = gateX;
       target.banishFromX = target.x;
       target.banishFromY = target.y;
-      target.banishDmg = (SKILL_NUMBERS[12]?.dmg ?? 120) * M.dmg;
-      target.banishPct = SKILL_NUMBERS[12]?.pct ?? 0.15;
+      target.banishAuto = auto;
+      target.banishDmg = (SKILL_NUMBERS[12]?.dmg ?? 4800) * M.dmg;
+      target.banishPct = (SKILL_NUMBERS[12]?.pct ?? 0.15) * factor;
       target.freeze = 0;
       target.root = 0;
       target.stun = 0;
@@ -2565,8 +2984,10 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
           t: METEOR_FALLS[i]?.landT ?? METEOR_LAST_LAND_T,
           x: ix,
           mul: M.dmg,
+          pct: (SKILL_NUMBERS[13]?.pct ?? 0) * factor,
           rangeMul: M.range,
           struck,
+          auto,
         });
       });
       break;
@@ -2576,7 +2997,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       // fires at the planting moment (see judgmentQueue in
       // stepBattle), not at cast time
       addEffect(s, "judgment", W / 2, ROAD_Y, rk, 0, 1.85, "#fde68a");
-      s.judgmentQueue.push({ t: 0.71, mul: M.dmg });
+      s.judgmentQueue.push({ t: 0.71, mul: M.dmg, auto });
       s.fx.push("heal");
       break;
     case 15: { // 古龙吐息 (redesigned 2026-12-15) — ONE resident
@@ -2590,6 +3011,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       // one at a time, so two loops maturing together still read
       // as the one dragon breathing twice in turn.
       if (!s.dragon) {
+        spawnedDragon = true;
         s.dragon = {
           born: s.elapsed,
           breathQueue: [],
@@ -2605,7 +3027,7 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
         addFloat(s, DRAGON_CIRCLE_X, DRAGON_CIRCLE_Y + 66, `冷却循环 +1 · 共 ${loops} 道`, "#fbbf24");
         say(s, `还是同一条古龙：它现在背着 ${loops} 道冷却循环，逐道吐息`);
       }
-      s.dragon.breathQueue.push(M.dmg);
+      s.dragon.breathQueue.push({ mul: M.dmg, manual: !auto });
       break;
     }
     case 16: { // 终焉之箭 B — one arrow pierces the WHOLE road: every
@@ -2621,14 +3043,17 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
         .filter((m) => !m.dead && m.banishedT <= 0 && Math.abs(m.y - groundY) < 85)
         .sort((a, b) => a.x - b.x);
       addEffect(s, "doomarrow", elfPos().x, elfPos().y, W, groundY, DOOM_DUR, "#bfdbfe");
+      const doomFeel = { done: false };
       row.forEach((m, i) => {
         s.doomQueue.push({
           t: doomDelayForX(m.x, elfPos().x),
           uid: m.uid,
-          dmg: (SKILL_NUMBERS[16]?.dmg ?? 260) * M.dmg * Math.pow(0.92, i),
-          pct: SKILL_NUMBERS[16]?.pct,
+          dmg: (SKILL_NUMBERS[16]?.dmg ?? 10400) * M.dmg * Math.pow(0.92, i),
+          pct: (SKILL_NUMBERS[16]?.pct ?? 0) * factor,
           eliteMul: SKILL_NUMBERS[16]?.eliteMul,
           rk,
+          auto,
+          feel: doomFeel,
         });
       });
       s.fx.push("thunder");
@@ -2638,6 +3063,25 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       return false;
   }
   s.elfAttackT = 0; // she swings her staff for card casts too
+  // 打击感分档 — 起势： a manual cast charges at the staff orb
+  // (converging ring, tier cast sound); a manual legendary cast
+  // additionally raises the card-face banner. This is the wind-up
+  // only: damage, shake, hitstop and slow-mo still wait for the
+  // landing / contact frame via impact(). CD-loop auto re-casts
+  // get neither charge nor banner （降一档）, and repeat manual
+  // 古龙 casts skip the banner too — only the first summon earns
+  // it; every breath still lands at the dragonBreath tier.
+  if (!auto) {
+    const orb = elfPos();
+    const legendary = card.tier === "传说";
+    addEffect(s, "chargering", orb.x, orb.y, 0, 0, legendary ? 0.55 : 0.38, SKILL_FEEL_COLOR[id] ?? "#fff", legendary ? 2 : 1);
+    if (legendary && (id !== 15 || spawnedDragon)) {
+      s.legendBanner = { id, name: card.name, color: SKILL_FEEL_COLOR[id] ?? "#fbbf24", t: 1.2, dur: 1.2 };
+      s.fx.push("legendaryCast");
+    } else if (!legendary) {
+      s.fx.push("advancedCast");
+    }
+  }
   if (paysCost) {
     for (const key of Object.keys(cost) as ElementKey[]) {
       s.elements[key] -= cost[key] ?? 0;
@@ -2655,7 +3099,8 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
   const cdSet = Math.round(card.cd * M.cd * (1 - s.gems.cdr) * 10) / 10;
   if (s.training) s.cooldowns[id] = cdSet;
   if (!auto) {
-    s.loops.push({ uid: nextUid(), id, x, y: groundY, t: cdSet, dur: cdSet, demonUid: spawnedDemonUid });
+    s.loops.push({ uid: nextUid(), id, x, y: groundY, t: cdSet, dur: cdSet, factor, demonUid: spawnedDemonUid });
+    if (factor < 1) addFloat(s, x, groundY - 90, `循环强度 ${Math.round(factor * 100)}%`, "#c4b5fd");
   }
   s.castingSkill = null;
   return true;
@@ -2685,7 +3130,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
       const r = NORMAL_FIRE_R[star - 1] ?? 64;
       // Per-ball damage: 1-3★ scale with star; the 4★ volley deals
       // 2x base per ball across three balls.
-      const dmg = (NORMAL_NUMBERS[1]?.dmg ?? 55) * (star === 4 ? 2 : star) * RM;
+      const dmg = (NORMAL_NUMBERS[1]?.dmg ?? 2200) * (star === 4 ? 2 : star) * RM;
       for (let i = 0; i < balls; i++) {
         const delay = i * 0.38;
         const tx = x + (balls === 3 ? (i - 1) * 44 : 0);
@@ -2700,7 +3145,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
           shieldMul: NORMAL_NUMBERS[1]?.shieldMul,
           element: "fire",
           sound: "explosion",
-          shake: star === 4 ? 5 : 3.5,
+          feel: normalFeelKind(star),
           // 3★+ 落地燃烧： the burst leaves a burning patch on the
           // road where it landed.
           spawnZone:
@@ -2709,7 +3154,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
                   kind: "firepatch",
                   r: r * 0.88,
                   dur: 3,
-                  dps: (NORMAL_NUMBERS[1]?.zoneDps ?? 12) * star * RM,
+                  dps: (NORMAL_NUMBERS[1]?.zoneDps ?? 480) * star * RM,
                   star,
                 }
               : undefined,
@@ -2719,7 +3164,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
       break;
     }
     case 2: { // 冰锥术 — 1 一根 / 2 两根 / 3 三根范围加大 / 4 全屏冻结
-      const dmg = (NORMAL_NUMBERS[2]?.dmg ?? 40) * star * RM;
+      const dmg = (NORMAL_NUMBERS[2]?.dmg ?? 1600) * star * RM;
       const freezeDur = (0.9 + star * 0.3) * RM;
       if (star === 4) {
         // 全屏冻结： cones rain across the whole road in sequence
@@ -2740,7 +3185,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
           freezeDur,
           element: "ice",
           sound: "freeze",
-          shake: 4,
+          feel: normalFeelKind(star),
         });
         say(s, "冰锥术 4 星：全屏冻结！");
         break;
@@ -2765,6 +3210,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
           element: "ice",
           sound: "freeze",
           group: coneGroup,
+          feel: normalFeelKind(star),
         });
       }
       break;
@@ -2792,6 +3238,8 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
         poisonDps: star >= 3 ? thornPoisonDps(star, rk) : undefined,
         stackInterval: 0.5,
         element: "wood",
+        feel: normalFeelKind(star),
+        feelColor: "#a3e635",
       });
       s.fx.push("hit");
       if (star === 4) say(s, "藤蔓毒刺 4 星：地面长满毒刺！");
@@ -2800,7 +3248,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
     case 4: { // 闪电箭 — 1 连锁3 / 2 连锁5 / 3 连锁麻痹 / 4 全屏雷暴麻痹
       const first = nearestMonster(s, x, y, 130);
       if (!first) return say(s, "点一只怪物释放闪电箭");
-      const dmg = (NORMAL_NUMBERS[4]?.dmg ?? 40) * star * RM;
+      const dmg = (NORMAL_NUMBERS[4]?.dmg ?? 1600) * star * RM;
       if (star === 4) {
         // 全屏雷暴： the arrow calls the storm down and lightning
         // strikes every monster on the field in sequence, each
@@ -2824,9 +3272,10 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
             element: "thunder",
             burstKind: "moonburst",
             burstMag: 0,
+            feel: i === 0 ? normalFeelKind(star) : undefined,
+            feelColor: "#a78bfa",
           });
         });
-        s.shake = Math.max(s.shake, 5);
         say(s, "闪电箭 4 星：全屏雷暴！");
         s.fx.push("thunder");
         break;
@@ -2857,6 +3306,8 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
           hop: i,
           boltDur: 0.72,
           boltMag: star,
+          feel: i === 0 ? normalFeelKind(star) : undefined,
+          feelColor: "#a78bfa",
         });
       });
       s.fx.push("thunder");
@@ -2872,19 +3323,21 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
         r,
         t: dur,
         dur,
-        dps: (NORMAL_NUMBERS[5]?.zoneDps ?? 9) * star * RM,
+        dps: (NORMAL_NUMBERS[5]?.zoneDps ?? 360) * star * RM,
         tickAcc: 0,
         armT: ZONE_FORM_T["poison"],
         star,
         // 2★ stacks fastest; 3★ lingers instead; 4★ starts full.
         stackInterval: star === 2 ? 0.28 : star === 3 ? 0.35 : 0.5,
         burstStacks: star === 4 ? 5 : undefined,
+        feel: normalFeelKind(star),
+        feelColor: "#bef264",
       });
       if (star === 4) say(s, "毒雾 4 星：全屏毒雾，全体满层中毒！");
       break;
     }
     case 6: { // 疾风波 — 1 微击退 / 2 击退更远 / 3 强击退 / 4 三阵龙卷
-      const dmg = (NORMAL_NUMBERS[6]?.dmg ?? 20) * star * RM;
+      const dmg = (NORMAL_NUMBERS[6]?.dmg ?? 800) * star * RM;
       if (star === 4) {
         // 三阵龙卷依次向右吹： three funnels touch down in sequence
         // at the tower side and travel the whole road rightward;
@@ -2894,7 +3347,7 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
           s.tornadoes.push({
             x: -90,
             delay: i * 0.85,
-            dmg: (NORMAL_NUMBERS[6]?.dmg ?? 20) * 2 * RM,
+            dmg: (NORMAL_NUMBERS[6]?.dmg ?? 800) * 2 * RM,
             hitUids: new Set(),
             spin: i * 2.1,
           });
@@ -2906,7 +3359,9 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
       const r = NORMAL_WIND_R[star - 1] ?? 90;
       const pushDist = (star === 1 ? 45 : star === 2 ? 115 : 215) * RM;
       addEffect(s, "windwave", x, groundY, star, 0, 1.3, "#5eead4");
-      for (const m of monstersIn(s, x, groundY, r)) {
+      // Sorted front-first: the wind front travels left to right,
+      // so the impact beat rides the first monster it reaches.
+      monstersIn(s, x, groundY, r).sort((a, b) => a.x - b.x).forEach((m, i) => {
         s.hitQueue.push({
           t: windDelayForX(m.x, x, star),
           uid: m.uid,
@@ -2914,8 +3369,10 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
           color: "#ccfbf1",
           element: "wind",
           knockback: m.ctrlImmune ? 0 : pushDist * (1 - effCtrlResist(m)),
+          feel: i === 0 ? normalFeelKind(star) : undefined,
+          feelColor: "#5eead4",
         });
-      }
+      });
       s.fx.push("shoot");
       break;
     }
@@ -2938,6 +3395,8 @@ function castNormalAt(s: BattleState, item: HandCard, x: number, y: number) {
 // ---------- normal card merging ----------
 
 export function canMergeHand(s: BattleState): boolean {
+  // 未满不提前合成：merging only triggers once the hand is full.
+  if (s.hand.length < NORMAL_HAND_LIMIT) return false;
   const counts = new Map<string, number>();
   for (const h of s.hand) {
     if (h.star >= NORMAL_STAR_MAX) continue;
@@ -2949,6 +3408,14 @@ export function canMergeHand(s: BattleState): boolean {
 }
 
 export function mergeHand(s: BattleState): boolean {
+  // 未满不提前合成 (2026-12-20): triples sit in the hand untouched
+  // until a draw fills it to the 10-card cap; only then does the
+  // whole hand fuse (chain merges inside this one call included,
+  // even though the first fusion drops the count back below 10).
+  if (s.hand.length < NORMAL_HAND_LIMIT) {
+    sortHand(s);
+    return false;
+  }
   let merged = false;
   for (;;) {
     const groups = new Map<string, HandCard[]>();
@@ -3011,7 +3478,7 @@ export function sortHand(s: BattleState) {
 // frame the raking flame axis reaches its bearing
 // (dragonDelayForMonster) — burn included, never on the cast
 // frame while the dragon is still swooping in.
-function startDragonBreath(s: BattleState, mul: number) {
+function startDragonBreath(s: BattleState, mul: number, _manual = false) {
   const dragon = s.dragon;
   if (!dragon) return;
   dragon.breathStart = s.elapsed;
@@ -3025,15 +3492,27 @@ function startDragonBreath(s: BattleState, mul: number) {
     s.hitQueue.push({
       t: delay,
       uid: m.uid,
-      dmg: (SKILL_NUMBERS[15]?.dmg ?? 80) * mul,
+      dmg: (SKILL_NUMBERS[15]?.dmg ?? 3200) * mul,
       color: "#e0a05c",
       eliteMul: SKILL_NUMBERS[15]?.eliteMul,
-      burnDps: (SKILL_NUMBERS[15]?.zoneDps ?? 40) * mul,
+      burnDps: (SKILL_NUMBERS[15]?.zoneDps ?? 1600) * mul,
       burnTime: 3,
       element: "fire",
+      // Contact spark as the flame front reaches each monster.
+      burstKind: "hitspark",
+      burstMag: 2,
     });
   }
-  s.soundQueue.push({ t: DRAGON_IGNITE_T, snd: "explosion", shake: 5 });
+  // 点火帧 impact: legendary-grade beat on EVERY breath (manual
+  // or CD loop), but never a banner / slow-mo per breath.
+  s.soundQueue.push({
+    t: DRAGON_IGNITE_T,
+    snd: "explosion",
+    feel: "dragonBreath",
+    feelX: DRAGON_MAW_X + 190,
+    feelY: ROAD_Y - 30,
+    feelColor: SKILL_FEEL_COLOR[15],
+  });
 }
 
 export function stepBattle(s: BattleState, rawDt: number) {
@@ -3042,7 +3521,28 @@ export function stepBattle(s: BattleState, rawDt: number) {
     tickVisuals(s, rawDt);
     return;
   }
-  const dt = Math.min(rawDt, 0.05) * s.speed;
+  // 打击感 hitstop: freeze the WHOLE simulation for a few real
+  // milliseconds on an impact frame. Every clock (monsters, CD
+  // loops, wave countdown, level time limit, effects) holds
+  // together, so nothing gains or loses against anything else.
+  // The shake keeps rendering during the freeze — that is the
+  // point of the beat.
+  if (s.hitstopT > 0) {
+    s.hitstopT = Math.max(0, s.hitstopT - rawDt);
+    return;
+  }
+  let dt = Math.min(rawDt, 0.05) * s.speed;
+  // 打击感 slow motion (legendary impacts): uniform dt scale —
+  // all clocks slow by the same factor, relative timing and
+  // balance unchanged. Consumed in real seconds.
+  if (s.slowmoT > 0) {
+    s.slowmoT = Math.max(0, s.slowmoT - rawDt);
+    dt *= s.slowmoScale;
+    if (s.slowmoT <= 0) s.slowmoScale = 1;
+  }
+  // Shake decays in real time (not slowed dt) so a legendary
+  // shake does not linger through the whole slow-mo.
+  s.shake = Math.max(0, s.shake - rawDt * 16);
   s.elapsed += dt;
   s.elfAttackT += dt;
   s.petCastT = Math.max(0, s.petCastT - dt);
@@ -3143,7 +3643,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
   for (const loop of s.loops) {
     loop.t -= dt;
     if (loop.t <= 0) {
-      loop.t = castSkillAt(s, loop.id, loop.x, loop.y, true, loop.demonUid) ? loop.dur : 1.5;
+      loop.t = castSkillAt(s, loop.id, loop.x, loop.y, true, loop.demonUid, loop.factor) ? loop.dur : 1.5;
     }
   }
 
@@ -3152,8 +3652,8 @@ export function stepBattle(s: BattleState, rawDt: number) {
   // the single dragon. Runs after the loop pass so a loop that
   // matured this tick breathes this tick.
   if (s.dragon && s.dragon.breathQueue.length && s.elapsed >= s.dragon.nextBreathAt) {
-    const mul = s.dragon.breathQueue.shift();
-    if (mul !== undefined) startDragonBreath(s, mul);
+    const breath = s.dragon.breathQueue.shift();
+    if (breath) startDragonBreath(s, breath.mul, breath.manual);
   }
 
   // 圣光审判 impacts: when a falling sword's timer runs out — the
@@ -3166,13 +3666,13 @@ export function stepBattle(s: BattleState, rawDt: number) {
     for (const j of fired) {
       for (const m of s.monsters) {
         if (!m.dead)
-          damageMonster(s, m, (m.dark ? (SKILL_NUMBERS[14]?.darkDmg ?? 200) : (SKILL_NUMBERS[14]?.dmg ?? 110)) * j.mul, "#fef9c3", {
+          damageMonster(s, m, (m.dark ? (SKILL_NUMBERS[14]?.darkDmg ?? 6400) : (SKILL_NUMBERS[14]?.dmg ?? 4400)) * j.mul, "#fef9c3", {
             eliteMul: SKILL_NUMBERS[14]?.eliteMul,
           });
       }
-      // the shake belongs to THIS frame — the planting — not to
+      // the impact belongs to THIS frame — the planting — not to
       // the cast 0.71 s earlier (timing audit, 2026-12-13)
-      s.shake = Math.max(s.shake, 10);
+      impact(s, legendaryFeelKind(j.auto), W / 2, ROAD_Y, SKILL_FEEL_COLOR[14] ?? "#fde68a");
       s.fx.push("explosion");
     }
   }
@@ -3194,6 +3694,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
     const fired = s.meteorQueue.filter((q) => q.t <= 0).sort((a, b) => a.t - b.t);
     s.meteorQueue = s.meteorQueue.filter((q) => q.t > 0);
     for (const q of fired) {
+      const firstOfCast = q.struck.size === 0;
       const castFired = fired.filter((o) => o.struck === q.struck);
       const isLastOfCast =
         !s.meteorQueue.some((o) => o.struck === q.struck) && q === castFired[castFired.length - 1];
@@ -3207,14 +3708,22 @@ export function stepBattle(s: BattleState, rawDt: number) {
           if (nearest !== q.x) continue;
         }
         q.struck.add(m.uid);
-        damageMonster(s, m, (SKILL_NUMBERS[13]?.dmg ?? 260) * q.mul, "#e0a05c", {
-          pctMaxHp: SKILL_NUMBERS[13]?.pct,
+        damageMonster(s, m, (SKILL_NUMBERS[13]?.dmg ?? 10400) * q.mul, "#e0a05c", {
+          pctMaxHp: q.pct,
           shieldMul: SKILL_NUMBERS[13]?.shieldMul,
           element: "fire",
         });
       }
-      s.zones.push({ kind: "burn", x: q.x, y: GROUND_Y, r: 88 * q.rangeMul, t: 4, dur: 4, dps: (SKILL_NUMBERS[13]?.zoneDps ?? 30) * q.mul, tickAcc: 0, element: "fire" });
-      s.shake = Math.max(s.shake, isLastOfCast ? 11 : 7);
+      s.zones.push({ kind: "burn", x: q.x, y: GROUND_Y, r: 88 * q.rangeMul, t: 4, dur: 4, dps: (SKILL_NUMBERS[13]?.zoneDps ?? 1200) * q.mul, tickAcc: 0, element: "fire" });
+      // 打击感： first rock = the legendary beat, last rock = a
+      // heavy advanced-grade beat, middle rocks shake + ring
+      // only (no repeated hitstop/slow-mo per rock).
+      if (firstOfCast) impact(s, legendaryFeelKind(q.auto), q.x, GROUND_Y, SKILL_FEEL_COLOR[13] ?? "#fb923c");
+      else if (isLastOfCast) impact(s, "advanced", q.x, GROUND_Y, SKILL_FEEL_COLOR[13] ?? "#fb923c");
+      else {
+        s.shake = Math.max(s.shake, 6);
+        addEffect(s, "impactring", q.x, GROUND_Y, 190, 0, 0.45, "#fb923c");
+      }
       s.fx.push("explosion");
     }
   }
@@ -3228,16 +3737,21 @@ export function stepBattle(s: BattleState, rawDt: number) {
     for (const q of s.doomQueue) q.t -= dt;
     const fired = s.doomQueue.filter((q) => q.t <= 0);
     s.doomQueue = s.doomQueue.filter((q) => q.t > 0);
-    let anyHit = false;
     for (const q of fired) {
       const m = s.monsters.find((mm) => mm.uid === q.uid);
       if (!m || m.dead || m.banishedT > 0) continue;
       addEffect(s, "doomburst", m.x, m.y, q.rk, 0, 1.0, "#bfdbfe");
       damageMonster(s, m, q.dmg, "#e9d5ff", { pctMaxHp: q.pct, eliteMul: q.eliteMul });
-      anyHit = true;
+      // 打击感： the legendary beat fires on the FIRST monster the
+      // arrow actually strikes — slow-mo stretches the rest of
+      // the pass. No dim / white flash / vignette for this card,
+      // ever (user rule); weight comes from charge + banner +
+      // shockwave + slow-mo + sound.
+      if (q.feel && !q.feel.done) {
+        q.feel.done = true;
+        impact(s, legendaryFeelKind(q.auto), m.x, GROUND_Y, SKILL_FEEL_COLOR[16] ?? "#bfdbfe");
+      }
     }
-    // one soft kick as the great arrow finishes its pass
-    if (anyHit && s.doomQueue.length === 0) s.shake = Math.max(s.shake, 5);
   }
 
   // Deferred launch beats (soundQueue): each entry fires on the
@@ -3251,6 +3765,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
     for (const q of fired) {
       s.fx.push(q.snd);
       if (q.shake) s.shake = Math.max(s.shake, q.shake);
+      if (q.feel) impact(s, q.feel, q.feelX ?? W / 2, q.feelY ?? ROAD_Y, q.feelColor ?? "#fff");
     }
   }
 
@@ -3284,6 +3799,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
         m.vulnT = Math.max(m.vulnT, q.vulnDur ?? 6);
       }
       if (q.burstKind) addEffect(s, q.burstKind, m.x, m.y, q.burstMag ?? 0, 0, 0.3, q.color);
+      if (q.feel) impact(s, q.feel, m.x, Math.min(m.y + m.r, GROUND_Y), q.feelColor ?? q.color);
       // Chain lightning: this hop has landed — only NOW is the
       // next hop's bolt drawn, from this monster's live position
       // to the next target's live position.
@@ -3329,6 +3845,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
       }
       if (b.sound) sounds.add(b.sound);
       if (b.shake) s.shake = Math.max(s.shake, b.shake);
+      if (b.feel) impact(s, b.feel, b.x, b.y, b.color);
       // 小火球 3★+ 落地燃烧： the burning patch forms on the
       // landing frame, where the ball burst.
       if (b.spawnZone) {
@@ -3361,6 +3878,9 @@ export function stepBattle(s: BattleState, rawDt: number) {
       s.timeStop = Math.max(s.timeStop, q.dur);
       s.timeStopMax = q.dur;
       for (const m of s.monsters) if (!m.dead) shredResist(m, q.shred, 8);
+      // Clock-slam frame = the legendary impact beat.
+      impact(s, legendaryFeelKind(q.auto), W / 2, ROAD_Y, SKILL_FEEL_COLOR[9] ?? "#7dd3fc");
+      for (const m of s.monsters) if (!m.dead && m.banishedT <= 0) flinch(m, 5);
     }
   }
 
@@ -3379,12 +3899,14 @@ export function stepBattle(s: BattleState, rawDt: number) {
         // 世界树根须 carries 木： roots attach wood to everyone.
         if (m.banishedT <= 0) attachAura(s, m, "wood", false);
       }
+      // Roots fully grown = the legendary impact beat.
+      impact(s, legendaryFeelKind(q.auto), W / 2, ROAD_Y, SKILL_FEEL_COLOR[10] ?? "#86efac");
+      for (const m of s.monsters) if (!m.dead && m.banishedT <= 0) flinch(m, 5);
     }
   }
 
   // Global control timers
   s.timeStop = Math.max(0, s.timeStop - dt);
-  s.shake = Math.max(0, s.shake - dt * 15);
   s.worldRoot = Math.max(0, s.worldRoot - dt);
   s.worldRootWarmup = Math.max(0, s.worldRootWarmup - dt);
   s.towerFlash = Math.max(0, s.towerFlash - dt);
@@ -3395,26 +3917,31 @@ export function stepBattle(s: BattleState, rawDt: number) {
   }
   s.messageT = Math.max(0, s.messageT - dt);
 
-  // Normal card timer: deals up to the 10-card hand cap; when the
-  // hand is full the timer simply waits for a free slot (and says so
-  // once in a while). Every gain is followed by AUTO-MERGE: 3 cards
-  // of the same name+star fuse into the next star immediately, and
-  // mergeHand loops so chain merges resolve in the same tick — the
-  // player never has to press a merge button. Training camp never
-  // deals: the hand is the fixed 6 cards x 1-4 stars set, replenished
-  // in place on cast, so nothing merges or rotates away mid-放验.
+  // Normal card timer (2026-12-20 rules): the pile keeps drawing on
+  // its interval no matter what. Hand cap is a hard 10 — a card
+  // drawn into a full hand is DISCARDED on the spot: not stored, no
+  // particles, and it never merges with the hand (错过就没了）. A
+  // card drawn into a non-full hand joins it, and merging only
+  // triggers when that draw fills the hand to 10 （未满不提前合成）;
+  // mergeHand loops so chain merges resolve in the same tick.
+  // Training camp never deals: the hand is the fixed 6 cards x 1-4
+  // stars set, replenished in place on cast.
   if (!s.training) s.normalTimer -= dt;
   if (!s.training && s.normalTimer <= 0) {
     s.normalTimer = NORMAL_CARD_INTERVAL / (1 + s.lottery.drawSpeed);
-    if (s.hand.length < NORMAL_HAND_LIMIT + s.lottery.handLimitBonus) {
-      const drawn = { uid: nextUid(), id: s.nextNormalId, star: 1 };
-      s.nextNormalId = NORMAL_CARDS[Math.floor(Math.random() * NORMAL_CARDS.length)]!.id;
+    const drawnId = s.nextNormalId;
+    s.nextNormalId = NORMAL_CARDS[Math.floor(Math.random() * NORMAL_CARDS.length)]!.id;
+    if (s.hand.length < NORMAL_HAND_LIMIT) {
+      const drawn = { uid: nextUid(), id: drawnId, star: 1 };
       s.hand.push(drawn);
       gainNormalCardParticles(s, drawn.id);
       s.fx.push("cardDraw");
-      mergeHand(s);
-    } else if (s.messageT <= 0) {
-      say(s, `手牌已满（${NORMAL_HAND_LIMIT + s.lottery.handLimitBonus} 张），用掉一些后继续发卡`);
+      const merged = mergeHand(s);
+      if (!merged && s.hand.length >= NORMAL_HAND_LIMIT) {
+        say(s, `手牌已满（${NORMAL_HAND_LIMIT} 张），右下角继续抽，抽到的直接丢弃`);
+      }
+    } else {
+      say(s, `手牌已满，「${normalById(drawnId).name}」抽到直接丢弃`);
     }
   }
 
@@ -3431,8 +3958,16 @@ export function stepBattle(s: BattleState, rawDt: number) {
     // Timing audit #2: a forming zone (armT counting down) deals
     // nothing yet — its dps ticks and poison stacking only start
     // once the visual has formed (ZONE_FORM_T at creation).
-    if (z.armT && z.armT > 0) z.armT = Math.max(0, z.armT - dt);
+    const wasForming = !!z.armT && z.armT > 0;
+    if (wasForming) z.armT = Math.max(0, (z.armT ?? 0) - dt);
     const armed = !z.armT || z.armT <= 0;
+    // 打击感： the frame the zone finishes forming is its contact
+    // beat — shockwave + shake + hitstop + tier sound, and every
+    // monster caught inside flinches (control cards confirm too).
+    if (wasForming && armed && z.feel) {
+      impact(s, z.feel, z.x, GROUND_Y, z.feelColor ?? "#fff");
+      for (const m of monstersIn(s, z.x, z.y, z.r)) flinch(m, 4.5);
+    }
     if (z.kind === "trap") {
       const trigger = s.monsters.find((m) => !m.dead && Math.hypot(m.x - z.x, m.y - z.y) <= z.r);
       if (trigger) {
@@ -3441,7 +3976,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
         for (const m of monstersIn(s, z.x, z.y, 95)) {
           applyControl(s, m, "freeze", SKILL_NUMBERS[2]?.ctrl ?? 1.2);
           shredResist(m, SKILL_NUMBERS[2]?.shred ?? 20, 6);
-          damageMonster(s, m, SKILL_NUMBERS[2]?.dmg ?? 40, "#cffafe", { element: "ice" });
+          damageMonster(s, m, SKILL_NUMBERS[2]?.dmg ?? 2200, "#cffafe", { element: "ice" });
         }
         s.fx.push("freeze");
       }
@@ -3466,7 +4001,11 @@ export function stepBattle(s: BattleState, rawDt: number) {
         ARROWRAIN_FIRST_LAUNCH_T + landed * ARROWRAIN_INTERVAL_T + ARROWRAIN_FLIGHT_T <= z.dur
       ) {
         for (const m of monstersIn(s, z.x, z.y, z.r))
-          damageMonster(s, m, z.dps * ARROWRAIN_INTERVAL_T, "#c4b5fd", z.pct ? { pctMaxHp: z.pct * ARROWRAIN_INTERVAL_T } : undefined);
+          damageMonster(s, m, z.dps * ARROWRAIN_INTERVAL_T, "#c4b5fd", { dot: true, ...(z.pct ? { pctMaxHp: z.pct * ARROWRAIN_INTERVAL_T } : {}) });
+        // 打击感： first arrow to land = the advanced beat; later
+        // arrows just spark where they stick into the road.
+        if (landed === 0) impact(s, "advancedSoft", z.x, GROUND_Y, SKILL_FEEL_COLOR[7] ?? "#c4b5fd");
+        else addEffect(s, "hitspark", z.x + ((landed * 53) % 150) - 75, GROUND_Y - 4, 0, 0, 0.2, "#c4b5fd", 1);
         landed++;
       }
       z.tickAcc = landed;
@@ -3564,6 +4103,8 @@ export function stepBattle(s: BattleState, rawDt: number) {
           damageMonster(s, m, gear.dmg, "#cffafe", { element: "ice" });
         }
         s.fx.push("freeze");
+        // Gear slam frame = the advanced impact beat.
+        impact(s, "advanced", gear.x, gear.groundY, SKILL_FEEL_COLOR[2] ?? "#7dd3fc");
       }
     } else if (gear.phase === "stay") {
       if (gear.t >= gear.stayDur) {
@@ -3610,6 +4151,10 @@ export function stepBattle(s: BattleState, rawDt: number) {
       if (Math.abs(m.x - tor.x) > 58 + m.r * 0.4) continue;
       tor.hitUids.add(m.uid);
       damageMonster(s, m, tor.dmg, "#ccfbf1", { element: "wind" });
+      if (!tor.feelDone) {
+        tor.feelDone = true;
+        impact(s, "normal4", tor.x, ROAD_Y, "#5eead4");
+      }
       if (m.dead) continue;
       const catchChance = m.ctrlImmune
         ? 0
@@ -3632,6 +4177,9 @@ export function stepBattle(s: BattleState, rawDt: number) {
   for (const m of s.monsters) {
     if (m.dead) continue;
     m.hitFlash = Math.max(0, m.hitFlash - dt);
+    // 打击感 flinch decay (visual only).
+    m.hitSquashT = Math.max(0, m.hitSquashT - dt);
+    if (m.hitKick > 0) m.hitKick = Math.max(0, m.hitKick - dt * 55);
     // Banished monsters are off-field: no timers, no movement, no
     // attacks — the banish clock is all that runs, and when it ends
     // the monster returns and immediately takes its return damage.
@@ -3663,6 +4211,9 @@ export function stepBattle(s: BattleState, rawDt: number) {
         m.banishFromY = m.y;
         m.banishPullT = BANISH_PULL_T;
         addFloat(s, m.x, m.y - m.r - 26, "锁链缠住了！", "#fca5a5");
+        // Chains bite = the legendary contact beat.
+        impact(s, legendaryFeelKind(m.banishAuto), m.x, GROUND_Y, SKILL_FEEL_COLOR[12] ?? "#f87171");
+        flinch(m, 6);
       }
     }
     // Hell-gate haul: the gate's chains have this monster — it
@@ -3684,6 +4235,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
         m.y = GROUND_Y - 28;
         m.banishedT = 3;
         s.shake = Math.max(s.shake, 4.5);
+        addEffect(s, "impactring", m.banishGateX, GROUND_Y, 150, 0, 0.42, "#f87171");
         addFloat(s, m.x, m.y - 34, "吞入地狱！", "#f87171");
       }
       continue;
@@ -3767,7 +4319,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
       m.ctrlAcc += dt;
       while (m.ctrlAcc >= 0.5) {
         m.ctrlAcc -= 0.5;
-        damageMonster(s, m, (10 + s.levelId * 0.5 + s.wave * 1.2) * 0.5, "#a5f3fc", { ctrl: true });
+        damageMonster(s, m, (400 + s.levelId * 20 + s.wave * 48) * 0.5, "#a5f3fc", { ctrl: true });
         if (m.dead) break;
       }
       if (m.dead) continue;
@@ -3826,23 +4378,23 @@ export function stepBattle(s: BattleState, rawDt: number) {
         // feet (flyers pass over it untouched).
         if (!m.fly && z.slowFactor) slow = Math.min(slow, z.slowFactor);
       } else if (z.kind === "vine" || z.kind === "vinecage") {
-        slow = Math.min(slow, 0.45);
+        slow = Math.min(slow, 1 - 0.55 * (z.factor ?? 1));
         // Ground melee are rooted crossing the vines; a FLYER caught
         // in the 月光藤蔓 cage is rooted whatever its kind (the vines
         // reach up and hold it — banshee included), while ground
         // ranged units keep the old slow-only rule.
         if ((m.kind === "近战" || (z.kind === "vinecage" && m.fly)) && !m.ctrlImmune)
           m.root = Math.max(m.root, 0.15);
-        shredResist(m, SKILL_NUMBERS[1]?.shred ?? 15, 0.6);
+        shredResist(m, (SKILL_NUMBERS[1]?.shred ?? 15) * (z.factor ?? 1), 0.6);
       } else if (z.kind === "mist") {
-        slow = Math.min(slow, 0.7);
+        slow = Math.min(slow, 1 - 0.3 * (z.factor ?? 1));
         m.inMist = true;
       } else if (z.kind === "eclipse") {
         // 月蚀领域 C 月蚀增伤： monsters inside take amplified card
         // damage (refreshed while they stand in the zone).
-        m.vulnPct = Math.max(m.vulnPct, SKILL_NUMBERS[11]?.vuln ?? 0.3);
+        m.vulnPct = Math.max(m.vulnPct, (SKILL_NUMBERS[11]?.vuln ?? 0.3) * (z.factor ?? 1));
         m.vulnT = Math.max(m.vulnT, 0.7);
-        slow = Math.min(slow, 0.85);
+        slow = Math.min(slow, 1 - 0.15 * (z.factor ?? 1));
       }
     }
     if (s.worldRoot > 0 && !m.ctrlImmune) m.root = Math.max(m.root, 0.1);
@@ -3903,7 +4455,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
               dead: false,
             });
             if (m.type === "vampire") {
-              m.hp = Math.min(m.maxHp, m.hp + 12);
+              m.hp = Math.min(m.maxHp, m.hp + 480);
             }
           }
         }
@@ -4001,6 +4553,10 @@ function tickVisuals(s: BattleState, dt: number) {
     e.t -= dt;
   }
   s.effects = s.effects.filter((e) => e.t > 0);
+  if (s.legendBanner) {
+    s.legendBanner.t -= dt;
+    if (s.legendBanner.t <= 0) s.legendBanner = null;
+  }
   for (const f of s.floats) {
     f.t -= dt;
     f.y -= 34 * dt;

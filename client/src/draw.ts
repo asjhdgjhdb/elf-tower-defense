@@ -81,6 +81,7 @@ drawTrueMeteorFall,
 } from "./flameFx";
 import { drawNormalEffect, drawNormalTornadoes, drawNormalZone } from "./normalFx";
 import { REACTION_ELEMENT_META } from "./gameData";
+import { SKILL_ART } from "./cardArt";
 import {
 drawCartoonBackground,
 drawCartoonDemon,
@@ -5142,13 +5143,23 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
   // texts so damage numbers stay readable through the flame.
   drawAncientDragon(g, s, now);
 
-  // Floating texts
-  g.font = "bold 15px system-ui, sans-serif";
+  // Floating texts (damage numbers get thousands separators on
+  // the x40 balance scale; short counts/percents stay untouched).
+  // 打击感： crit / execute numbers carry a scale — bigger, with a
+  // dark outline so they pop off the field.
   g.textAlign = "center";
   for (const f of s.floats) {
+    const sc = f.scale ?? 1;
+    g.font = `900 ${Math.round(15 * sc)}px system-ui, sans-serif`;
     g.globalAlpha = Math.min(1, f.t * 2);
+    const label = f.text.replace(/\d{4,}/g, (m) => Number(m).toLocaleString("en-US"));
+    if (sc > 1) {
+      g.lineWidth = 4;
+      g.strokeStyle = "rgba(36,17,51,0.9)";
+      g.strokeText(label, f.x, f.y);
+    }
     g.fillStyle = f.color;
-    g.fillText(f.text, f.x, f.y);
+    g.fillText(label, f.x, f.y);
   }
   g.globalAlpha = 1;
 
@@ -5270,6 +5281,88 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     const tintA = 0.1 * form * (1 - thaw * 0.8);
     g.fillStyle = `rgba(251,191,36,${tintA})`;
     g.fillRect(BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H);
+  }
+
+  // ---- 打击感分档： legendary manual-cast banner ----
+  // Card-face close-up + name plate + two light pillars, sliding
+  // in over the upper field for ~1.2 s. It is a PLATE, never a
+  // fullscreen dim / white flash / vignette — 终焉之箭's banner
+  // follows the same rule as its impact. CD-loop auto re-casts
+  // never raise it (engine gates on manual casts only), so
+  // stacked loops cannot spam the演出 or cover the card bar.
+  if (s.legendBanner) {
+    const b = s.legendBanner;
+    const age = 1 - b.t / b.dur;
+    const inP = smooth01(Math.min(1, age / 0.16));
+    const outP = b.t < 0.28 ? Math.max(0, b.t / 0.28) : 1;
+    const alpha = inP * outP;
+    if (alpha > 0.01) {
+      const cx = BATTLE_VIEW_X + BATTLE_VIEW_W / 2 + (1 - inP) * -52;
+      const cy = 116;
+      g.save();
+      g.globalAlpha = alpha;
+      // Light pillars flanking the plate (local gradients only).
+      for (const side of [-1, 1]) {
+        const px = cx + side * 252;
+        const grad = g.createLinearGradient(px, cy - 150, px, cy + 150);
+        grad.addColorStop(0, "rgba(255,255,255,0)");
+        grad.addColorStop(0.5, b.color);
+        grad.addColorStop(1, "rgba(255,255,255,0)");
+        g.globalAlpha = alpha * 0.5;
+        g.fillStyle = grad;
+        g.fillRect(px - 5, cy - 150, 10, 300);
+      }
+      g.globalAlpha = alpha;
+      // Name plate.
+      const plateW = 470;
+      const plateH = 104;
+      g.beginPath();
+      g.roundRect(cx - plateW / 2, cy - plateH / 2, plateW, plateH, 18);
+      g.fillStyle = "rgba(36,17,51,0.88)";
+      g.fill();
+      g.lineWidth = 4;
+      g.strokeStyle = b.color;
+      g.stroke();
+      g.beginPath();
+      g.roundRect(cx - plateW / 2 + 7, cy - plateH / 2 + 7, plateW - 14, plateH - 14, 13);
+      g.lineWidth = 1.6;
+      g.strokeStyle = "rgba(255,210,63,0.75)";
+      g.stroke();
+      // Card-face close-up overlapping the plate's left edge.
+      const artUrl = SKILL_ART[b.id];
+      if (artUrl) {
+        const img = spriteImage(artUrl);
+        if (imgReady(img)) {
+          const ih = 172;
+          const iw = ih * (img.naturalWidth / Math.max(1, img.naturalHeight));
+          g.save();
+          g.translate(cx - plateW / 2 + 26, cy);
+          g.rotate(-0.07 + (1 - inP) * -0.1);
+          g.shadowColor = "rgba(0,0,0,0.55)";
+          g.shadowBlur = 16;
+          g.shadowOffsetY = 6;
+          g.drawImage(img, -iw / 2, -ih / 2, iw, ih);
+          g.shadowBlur = 0;
+          g.shadowOffsetY = 0;
+          g.lineWidth = 3.5;
+          g.strokeStyle = "#ffd23f";
+          g.strokeRect(-iw / 2, -ih / 2, iw, ih);
+          g.restore();
+        }
+      }
+      // Tier tag + card name.
+      g.textAlign = "center";
+      g.font = "900 19px system-ui, sans-serif";
+      g.fillStyle = "#ffd23f";
+      g.fillText("✦ 传 说 ✦", cx + 52, cy - 16);
+      g.font = "900 46px system-ui, sans-serif";
+      g.lineWidth = 7;
+      g.strokeStyle = "rgba(36,17,51,0.95)";
+      g.strokeText(b.name, cx + 52, cy + 34);
+      g.fillStyle = "#fff8e6";
+      g.fillText(b.name, cx + 52, cy + 34);
+      g.restore();
+    }
   }
 }
 
@@ -8801,9 +8894,14 @@ function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number): numb
       atkDy = wp * wp * 2;
     }
   }
-  g.translate(m.x + atkDx, m.y + flyBob + bobY + atkDy);
-  g.rotate(sway + atkRot);
-  g.scale(stretchX * atkScale, flap * atkScale);
+  // 打击感 flinch: visual knock offset + jitter + squash, driven
+  // by the engine's hitKick / hitSquashT. The monster's real x
+  // never moves — this is draw-time only.
+  const squashP = m.hitSquashT > 0 ? Math.sin((1 - m.hitSquashT / 0.16) * Math.PI) : 0;
+  const jitter = squashP > 0 ? Math.sin(now / 11 + m.uid * 2.7) * m.hitKick * 0.32 * squashP : 0;
+  g.translate(m.x + atkDx + m.hitKick + jitter, m.y + flyBob + bobY + atkDy);
+  g.rotate(sway + atkRot + squashP * 0.045);
+  g.scale(stretchX * atkScale * (1 + squashP * 0.07), flap * atkScale * (1 - squashP * 0.1));
   // B 卡通夸张风怪物（cartoon.ts）：占位/脚线/血条位置与旧精灵一致，
   // 步伐扇翅由 walkPhase、攻击动作由 attackT 脉冲驱动。
   drawCartoonMonster(g, m.type, m.r, {
@@ -8871,10 +8969,20 @@ function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number
   // biting into the resistance.
   const badges: { text: string; color: string }[] = [];
   if (m.buffHpPct >= 10) badges.push({ text: `♥+${m.buffHpPct}%`, color: "#fda4af" });
+  // Three-layer endgame tags: Boss permanent proportional immunity,
+  // 小怪 术法护体 (conventional damage immunized; only the weapon
+  // core's 术法灭小 kills them), 精英 精英韧性 (late conventional cut;
+  // elites never eat instant-kill).
+  if (m.tier === "Boss" && !m.dummy)
+    badges.push({ text: `免伤${m.bossWardPct}%`, color: "#fca5a5" });
+  if (m.coreWardPct >= 20) badges.push({ text: `术法护体${m.coreWardPct}%`, color: "#f0abfc" });
+  if (m.eliteWardPct >= 20) badges.push({ text: `精英韧性${m.eliteWardPct}%`, color: "#fda4af" });
   if (m.ctrlImmune) badges.push({ text: "控制免疫", color: "#c4b5fd" });
   else if (m.ctrlResist > 0) badges.push({ text: `抗控${m.ctrlResist}%`, color: "#c4b5fd" });
   if (m.resistShred > 0 && !m.ctrlImmune) badges.push({ text: `削抗-${m.resistShred}%`, color: "#67e8f9" });
-  if (m.aaResist >= 20) badges.push({ text: `平A减伤${m.aaResist}%`, color: "#fcd34d" });
+  // The ward badge replaces the 平A减伤 tag on warded 小怪 — the ward
+  // already covers 平A and two cut tags would just clutter the row.
+  if (m.aaResist >= 20 && m.coreWardPct < 20 && m.eliteWardPct < 20) badges.push({ text: `平A减伤${m.aaResist}%`, color: "#fcd34d" });
   if (m.poisonStacks > 0) badges.push({ text: `毒×${m.poisonStacks}`, color: "#bef264" });
   // 元素附着 badge: the aura a pairing hit would react with, with
   // its remaining seconds so the player can time the combo.

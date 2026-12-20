@@ -34,6 +34,8 @@ RANK_NAMES,
 SKILL_CARDS,
 TOWER_BASE_HP,
 TOWER_HP_PER_LEVEL,
+BOSS_DAMAGE_IMMUNITY,
+BOSS_WARD_BASE,
 TOWER_UPGRADE_COST,
 WEAPONS,
 anyCleared,
@@ -980,7 +982,7 @@ export function App() {
             mods={{ hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }}
             deck={SKILL_CARDS.map((c) => c.id)}
             weaponId={save?.equippedWeapon ?? 0}
-            towerMax={999999}
+            towerMax={9999999}
             skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
             normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
             lotteryLevels={save?.lotteryLevels}
@@ -1912,7 +1914,7 @@ function ProfilePanel(props: {
             )}
           </div>
           <div className="text-xs text-[var(--dim)]">
-            月光精灵法师 · 当前武器 {weapon.icon} {weapon.name}（伤害 {weapon.dmg}）
+            月光精灵法师 · 当前武器 {weapon.icon} {weapon.name}（伤害 {weapon.dmg.toLocaleString("en-US")}）
           </div>
           <div className="mt-0.5 text-xs">
             金币 <b className="text-[var(--accent-2)]">{save.coins}</b>
@@ -3604,6 +3606,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
     { label: "✨ 暴击率", value: `+${(stats.critRate * 100).toFixed(1)}%` },
     { label: "💥 暴击伤害", value: `+${Math.round(stats.critDmg * 100)}%` },
     { label: "🃏 卡牌伤害", value: `+${(stats.cardDmg * 100).toFixed(1)}%` },
+    { label: "☠️ 术法灭小", value: `${(stats.smallExecuteChance * 100).toFixed(1)}%` },
     { label: "🌈 反应伤害", value: `+${Math.round(stats.reactionDmg * 100)}%` },
     { label: "⛓️ 控制时长", value: `+${Math.round(stats.ctrlDur * 100)}%` },
     { label: "🐌 减速强化", value: `+${Math.round(stats.slowPotency * 100)}%` },
@@ -3660,8 +3663,10 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
     <section aria-label="武器核心宝石" className="mt-3 flex flex-col gap-3">
       <div className="gothic-panel p-3">
         <p className="text-sm leading-relaxed">
-          {weapon.icon} 当前武器「{weapon.name}」的核心有 <b>15 个宝石孔</b>：攻击 5、控制 5、生存 5，
-          孔只能镶同类宝石，同种宝石只能镶一颗。宝石用金币抽，8 种品质
+          {weapon.icon} 当前武器「{weapon.name}」的核心（就是<b>术法核心</b>）有 <b>15 个宝石孔</b>：攻击 5、控制 5、生存 5，
+          孔只能镶同类宝石，同种宝石只能镶一颗。后期小怪带<b>术法护体</b>，平 A 和卡牌的常规伤害只能刮痧，
+          主要靠攻击孔的<b>「术法灭小」宝石</b>：平 A 命中时有几率直接秒杀小怪（白色 0.5% → 彩虹 15%，只秒小怪这一层，普通怪/精英/Boss 都不吃秒杀）。
+          宝石用金币抽，8 种品质
           <b> 白→绿→蓝→紫→橙→金→红→彩虹</b>，品质越高效果越强。冷却缩减、控制时长、吸血都在宝石里，
           镶上的宝石战斗全生效，并计入总战力宝石分项（上限 {formatPower(POWER_CAPS.gems)}，15 颗彩虹正好满）。
           升品质靠<b>吞噬同类同品质宝石</b>（攻击/控制/生存不同分类不能互吞；被吞宝石的效果不继承，只保留吞噬者自己的效果升品质）：
@@ -4717,7 +4722,7 @@ function DeckPanel(props: {
       </div>
       <h3 className="font-display mt-5 text-base font-bold">普通卡成长（每星单独升阶 · 最高 100 阶）</h3>
       <p className="text-xs text-[var(--dim)]">
-        普通卡在战斗中由右下角倒计时随机发放（手牌上限 10 张，满了等空位），3 张同名同星会自动合成升星，最高 4 星（1 星白、2 星蓝、3 星紫、4 星金，本局临时）；这里的阶位是永久成长，不同星数各自一条 1 → 100 阶、分别升阶，战斗里按手牌当前星数读对应阶位，换设备登录也不会丢。升阶消耗 4 + 当前阶位÷5 个碎片（1→2 阶 4 个，99→100 阶 23 个，升满一条约 1,346 个）；战力每条 5 阶 30,000、100 阶 60,000，6 张四星全满共 1,440,000。
+        普通卡在战斗中由右下角倒计时随机发放（手牌上限 10 张；满手后右下角继续抽，抽到的直接丢弃、不存不合成，错过就没了），手牌未满前不提前合成，满 10 张时 3 张同名同星才自动合成升星，最高 4 星（1 星白、2 星蓝、3 星紫、4 星金，本局临时）；这里的阶位是永久成长，不同星数各自一条 1 → 100 阶、分别升阶，战斗里按手牌当前星数读对应阶位，换设备登录也不会丢。升阶消耗 4 + 当前阶位÷5 个碎片（1→2 阶 4 个，99→100 阶 23 个，升满一条约 1,346 个）；战力每条 5 阶 30,000、100 阶 60,000，6 张四星全满共 1,440,000。
       </p>
       <div className="mt-2 grid grid-cols-4 gap-1 @min-[640px]:grid-cols-6 @min-[1024px]:grid-cols-8">
         {NORMAL_CARDS.flatMap((card) =>
@@ -4937,6 +4942,9 @@ function DeckScreen(props: {
   const bossCount = flatQueue.filter((q) => q === "boss").length;
   const diff = DIFFICULTIES[difficultyForLevel(level.id)];
   const scaling = levelScaling(level.id);
+  const smallBuff = monsterBuffs(level.id, WAVES_PER_LEVEL, "小怪");
+  const eliteBuff = monsterBuffs(level.id, WAVES_PER_LEVEL, "精英");
+  const bossBuff = monsterBuffs(level.id, WAVES_PER_LEVEL, "Boss");
   const myWaves = wavesAt(props.progress, level.id);
   const myCleared = myWaves >= WAVES_PER_LEVEL;
 
@@ -4960,7 +4968,7 @@ function DeckScreen(props: {
           本关怪物：{level.monsterNames.join("、")}
           {bossCount > 0 && `，以及 ${bossCount} 只骨龙 Boss（只在第 ${WAVES_PER_LEVEL} 波）`}。共 {WAVES_PER_LEVEL} 波 · {flatQueue.length} 只怪物
           （前 10 波无精英，中段少量精英，后段精英增多）。
-          当前武器：{props.weapon.icon} {props.weapon.name}（伤害 {props.weapon.dmg}）· 高塔生命 {props.towerMax}
+          当前武器：{props.weapon.icon} {props.weapon.name}（伤害 {props.weapon.dmg.toLocaleString("en-US")}）· 高塔生命 {props.towerMax.toLocaleString("en-US")}
         </p>
         <h3 className="font-display mt-4 text-base font-bold">本关难度</h3>
         <div
@@ -5033,8 +5041,15 @@ function DeckScreen(props: {
           );
         })()}
         <p className="mt-3 text-xs leading-snug text-[var(--dim)]">
-          本关强度（随关卡逐关、逐波递增）：怪物生命 ×{scaling.hpMul.toFixed(2)}、伤害 ×{scaling.dmgMul.toFixed(2)}、数量 ×
-          {scaling.countMul.toFixed(2)}。后期怪物带 Buff：生命百分比加成、精英/Boss 控制抵抗、平 A 减伤，越靠后越强。
+          本关强度（随关卡逐关、逐波平滑递增，无断崖）：怪物整体强度 ×{scaling.strengthMult.toFixed(2)}（相对增强前，生命与伤害各分摊其平方根；
+          曲线为 1 关 ×0.85、30 关 ×1.34、65 关 ×2.23、100 关 ×3.29、150 关后 ×5.00），含关卡成长的生命系数 ×{scaling.hpMul.toFixed(2)}、
+          伤害系数 ×{scaling.dmgMul.toFixed(2)}、数量 ×{scaling.countMul.toFixed(2)}。
+          本关末波三层抗性：小怪术法护体 {smallBuff.coreWardPct}%（后期最高 98%，常规伤害打不死、靠武器核心「术法灭小」概率秒杀）；
+          精英韧性 {eliteBuff.eliteWardPct}%、抗控 {eliteBuff.ctrlResist}%（后期最高 60%/78%，不吃秒杀，靠高塔硬抗、控制链拖住、传说卡多轮灌死）；
+          Boss 在整体强度外另有一档（本关生命 ×{scaling.bossExtraHpMult.toFixed(2)}、伤害 ×{scaling.bossExtraDmgMult.toFixed(2)}，
+          前期为削弱档、后期最高 +35%/+25%），常驻比例免伤 {scaling.bossWardPct}%（1 关 {Math.round(BOSS_WARD_BASE * 100)}% → 200 关 {Math.round(BOSS_DAMAGE_IMMUNITY * 100)}%，
+          每一击都先免疫掉该比例再扣血，抗控 {bossBuff.ctrlResist}%、最高 85%），后期两张传说卡秒不掉，必须走倒计时/CD 循环；同一张卡叠多道循环时，
+          后叠的循环强度逐道递减（第二道 78%、第三道 61%……）。
           卡牌碎片 🧩 {props.fragments}，可在卡面下方直接升阶。
         </p>
         {notice && (
@@ -5130,7 +5145,7 @@ function ShopPanel(props: { save: SaveData; onChange: (next: SavePayload) => voi
       coins: save.coins - upgradeCost,
       towerLevel: save.towerLevel + 1,
     });
-    setNotice(`高塔已升到 ${save.towerLevel + 1} 级，生命提升到 ${nextHp}`);
+    setNotice(`高塔已升到 ${save.towerLevel + 1} 级，生命提升到 ${nextHp.toLocaleString("en-US")}`);
   };
 
   return (
@@ -5140,8 +5155,8 @@ function ShopPanel(props: { save: SaveData; onChange: (next: SavePayload) => voi
           <div className="font-display font-bold">🏰 高塔升级（当前 {save.towerLevel} 级）</div>
           <div className="text-xs text-[var(--dim)]">
             {upgradeCost !== null
-              ? `升级后高塔生命 ${TOWER_BASE_HP + (save.towerLevel - 1) * TOWER_HP_PER_LEVEL} → ${nextHp}，需要 ${upgradeCost} 金币`
-              : "高塔已满级，生命 1330"}
+              ? `升级后高塔生命 ${(TOWER_BASE_HP + (save.towerLevel - 1) * TOWER_HP_PER_LEVEL).toLocaleString("en-US")} → ${nextHp.toLocaleString("en-US")}，需要 ${upgradeCost} 金币（另吃抽奖/宝石/衣服的百分比加成）`
+              : `高塔已满级，基础生命 ${(TOWER_BASE_HP + 9 * TOWER_HP_PER_LEVEL).toLocaleString("en-US")}（另吃抽奖/宝石/衣服的百分比加成，满配 159,740）`}
           </div>
         </div>
         <div className="text-sm">
@@ -5178,7 +5193,7 @@ function ShopPanel(props: { save: SaveData; onChange: (next: SavePayload) => voi
                     )}
                   </div>
                   <div className="text-xs text-[var(--dim)]">
-                    伤害 {w.dmg} · 攻速间隔 {w.rate} 秒 · 战力{" "}
+                    伤害 {w.dmg.toLocaleString("en-US")} · 攻速间隔 {w.rate} 秒 · 战力{" "}
                     <b className="text-[var(--accent-2)]">{formatPower(weaponPower(w.id))}</b>
                   </div>
                 </div>
@@ -5240,15 +5255,28 @@ function CodexPanel(props: { save: SaveData }) {
       <div>
         <h3 className="font-display text-base font-bold">怪物图鉴（已遇见 {save.seenMonsters.length} / {Object.keys(MONSTER_TYPES).length}）</h3>
         <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
-          后期 Buff（随关卡与波数平滑递增，战斗中显示在怪物头顶）：所有怪物获得百分比生命加成（最高 +260%）与平 A 减伤（最高
-          65%，后期主要靠卡牌输出）；精英 / Boss 额外获得控制抵抗（控制时长按百分比削减，精英最高 55%、Boss 最高
-          70%），只有 150 关后最后一波的 Boss 完全免疫硬控制（减速仍有效）。每关只有一只骨龙 Boss，只在最后一波出现。控制卡可以削减控制抵抗，
-          多张控制卡错开释放时机能形成无缝控制链：被硬控的怪物不能移动、不能攻击，还会持续掉血。
+          怪物强度按关卡曲线爬坡，不是一上来就五倍：整体强度相对增强前为 1 关 ×0.85、10 关 ×0.96、30 关 ×1.34、65 关 ×2.23、100 关 ×3.29、
+          150 关后 ×5.00（生命与伤害各分摊其平方根，后期各 ×√5≈2.24，乘积为五倍）。下方生命/伤害为基础值，另随关卡成长与强度曲线放大。
+          后期 Buff（随关卡与波数平滑递增，战斗中显示在怪物头顶），三层分工不同，前期抗性都很低、后期才拉满：
+          <b>小怪</b>生命最高 +650% 并带<b>术法护体</b>（最高免疫 98% 常规伤害，平 A/卡牌/持续伤害/宠物伤害都只能刮痧），
+          主要靠武器核心（术法核心）的「术法灭小」宝石让平 A 概率直接秒杀，卡牌负责控制拖时间；
+          <b>普通怪</b>不吃秒杀、也没有护体/韧性，靠平 A 与卡牌正常打死，血量与伤害随强度曲线同步爬坡；
+          <b>精英</b>不吃秒杀，生命最高 +750%、<b>精英韧性</b>最高免疫 60% 常规伤害、抗控最高 78%、伤害最高 +20%、移速最高 +15%，
+          只能靠高塔血量硬抗、削抗加控制链拖住、传说卡多轮 CD 把伤害灌死；<b>Boss</b>也不吃秒杀，在强度曲线之外另有一档（前期为削弱档：生命 ×0.70、伤害 ×0.75，150 关后最高 +35% 生命、+25% 伤害），精英占比也随关卡爬坡（前期约为后期四成），
+          常驻<b>比例免伤</b>（1 关 {Math.round(BOSS_WARD_BASE * 100)}% → 30 关 22% → 65 关 39% → 100 关 56% → 150 关 82% → 200 关末波 {Math.round(BOSS_DAMAGE_IMMUNITY * 100)}%，每一击都先免疫掉该比例再扣血，从出场到死亡一直有），
+          两张传说卡直接秒不掉，必须走倒计时/CD 循环；同一张卡叠多道循环时后叠的强度逐道递减（78%/道）。所有怪物另有平 A 减伤（最高 35%）；Boss 抗控最高 85%，只有 150 关后最后一波的 Boss
+          完全免疫硬控制（减速仍有效）。每关只有一只骨龙 Boss，只在最后一波出现。被硬控的怪物不能移动、不能攻击，还会持续掉血。
         </p>
         <div className="mt-2 grid grid-cols-1 gap-2 @min-[640px]:grid-cols-2 @min-[1024px]:grid-cols-3">
           {Object.values(MONSTER_TYPES).map((m) => {
             const seen = seenSet.has(m.key);
             const late = monsterBuffs(200, WAVES_PER_LEVEL, m.tier);
+            // Raw base stats before per-level growth and the
+            // strength curve (level 1 sits at these values; the
+            // late x5 split and Boss tier multiply on top).
+            const baseHp = m.hp;
+            const baseDmg = m.dmg;
+            const baseShield = m.shield ?? 0;
             return (
               <div key={m.key} className={`gothic-panel p-3 ${seen ? "" : "opacity-55"}`}>
                 <div className="flex items-center gap-2">
@@ -5256,14 +5284,18 @@ function CodexPanel(props: { save: SaveData }) {
                   <div>
                     <div className="font-bold">{seen ? m.name : "？？？"}</div>
                     <div className="text-[11px] text-[var(--dim)]">
-                      {seen ? `建模：${m.model} · ` : ""}{m.tier} · {m.kind} · 生命 {m.hp} · 伤害 {m.dmg}
-                      {m.shield ? ` · 护盾 ${m.shield}` : ""}
+                      {seen ? `建模：${m.model} · ` : ""}{m.tier} · {m.kind} · 基础生命 {baseHp.toLocaleString("en-US")} · 基础伤害 {baseDmg.toLocaleString("en-US")}
+                      {baseShield ? ` · 基础护盾 ${baseShield.toLocaleString("en-US")}` : ""}
                     </div>
                     {seen && (
                       <div className="text-[11px] text-violet-300">
                         后期 Buff（200 关末波）：生命 +{late.hpPct}% · 平A减伤 {late.aaResist}%
+                        {late.coreWardPct > 0 && ` · 术法护体 ${late.coreWardPct}%（靠术法灭小秒杀）`}
+                        {late.eliteWardPct > 0 && ` · 精英韧性 ${late.eliteWardPct}%`}
+                        {m.tier === "精英" && ` · 伤害 +${Math.round((late.damageMul - 1) * 100)}% · 移速 +${Math.round((late.speedMul - 1) * 100)}% · 不吃秒杀`}
                         {late.ctrlResist > 0 && ` · 抗控 ${late.ctrlResist}%`}
                         {late.ctrlImmune && " · 硬控免疫"}
+                        {m.tier === "Boss" && ` · 常驻免伤 ${late.bossWardPct}%（1 关 ${Math.round(BOSS_WARD_BASE * 100)}% 起，随关卡爬坡）· 额外伤害 +${Math.round((late.damageMul - 1) * 100)}% · 移速 +${Math.round((late.speedMul - 1) * 100)}% · 不吃秒杀`}
                       </div>
                     )}
                   </div>
@@ -5279,7 +5311,7 @@ function CodexPanel(props: { save: SaveData }) {
       <div>
         <h3 className="font-display text-base font-bold">普通卡图鉴（共 {NORMAL_CARDS.length} 张 · 含永久阶位）</h3>
         <p className="mt-1 text-xs text-[var(--dim)]">
-          战斗中由倒计时随机发放（手牌上限 10 张）；阶位是永久成长，星级是本局内 3 张同名同星自动合成的临时强化（最高 4 星：1 白、2 蓝、3 紫、4 金），以永久阶位为基础。图鉴只供查看，升阶请去「卡牌选择」。
+          战斗中由倒计时随机发放（手牌上限 10 张，满手继续抽、抽到直接丢弃）；阶位是永久成长，星级是本局内满手时 3 张同名同星自动合成的临时强化（最高 4 星：1 白、2 蓝、3 紫、4 金），以永久阶位为基础。图鉴只供查看，升阶请去「卡牌选择」。
         </p>
         <div className="mt-2 grid grid-cols-1 gap-2 @min-[640px]:grid-cols-2 @min-[1024px]:grid-cols-3">
           {NORMAL_CARDS.map((c) => {

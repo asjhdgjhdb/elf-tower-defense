@@ -272,6 +272,18 @@ function playFx(name: string) {
     case "merge": audio.merge(); break;
     case "victory": audio.victory(); break;
     case "defeat": audio.defeat(); break;
+    // 打击感分档 tier sounds (engine impact()).
+    case "aaHit": audio.aaHit(); break;
+    case "aaCrit": audio.aaCrit(); break;
+    case "normalImpact1": audio.normalImpact(1); break;
+    case "normalImpact2": audio.normalImpact(2); break;
+    case "normalImpact3": audio.normalImpact(3); break;
+    case "normalImpact4": audio.normalImpact(4); break;
+    case "advancedCast": audio.advancedCast(); break;
+    case "advancedImpact": audio.advancedImpact(); break;
+    case "legendaryCast": audio.legendaryCast(); break;
+    case "legendaryImpact": audio.legendaryImpact(); break;
+    case "dragonBreath": audio.dragonBreath(); break;
   }
 }
 
@@ -1603,30 +1615,30 @@ export function BattleScreen(props: {
               bottom up inside it — a faint full-face ghost sits
               underneath and the real face is clipped in from the
               bottom edge as generation progresses. No seconds
-              number; the corner badge carries the hand count. Full
-              hand = face fully revealed, generation waits. */}
+              number; the corner badge carries the hand count. The
+              pile keeps generating even on a full hand — a card
+              drawn at 10/10 is discarded on the spot, so the fill
+              keeps cycling and the pile flags 满 in rose. */}
           {!props.training && (() => {
             const handCount = hud?.hand.length ?? 0;
             const handFull = handCount >= NORMAL_HAND_LIMIT;
-            const fillPct = handFull
-              ? 100
-              : Math.min(
-                  100,
-                  Math.max(
-                    0,
-                    (1 - (hud?.normalTimer ?? NORMAL_CARD_INTERVAL) / NORMAL_CARD_INTERVAL) * 100,
-                  ),
-                );
+            const fillPct = Math.min(
+              100,
+              Math.max(
+                0,
+                (1 - (hud?.normalTimer ?? NORMAL_CARD_INTERVAL) / NORMAL_CARD_INTERVAL) * 100,
+              ),
+            );
             const nextArt = hud ? hud.nextNormalId : undefined;
             const nextName = hud ? normalById(hud.nextNormalId).name : "";
             return (
               <div
                 role="progressbar"
-                aria-label={`下一张普通卡${nextName ? `「${nextName}」` : ""}生成进度，手牌 ${handCount}/${NORMAL_HAND_LIMIT}`}
+                aria-label={`下一张普通卡${nextName ? `「${nextName}」` : ""}生成进度，手牌 ${handCount}/${NORMAL_HAND_LIMIT}${handFull ? "，已满，抽到的直接丢弃" : ""}`}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(fillPct)}
-                className="relative mr-[5px] w-[48px] shrink-0 self-stretch overflow-hidden rounded-md border border-sky-100/35 bg-[linear-gradient(165deg,rgba(30,52,102,0.72),rgba(7,17,38,0.82)_55%,rgba(13,32,68,0.75))] shadow-[0_0_12px_rgba(125,211,252,0.35),inset_0_1px_0_rgba(224,242,254,0.3),inset_0_0_12px_rgba(56,130,246,0.15),3px_0_0_-1px_rgba(8,18,38,0.95),3px_0_0_0_rgba(147,197,253,0.28),6px_0_0_-1px_rgba(8,18,38,0.9),6px_0_0_0_rgba(147,197,253,0.16)]"
+                className={`relative mr-[5px] w-[48px] shrink-0 self-stretch overflow-hidden rounded-md border bg-[linear-gradient(165deg,rgba(30,52,102,0.72),rgba(7,17,38,0.82)_55%,rgba(13,32,68,0.75))] ${handFull ? "border-rose-300/80 shadow-[0_0_12px_rgba(244,63,94,0.55),inset_0_1px_0_rgba(254,205,211,0.3),inset_0_0_12px_rgba(244,63,94,0.18),3px_0_0_-1px_rgba(8,18,38,0.95),3px_0_0_0_rgba(251,113,133,0.35),6px_0_0_-1px_rgba(8,18,38,0.9),6px_0_0_0_rgba(251,113,133,0.2)]" : "border-sky-100/35 shadow-[0_0_12px_rgba(125,211,252,0.35),inset_0_1px_0_rgba(224,242,254,0.3),inset_0_0_12px_rgba(56,130,246,0.15),3px_0_0_-1px_rgba(8,18,38,0.95),3px_0_0_0_rgba(147,197,253,0.28),6px_0_0_-1px_rgba(8,18,38,0.9),6px_0_0_0_rgba(147,197,253,0.16)]"}`}
               >
                 {nextArt ? (
                   <>
@@ -1654,12 +1666,12 @@ export function BattleScreen(props: {
                     far-right card-back slot. */}
                 <span
                   aria-hidden
-                  className="pointer-events-none absolute inset-x-0 top-[3px] z-10 text-center text-[11px] leading-none text-sky-100/75"
-                  style={{ textShadow: "0 0 6px rgba(125,211,252,0.9)" }}
+                  className={`pointer-events-none absolute inset-x-0 top-[3px] z-10 text-center text-[11px] font-bold leading-none ${handFull ? "text-rose-200" : "text-sky-100/75"}`}
+                  style={{ textShadow: handFull ? "0 0 6px rgba(244,63,94,0.95)" : "0 0 6px rgba(125,211,252,0.9)" }}
                 >
-                  ☾
+                  {handFull ? "满·丢弃" : "☾"}
                 </span>
-                <span className="absolute bottom-1 right-1 z-10 flex h-4 min-w-4 items-center justify-center rounded-full border border-sky-100/35 bg-[#2c2470]/90 px-1 text-[9px] font-bold leading-none text-sky-50">
+                <span className={`absolute bottom-1 right-1 z-10 flex h-4 min-w-4 items-center justify-center rounded-full border px-1 text-[9px] font-bold leading-none ${handFull ? "border-rose-300/70 bg-[#4a0f22]/90 text-rose-100" : "border-sky-100/35 bg-[#2c2470]/90 text-sky-50"}`}>
                   {handCount}
                 </span>
               </div>

@@ -170,6 +170,130 @@ class AudioEngine {
   merge() {
     this.blip(523, 1046, 0.2, "triangle", 0.1);
   }
+  // ----- 打击感分档 impact sounds (2026-12-20) -----
+  // Synthesized thumps: a pitched sine drop (the body) layered
+  // with a filtered noise burst (the crack). Each tier has its
+  // own weight so 平A / 普通 / 高级 / 传说 are told apart by ear.
+  // Internal per-sound throttles are a second guard against
+  // multi-target stacking (the engine throttles first).
+  private lastAt: Record<string, number> = {};
+  private noiseBuf: AudioBuffer | null = null;
+
+  private gate(key: string, gapMs: number): boolean {
+    const now = performance.now();
+    if (now - (this.lastAt[key] ?? -1e9) < gapMs) return false;
+    this.lastAt[key] = now;
+    return true;
+  }
+
+  private thump(freqA: number, freqB: number, dur: number, vol: number) {
+    if (!this.soundOn) return;
+    const ctx = this.ensure();
+    if (!ctx || !this.master) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(freqA, now);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(28, freqB), now + dur);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain);
+    gain.connect(this.master);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  private noise(dur: number, vol: number, filterType: BiquadFilterType, freqA: number, freqB: number) {
+    if (!this.soundOn) return;
+    const ctx = this.ensure();
+    if (!ctx || !this.master) return;
+    if (!this.noiseBuf) {
+      const len = Math.floor(ctx.sampleRate * 0.6);
+      this.noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+    }
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(freqA, now);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(40, freqB), now + dur);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    src.start(now);
+    src.stop(now + dur + 0.02);
+  }
+
+  // 平A命中： a dry tick, quiet enough to hear every shot without
+  // fatigue. Crit: brighter crack + a real thump under it.
+  aaHit() {
+    if (!this.gate("aaHit", 60)) return;
+    this.blip(1500, 720, 0.05, "square", 0.028);
+    this.noise(0.045, 0.035, "highpass", 2600, 1800);
+  }
+  aaCrit() {
+    if (!this.gate("aaCrit", 80)) return;
+    this.blip(1900, 640, 0.09, "square", 0.05);
+    this.thump(210, 64, 0.16, 0.16);
+    this.noise(0.09, 0.07, "bandpass", 3200, 1200);
+  }
+
+  // 普通卡落地： weight grows with star, still clearly below 高级.
+  normalImpact(star: number) {
+    if (!this.gate("normalImpact", 55)) return;
+    const k = Math.max(1, Math.min(4, star));
+    this.thump(150 + k * 22, 52, 0.13 + k * 0.035, 0.1 + k * 0.035);
+    this.noise(0.1 + k * 0.03, 0.05 + k * 0.02, "lowpass", 900 + k * 350, 220);
+    if (k >= 4) this.blip(880, 1320, 0.14, "triangle", 0.05);
+  }
+
+  // 高级卡起势： a short rising whoosh at the staff orb.
+  advancedCast() {
+    if (!this.gate("advancedCast", 90)) return;
+    this.noise(0.22, 0.045, "bandpass", 500, 2400);
+    this.blip(520, 940, 0.16, "sine", 0.035);
+  }
+  // 高级卡命中/落地： deep thump + crack + a metallic ping tail.
+  advancedImpact() {
+    if (!this.gate("advancedImpact", 80)) return;
+    this.thump(190, 44, 0.3, 0.26);
+    this.noise(0.24, 0.13, "lowpass", 2400, 180);
+    this.blip(1560, 1180, 0.18, "triangle", 0.045);
+  }
+
+  // 传说卡手动首放起势： low swell, rising shimmer, bell strike.
+  legendaryCast() {
+    if (!this.gate("legendaryCast", 200)) return;
+    this.thump(88, 55, 0.55, 0.2);
+    this.noise(0.5, 0.05, "bandpass", 380, 3200);
+    this.blip(660, 1320, 0.4, "sine", 0.06);
+    this.blip(990, 1980, 0.34, "sine", 0.04);
+  }
+  // 传说卡命中： sub drop + crash + bell — the heaviest beat.
+  legendaryImpact() {
+    if (!this.gate("legendaryImpact", 150)) return;
+    this.thump(150, 30, 0.55, 0.4);
+    this.noise(0.45, 0.2, "lowpass", 3200, 90);
+    this.blip(1175, 880, 0.5, "triangle", 0.07);
+    this.blip(587, 440, 0.6, "sine", 0.09);
+  }
+
+  // 古龙吐息点火： a roaring exhale, every breath.
+  dragonBreath() {
+    if (!this.gate("dragonBreath", 180)) return;
+    this.noise(0.7, 0.16, "lowpass", 1400, 240);
+    this.thump(96, 40, 0.6, 0.24);
+    this.blip(196, 98, 0.5, "sawtooth", 0.05);
+  }
+
   victory() {
     if (!this.soundOn) return;
     const ctx = this.ensure();

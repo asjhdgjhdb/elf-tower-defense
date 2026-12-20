@@ -2348,6 +2348,107 @@ export function drawCartoonEffect(g: G, s: BattleState, e: Effect, k: number, no
       paint(g, star4(e.x, e.y, 9 * backOut(seg(k, 0, 0.4)), k * 3), "#a5d8ff", OW_S * 0.6, 1 - k);
       return true;
     }
+    // ---- 打击感分档 feedback layer (2026-12-20) ----
+    // Deliberately thin: a ground shockwave ring, a hit spark, a
+    // charge ring. They confirm the card's own single visual
+    // subject, never become a second subject over it.
+    case "impactring": {
+      // e.x2 = target radius. Flattened ellipse hugging the road,
+      // expanding fast then easing out, white core ring inside.
+      const R = (e.x2 || 120) * easeOut(seg(k, 0, 0.72));
+      const alpha = 1 - seg(k, 0.35, 1);
+      const prevAlpha = g.globalAlpha;
+      const prevStroke = g.strokeStyle;
+      const prevWidth = g.lineWidth;
+      g.globalAlpha = alpha * 0.85;
+      g.strokeStyle = e.color;
+      g.lineWidth = 7 * (1 - k) + 2;
+      g.beginPath();
+      g.ellipse(e.x, e.y, Math.max(2, R), Math.max(1.5, R * 0.3), 0, 0, Math.PI * 2);
+      g.stroke();
+      g.globalAlpha = alpha * 0.9;
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = 3 * (1 - k) + 1;
+      g.beginPath();
+      g.ellipse(e.x, e.y, Math.max(2, R * 0.78), Math.max(1.5, R * 0.78 * 0.3), 0, 0, Math.PI * 2);
+      g.stroke();
+      // Dust ticks kicked up along the ring's front edge.
+      g.globalAlpha = alpha * 0.7;
+      g.fillStyle = e.color;
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI - Math.PI * 0.08 + hash(e.x + i) * 0.2;
+        const dx = Math.cos(a) * R * 0.96;
+        const dy = -Math.abs(Math.sin(a)) * R * 0.3 - k * 14 * hash(e.y + i * 3);
+        g.beginPath();
+        g.arc(e.x + dx, e.y + dy, 2.6 * (1 - k) + 1, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.globalAlpha = prevAlpha;
+      g.strokeStyle = prevStroke;
+      g.lineWidth = prevWidth;
+      return true;
+    }
+    case "hitspark": {
+      // Small contact spark: star core + short radiating ticks.
+      // mag 2 = crit / dragon-flame contact (bigger, hotter).
+      const big = (e.mag ?? 1) >= 2;
+      const R = (big ? 30 : 19) * backOut(seg(k, 0, 0.35));
+      paint(g, star4(e.x, e.y, R, k * 2.4 + e.x * 0.01), e.color, OW_S * 0.55, 1 - k);
+      paint(g, circ(e.x, e.y, (big ? 7 : 4.5) * (1 - k * 0.5)), "#ffffff", 0, 1 - k);
+      const ticks = big ? 7 : 5;
+      for (let i = 0; i < ticks; i++) {
+        const a = (i / ticks) * Math.PI * 2 + hash(e.x * 0.7 + i) * 0.7;
+        const r0 = R * 0.55 + k * (big ? 30 : 20);
+        const r1 = r0 + (big ? 13 : 9) * (1 - k);
+        thickLine(
+          g,
+          [
+            [e.x + Math.cos(a) * r0, e.y + Math.sin(a) * r0 * 0.8],
+            [e.x + Math.cos(a) * r1, e.y + Math.sin(a) * r1 * 0.8],
+          ],
+          e.color,
+          big ? 4 : 3,
+          (1 - k) * 0.9,
+        );
+      }
+      return true;
+    }
+    case "chargering": {
+      // Cast wind-up at the staff orb: ticks and motes converge
+      // inward, ring contracts and brightens. mag 2 = legendary.
+      const legendary = (e.mag ?? 1) >= 2;
+      const R0 = legendary ? 64 : 44;
+      const R = R0 * (1.25 - 0.55 * easeOut(k));
+      const alpha = Math.sin(Math.min(1, k) * Math.PI);
+      const prevAlpha = g.globalAlpha;
+      const prevStroke = g.strokeStyle;
+      const prevWidth = g.lineWidth;
+      g.globalAlpha = alpha * 0.9;
+      g.strokeStyle = e.color;
+      g.lineWidth = legendary ? 5 : 3.5;
+      g.beginPath();
+      g.arc(e.x, e.y, R, now / 240, now / 240 + Math.PI * 1.55);
+      g.stroke();
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = 2;
+      g.beginPath();
+      g.arc(e.x, e.y, R * 0.8, -now / 300, -now / 300 + Math.PI * 1.2);
+      g.stroke();
+      g.fillStyle = e.color;
+      const motes = legendary ? 10 : 7;
+      for (let i = 0; i < motes; i++) {
+        const a = (i / motes) * Math.PI * 2 + now / 420 + i;
+        const rr2 = R * (1.5 - 0.75 * easeOut(k)) * (0.85 + hash(i * 7.3) * 0.3);
+        g.globalAlpha = alpha * (0.45 + 0.55 * k);
+        g.beginPath();
+        g.arc(e.x + Math.cos(a) * rr2, e.y + Math.sin(a) * rr2, legendary ? 3.4 : 2.6, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.globalAlpha = prevAlpha;
+      g.strokeStyle = prevStroke;
+      g.lineWidth = prevWidth;
+      return true;
+    }
     case "beam": {
       thickLine(g, [[e.x, e.y], [e.x2, e.y2]], e.color, 6, 1 - k);
       paint(g, star4(e.x2, e.y2, 13 * (1 - k * 0.5), now / 300), "#ffffff", OW_S * 0.7, 1 - k);
