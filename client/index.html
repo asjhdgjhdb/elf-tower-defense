@@ -40,15 +40,17 @@
         width: min(240px, 70vw); height: 14px; border-radius: 999px;
         border: 3px solid #241133; background: #3b2d8f; overflow: hidden;
       }
+      /* Real stage progress (2026-12-22): the fill width is set by
+         the watchdog script below from actual boot stages (page
+         arrived -> CSS done -> JS done -> React mounting), never a
+         fake sliding animation that looks stuck at ~30%. */
       #boot-splash .boot-bar-fill {
-        height: 100%; width: 40%; border-radius: 999px; background: #ff5d8f;
-        animation: boot-slide 1.2s ease-in-out infinite alternate;
-      }
-      @keyframes boot-slide {
-        from { transform: translateX(-30%); }
-        to { transform: translateX(180%); }
+        height: 100%; width: 10%; border-radius: 999px; background: #ff5d8f;
+        transition: width 0.5s ease;
       }
       #boot-splash .boot-msg { font-size: 15px; color: #cfc6f5; max-width: 320px; line-height: 1.6; }
+      #boot-splash .boot-elapsed { font-size: 13px; color: #a99ae0; }
+      #boot-splash .boot-hint { font-size: 13px; color: #ffd23f; max-width: 320px; line-height: 1.6; }
       #boot-splash .boot-retry {
         display: none; min-height: 44px; padding: 10px 28px;
         font-size: 16px; font-weight: 800; color: #ffffff;
@@ -67,72 +69,111 @@
       <div id="boot-splash" role="status" aria-label="游戏加载中">
         <div class="boot-moon" aria-hidden="true"></div>
         <div class="boot-title">恶魔童话镇</div>
-        <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill"></div></div>
-        <div class="boot-msg" id="boot-msg">正在加载游戏…首次打开或刚更新完会久一点，请稍等。</div>
+        <div class="boot-bar" aria-hidden="true"><div class="boot-bar-fill" id="boot-bar-fill"></div></div>
+        <div class="boot-msg" id="boot-msg">已连上服务器，正在下载游戏文件…刚更新完要重新下载，会久一点。</div>
+        <div class="boot-elapsed" id="boot-elapsed">已等待 0 秒</div>
+        <div class="boot-hint" id="boot-hint" style="display:none"></div>
         <button class="boot-retry" id="boot-retry" type="button">重新加载</button>
       </div>
     </div>
     <script>
-      // Boot watchdog: if React has not replaced the splash in time,
-      // the bundle is stuck or failed (slow network, stale cache
-      // pointing at a removed file). Surface that with a retry button
-      // and auto-reload once; never loop.
+      // Boot watchdog (rewritten 2026-12-22, "一分钟打不开" fix).
+      //
+      // Root cause of that report: after an update the phone must
+      // re-download the whole ~1 MB game bundle; over a slow VPN/5G
+      // link that can take over 35s, and the old watchdog then
+      // AUTO-RELOADED the page — discarding the partial download
+      // and restarting it from zero, every 35s, so the game could
+      // literally never finish loading. The fake sliding progress
+      // bar also read as "stuck at 30%".
+      //
+      // Rules now:
+      //  - Slowness NEVER triggers an automatic reload. The download
+      //    keeps going; we show the real stage, elapsed seconds, a
+      //    hint, and a manual retry button from 10s on.
+      //  - A hard failure (bundle/CSS request errored, e.g. a stale
+      //    cached page pointing at a deleted bundle) auto-retries
+      //    ONCE per 10 minutes — the timestamp lives in
+      //    localStorage so it survives reloads that clear
+      //    sessionStorage; after that, button only. No loop.
+      //  - Progress is real stages: page arrived (10%) -> CSS done
+      //    (25%) -> JS bundle done (85%) -> main.tsx executing
+      //    (92%, via window.__bootStage) -> React replaces splash.
       (function () {
-        var RETRY_KEY = "elf-tower-boot-retry";
-        function splash() { return document.getElementById("boot-splash"); }
-        function alreadyRetried() {
-          try { return sessionStorage.getItem(RETRY_KEY) === "1"; } catch (e) { return false; }
-        }
-        function markRetried() {
-          try { sessionStorage.setItem(RETRY_KEY, "1"); } catch (e) { /* ignore */ }
-        }
-        function clearRetried() {
-          try { sessionStorage.removeItem(RETRY_KEY); } catch (e) { /* ignore */ }
-        }
-        function showRetry(message) {
-          var msg = document.getElementById("boot-msg");
-          var btn = document.getElementById("boot-retry");
+        var RETRY_KEY = "elf-tower-boot-auto-retry-at";
+        var RETRY_WINDOW_MS = 10 * 60 * 1000;
+        var startedAt = Date.now();
+        var stagePct = 10;
+        var hardFailed = false;
+        function el(id) { return document.getElementById(id); }
+        function splash() { return el("boot-splash"); }
+        function setStage(pct, message) {
+          if (pct < stagePct) return;
+          stagePct = pct;
+          var fill = el("boot-bar-fill");
+          if (fill) fill.style.width = pct + "%";
+          var msg = el("boot-msg");
           if (msg && message) msg.textContent = message;
+        }
+        // main.tsx calls this the moment the bundle starts executing.
+        window.__bootStage = setStage;
+        function showRetry() {
+          var btn = el("boot-retry");
           if (btn) btn.style.display = "inline-block";
         }
-        var retryBtn = document.getElementById("boot-retry");
-        if (retryBtn) {
-          retryBtn.addEventListener("click", function () {
-            clearRetried();
-            location.reload();
-          });
+        function showHint(text) {
+          var hint = el("boot-hint");
+          if (hint) { hint.textContent = text; hint.style.display = "block"; }
         }
-        // Bundle/CSS request failed outright (e.g. stale cached page
-        // referencing a bundle hash that no longer exists): retry
-        // once automatically, then leave the button.
+        var retryBtn = el("boot-retry");
+        if (retryBtn) {
+          retryBtn.addEventListener("click", function () { location.reload(); });
+        }
+        // Hard failure only: script/link request errored outright.
         window.addEventListener("error", function (event) {
           var t = event && event.target;
           if (!t || (t.tagName !== "SCRIPT" && t.tagName !== "LINK")) return;
-          if (!splash()) return;
-          if (!alreadyRetried()) {
-            markRetried();
-            showRetry("加载失败，正在自动重试…");
-            setTimeout(function () { location.reload(); }, 1200);
+          if (!splash() || hardFailed) return;
+          hardFailed = true;
+          var last = 0;
+          try { last = Number(localStorage.getItem(RETRY_KEY)) || 0; } catch (e) { /* ignore */ }
+          if (Date.now() - last > RETRY_WINDOW_MS) {
+            try { localStorage.setItem(RETRY_KEY, String(Date.now())); } catch (e) { /* ignore */ }
+            setStage(stagePct, "游戏文件加载失败，正在自动重试一次…");
+            setTimeout(function () { location.reload(); }, 1000);
           } else {
-            showRetry("游戏文件没加载下来，可能是网络问题或缓存了旧版本。点下面重新加载试试。");
+            setStage(stagePct, "游戏文件没加载下来，可能是网络问题或缓存了旧版本。");
+            showHint("点下面重新加载试试；还不行就换个网络或 VPN 节点。");
+            showRetry();
           }
         }, true);
-        // Slow but maybe still progressing: after 12s offer the button.
-        setTimeout(function () {
-          if (!splash()) { clearRetried(); return; }
-          showRetry("加载有点久，可能是网络慢。继续等一会儿，或者点下面重新加载。");
-        }, 12000);
-        // Still nothing after 35s: one automatic reload, then button only.
-        setTimeout(function () {
-          if (!splash()) { clearRetried(); return; }
-          if (!alreadyRetried()) {
-            markRetried();
-            showRetry("一直没加载出来，正在自动重新加载…");
-            setTimeout(function () { location.reload(); }, 800);
-          } else {
-            showRetry("还是没加载出来。检查一下网络，再点下面重新加载。");
+        // Poll real resource completion + elapsed time. Stops by
+        // itself once React has replaced the splash.
+        var timer = setInterval(function () {
+          if (!splash()) { clearInterval(timer); return; }
+          var secs = Math.floor((Date.now() - startedAt) / 1000);
+          var elapsed = el("boot-elapsed");
+          if (elapsed) elapsed.textContent = "已等待 " + secs + " 秒";
+          if (!hardFailed && window.performance && performance.getEntriesByType) {
+            var entries = performance.getEntriesByType("resource");
+            var cssDone = false, jsDone = false;
+            for (var i = 0; i < entries.length; i++) {
+              var name = entries[i].name || "";
+              if (entries[i].responseEnd > 0) {
+                if (/\.css(\?|$)/.test(name)) cssDone = true;
+                if (/\.js(\?|$)/.test(name)) jsDone = true;
+              }
+            }
+            if (jsDone) setStage(85, "游戏文件下载完成，正在启动…");
+            else if (cssDone) setStage(25, "正在下载游戏文件…刚更新完要重新下载，会久一点。");
           }
-        }, 35000);
+          if (secs >= 10) showRetry();
+          if (!hardFailed && secs >= 40) {
+            showHint("等了很久了，多半是网络/VPN 太慢。下载还在继续，继续等通常比重新加载快；也可以换个网络或 VPN 节点再点重新加载。");
+          } else if (!hardFailed && secs >= 10) {
+            showHint("网络有点慢，下载还在继续——继续等通常比重新加载快。");
+          }
+        }, 500);
       })();
     </script>
   </body>

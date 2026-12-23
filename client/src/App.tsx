@@ -68,6 +68,7 @@ lotteryPerLevelText,
 lotteryPower,
 lotteryRemaining,
 lotteryStats,
+currentHandLimit,
 rollLottery,
 POWER_CAPS,
 POWER_MAX_TOTAL,
@@ -107,6 +108,7 @@ PET_DUNGEON_DROPS_PER_RUN,
 petDungeonDropCount,
 rollPetDungeonDrops,
 PET_IDLE_CAP,
+idlePetClaim,
 idlePetCoins,
 petDecomposeValue,
 swallowPet,
@@ -195,6 +197,22 @@ const FIELDS = actionFields<typeof Actions>();
 interface Session {
   token: string;
   username: string;
+}
+
+// Boot-critical request timeout (2026-12-22): a hung request (slow
+// VPN, half-open connection) used to leave auto-login pending
+// forever — no error, no retry, just "正在读取云端存档…". Racing a
+// timeout turns a hang into a normal error the existing retry /
+// error-message paths already handle. The underlying request may
+// still land later; its result is ignored, and the save-version
+// guard keeps a late snapshot from clobbering newer progress.
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_resolve, reject) => {
+      window.setTimeout(() => reject(new Error(message)), ms);
+    }),
+  ]);
 }
 
 const SESSION_KEY = "elf-tower-session";
@@ -405,7 +423,12 @@ export function App() {
   // server （登录已过期 / 账号不存在） clears the stored session.
   const saveQuery = useQuery({
     queryKey: ["save", session?.token],
-    queryFn: () => api.getSave({ token: session!.token }),
+    queryFn: () =>
+      withTimeout(
+        api.getSave({ token: session!.token }),
+        12000,
+        "读取存档超时，网络可能太慢",
+      ),
     enabled: !!session,
     // The local save is the working copy (every change persists
     // through saveProgress); a focus/reconnect refetch must never
@@ -442,7 +465,7 @@ export function App() {
   }, [saveQuery.error, session, save]);
 
   const saveProgress = useMutation({
-    mutationFn: async (args: { token: string; payload: SavePayload; baseVersion?: number }) => {
+    mutationFn: async (args: { token: string; payload: SavePayload; baseVersion: number }) => {
       if (!args.token) throw new Error("未登录");
       return await api.saveProgress({
         token: args.token,
@@ -507,7 +530,12 @@ export function App() {
     saveProgressRef.current({
       token: sessionRef.current?.token ?? "",
       payload,
-      baseVersion: saveVersionRef.current ?? undefined,
+      // baseVersion is required server-side: always send the last
+      // acked version (0 for a fresh account's first save). If we
+      // somehow have none, 0 makes the server answer with a
+      // conflict and the onError path resyncs the freshest save
+      // instead of overwriting it.
+      baseVersion: saveVersionRef.current ?? saveRef.current?.version ?? 0,
     });
   };
 
@@ -2405,13 +2433,21 @@ function PetPanel(props: {
   const dungeonRunsLeft = PET_DUNGEON_RUNS_PER_DAY - dungeonRunsUsed;
 
   const claimIdle = () => {
-    if (idleCoins <= 0) return;
+    // Recompute at click time; the anchor only advances by the
+    // whole 30-minute blocks paid out, so the sub-30-minute
+    // remainder keeps accruing （零头保留）. Past the cap, over-cap
+    // time does not accrue （满后不再累计）.
+    const claim = idlePetClaim(save.petIdleAt, Date.now());
+    if (claim.coins <= 0) return;
     props.onChange({
       ...stripSave(save),
-      petCoins: save.petCoins + idleCoins,
-      petIdleAt: Date.now(),
+      petCoins: save.petCoins + claim.coins,
+      petIdleAt: claim.nextAnchor,
     });
-    setNotice(`领取挂机宠物币 +${idleCoins}，余额 ${save.petCoins + idleCoins} 个。挂机每 30 分钟攒 1 个，上限 ${PET_IDLE_CAP} 个，记得回来领。`);
+    setNotice(
+      `领取挂机宠物币 +${claim.coins}，余额 ${save.petCoins + claim.coins} 个。挂机每 30 分钟攒 1 个、上限 ${PET_IDLE_CAP} 个；不足 30 分钟的零头已保留继续攒` +
+        (claim.capped ? "；这次已攒满，满后的离线时间不再累计，记得早点回来领。" : "。"),
+    );
   };
 
   const decompose = (pet: PetInstance) => {
@@ -2680,7 +2716,8 @@ function PetPanel(props: {
               </span>
             </div>
             <div className="text-[11px] leading-snug text-[var(--dim)]">
-              不在线也攒：每 30 分钟 +1，上限 {PET_IDLE_CAP} 个（12 小时攒满）。
+              不在线也攒：每 30 分钟 +1，上限 {PET_IDLE_CAP} 个（12 小时攒满）；领取后不足 30
+              分钟的零头保留继续攒，攒满后不再累计、满后的离线时间不补。
               {idleCoins >= PET_IDLE_CAP ? "已经攒满了，快领走继续攒。" : ""}
             </div>
           </div>
@@ -3314,6 +3351,70 @@ function PetPanel(props: {
   );
 }
 
+
+// ---------- 元素反应说明 (2026-12-21) ----------
+// The reactions need no menu entry — they trigger automatically in
+// battle — but that was invisible: the only explanation sat at the
+// bottom of the weapon-core page. This guide now leads the codex,
+// sits over the pre-battle deck picker (where the player chooses
+// which elements to bring), and replaces the old gem-panel block.
+function ReactionGuide(props: { compact?: boolean }) {
+  const elementCards: { label: string; color: string; cards: string }[] = [
+    { label: "🔥 火", color: "#ff922b", cards: "小火球 · 爆裂火球 · 放逐之门 · 陨星坠落 · 古龙吐息" },
+    { label: "💧 水", color: "#4dabf7", cards: "迷雾领域 · 月蚀领域" },
+    { label: "🧊 冰", color: "#a5f3fc", cards: "冰锥术 · 恶魔齿轮" },
+    { label: "⚡ 雷", color: "#b197fc", cards: "闪电箭 · 雷电连锁" },
+    { label: "🌿 木", color: "#69db7c", cards: "藤蔓毒刺 · 月光藤蔓 · 世界树根须" },
+    { label: "🌪️ 风", color: "#5eead4", cards: "疾风波（风进池后，任意元素命中都会扩散）" },
+  ];
+  return (
+    <div className="gothic-panel p-3" aria-label="元素反应说明：不用选择，战斗中自动触发">
+      <h3 className="font-display text-sm font-bold">🌈 元素反应（5 种）· 系统看你释放的卡自动判定，可同时触发多个</h3>
+      <ol className="mt-1.5 flex flex-col gap-1 text-xs leading-relaxed text-[var(--dim)]">
+        <li>
+          <b className="text-[var(--text)]">① 放卡进连锁池：</b>
+          你每释放一张带元素的卡（普通卡、高级/传说卡、顶部 CD 自动重放都算），它的元素就进「连锁池」停留 10 秒
+          （「连锁延长」宝石可以更久），同元素再放会刷新。战斗右上角计数牌第二行能看到池里现在有哪些元素、各剩几秒。不用盯着怪物算附着。
+        </li>
+        <li>
+          <b className="text-[var(--text)]">② 系统自动判定，同时触发多个：</b>
+          一张带元素的卡打中怪物时，系统拿它的元素和连锁池里所有元素配对，能构成的反应全部同时触发。比如池里有水、雷、木，
+          你再放火卡打中怪，蒸发、超载、燃烧三个一起爆。池子里的元素不会被消耗，连续出牌就能连续触发；同一种反应对同一只怪有 1.2 秒间隔，
+          短时间连爆伤害会递减（100%→70%→50%…），防止多段技能刷爆。月光藤蔓、迷雾领域、月蚀领域的持续伤害也能这样触发（同样遵守 1.2 秒间隔与递减）。
+          风单独在池里不触发；扩散按池中非风元素个数分别结算，池里元素越多扩散打得越多。平A和宠物技能不是卡，不进池也不触发。
+        </li>
+        <li>
+          <b className="text-[var(--text)]">③ 看确认：</b>
+          触发时怪头顶飘大字牌（多个反应上下叠着飘，比如「💨 蒸发！-12,345」）并有专属音效；战斗右上角「🌈 元素反应 ×N · 最近：蒸发」
+          计数牌会增加，结算页也会显示本局触发次数。反应伤害按触发那一击实际打出的伤害折算，Boss 免伤照常生效。想练连招，去首页「训练营」打木桩。
+        </li>
+      </ol>
+      <div className={`mt-2 grid grid-cols-1 gap-2 @min-[560px]:grid-cols-2 ${props.compact ? "" : "@min-[860px]:grid-cols-3"}`}>
+        {REACTIONS.map((r) => (
+          <div
+            key={r.key}
+            className="rounded-xl border-[3px] px-2.5 py-2"
+            style={{ borderColor: r.color, background: "rgba(0,0,0,0.25)" }}
+          >
+            <div className="font-display text-[13px] font-bold" style={{ color: r.color }}>
+              {r.combo} → {r.name}
+            </div>
+            <p className="mt-0.5 text-[11px] leading-snug text-[var(--dim)]">{r.desc}</p>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex flex-col gap-0.5 text-[11px] leading-snug text-[var(--dim)]">
+        {elementCards.map((e) => (
+          <div key={e.label}>
+            <b style={{ color: e.color }}>{e.label}：</b>
+            {e.cards}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 // ---------- Gem panel （武器核心 · 宝石） ----------
 // User-fixed design (2026-12-18): the weapon core has 15 sockets
 // （攻击5 / 控制5 / 生存5), gems are drawn with coins in eight
@@ -3611,7 +3712,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
     { label: "⛓️ 控制时长", value: `+${Math.round(stats.ctrlDur * 100)}%` },
     { label: "🐌 减速强化", value: `+${Math.round(stats.slowPotency * 100)}%` },
     { label: "🛡️ 破抗", value: `-${Math.round(stats.shred)} 点` },
-    { label: "🫧 附着延长", value: `+${Math.round(stats.auraDur * 100)}%` },
+    { label: "🫧 连锁延长", value: `+${Math.round(stats.auraDur * 100)}%` },
     { label: "💨 击退强化", value: `+${Math.round(stats.knockback * 100)}%` },
     { label: "🩸 吸血", value: `${(stats.lifesteal * 100).toFixed(2)}%` },
     { label: "🏰 高塔血量", value: `+${(stats.towerHpPct * 100).toFixed(1)}%` },
@@ -4133,29 +4234,7 @@ function GemPanel(props: { save: SaveData; onChange: (next: SavePayload) => void
         )}
       </div>
 
-      <div className="gothic-panel p-3" aria-label="元素反应说明">
-        <h3 className="font-display text-sm font-bold">🌈 元素反应（5 种）</h3>
-        <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
-          怪物身上一次只挂一种元素附着（头顶有标记，持续 6 秒）。再用配对元素打中它就触发反应并消耗附着；
-          风单独打中不附着、也不触发，必须先有别的附着。带元素的卡：小火球/爆裂火球/陨星/古龙吐息/放逐之门是火，
-          迷雾/月蚀是水，冰锥/恶魔齿轮是冰，闪电箭/雷电连锁是雷，藤蔓/毒刺/根须是木，疾风波是风；
-          寒霜法杖平A带冰、古龙法杖带火、雷霆法杖带雷。站在迷雾/藤笼/毒刺/燃烧地面里也会挂上对应附着。
-        </p>
-        <div className="mt-2 grid grid-cols-1 gap-2 @min-[560px]:grid-cols-2 @min-[860px]:grid-cols-3">
-          {REACTIONS.map((r) => (
-            <div
-              key={r.key}
-              className="rounded-xl border-[3px] px-2.5 py-2"
-              style={{ borderColor: r.color, background: "rgba(0,0,0,0.25)" }}
-            >
-              <div className="font-display text-[13px] font-bold" style={{ color: r.color }}>
-                {r.combo} → {r.name}
-              </div>
-              <p className="mt-0.5 text-[11px] leading-snug text-[var(--dim)]">{r.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
+      <ReactionGuide />
     </section>
   );
 }
@@ -4613,7 +4692,7 @@ function RankPanel(props: {
           </>
         ) : (
           <>
-            按总战力排名：22 张卡的阶位全部计入（不管带不带）+ 当前装备的武器 + 抽奖加成 + 阵法三只宠物 + 武器核心宝石，满配 {formatPower(POWER_MAX_TOTAL)}。共{" "}
+            按总战力排名：22 张卡的阶位全部计入（不管带不带）+ 当前装备的武器 + 抽奖加成 + 阵法三只宠物 + 武器核心宝石 + 穿上的 6 件衣服，满配 {formatPower(POWER_MAX_TOTAL)}。共{" "}
             {lb.data?.totalPlayers ?? 0} 名玩家
             {lb.data?.myPowerRank ? `，你现在第 ${lb.data.myPowerRank} 名` : ""}。
           </>
@@ -4722,7 +4801,7 @@ function DeckPanel(props: {
       </div>
       <h3 className="font-display mt-5 text-base font-bold">普通卡成长（每星单独升阶 · 最高 100 阶）</h3>
       <p className="text-xs text-[var(--dim)]">
-        普通卡在战斗中由右下角倒计时随机发放（手牌上限 10 张；满手后右下角继续抽，抽到的直接丢弃、不存不合成，错过就没了），手牌未满前不提前合成，满 10 张时 3 张同名同星才自动合成升星，最高 4 星（1 星白、2 星蓝、3 星紫、4 星金，本局临时）；这里的阶位是永久成长，不同星数各自一条 1 → 100 阶、分别升阶，战斗里按手牌当前星数读对应阶位，换设备登录也不会丢。升阶消耗 4 + 当前阶位÷5 个碎片（1→2 阶 4 个，99→100 阶 23 个，升满一条约 1,346 个）；战力每条 5 阶 30,000、100 阶 60,000，6 张四星全满共 1,440,000。
+        普通卡在战斗中由右下角倒计时随机发放（你当前手牌上限 {currentHandLimit(save.lotteryLevels)} 张：新玩家基础 6 张，抽奖「手牌上限」3/5/8/10 级各 +1、最高 10 张；满手后右下角继续抽，抽到的直接丢弃、不存不合成，错过就没了），凑齐 3 张同名同星立刻自动合成升星（不用等满手，连锁合成），最高 4 星（1 星白、2 星蓝、3 星紫、4 星金，本局临时）；这里的阶位是永久成长，不同星数各自一条 1 → 100 阶、分别升阶，战斗里按手牌当前星数读对应阶位，换设备登录也不会丢。升阶消耗 4 + 当前阶位÷5 个碎片（1→2 阶 4 个，99→100 阶 23 个，升满一条约 1,346 个）；战力每条 5 阶 30,000、100 阶 60,000，6 张四星全满共 1,440,000。
       </p>
       <div className="mt-2 grid grid-cols-4 gap-1 @min-[640px]:grid-cols-6 @min-[1024px]:grid-cols-8">
         {NORMAL_CARDS.flatMap((card) =>
@@ -4784,8 +4863,21 @@ function AuthScreen(props: {
 
   const auth = useMutation({
     mutationFn: async (vars: { username: string; password: string }) => {
-      if (mode === "register") return await api.register(vars);
-      return await api.login(vars);
+      // Timeout (2026-12-22): a hung login/register request must
+      // surface as an error the player can retry, not a button
+      // stuck pending forever. A register that timed out may still
+      // have created the account server-side — say so.
+      if (mode === "register")
+        return await withTimeout(
+          api.register(vars),
+          15000,
+          "注册请求超时，网络可能太慢。若账号其实已创建，切到「登录」试试。",
+        );
+      return await withTimeout(
+        api.login(vars),
+        15000,
+        "登录请求超时，网络可能太慢，检查网络后再试一次。",
+      );
     },
     onSuccess: (data) => props.onAuthed(data.token, data.username, data.save),
     onError: (e) => setError(e.message),
@@ -5047,7 +5139,7 @@ function DeckScreen(props: {
           本关末波三层抗性：小怪术法护体 {smallBuff.coreWardPct}%（后期最高 98%，常规伤害打不死、靠武器核心「术法灭小」概率秒杀）；
           精英韧性 {eliteBuff.eliteWardPct}%、抗控 {eliteBuff.ctrlResist}%（后期最高 60%/78%，不吃秒杀，靠高塔硬抗、控制链拖住、传说卡多轮灌死）；
           Boss 在整体强度外另有一档（本关生命 ×{scaling.bossExtraHpMult.toFixed(2)}、伤害 ×{scaling.bossExtraDmgMult.toFixed(2)}，
-          前期为削弱档、后期最高 +35%/+25%），常驻比例免伤 {scaling.bossWardPct}%（1 关 {Math.round(BOSS_WARD_BASE * 100)}% → 200 关 {Math.round(BOSS_DAMAGE_IMMUNITY * 100)}%，
+          前期为削弱档、后期最高 +62%/+25%），常驻比例免伤 {scaling.bossWardPct}%（1 关 {Math.round(BOSS_WARD_BASE * 100)}% → 200 关 {Math.round(BOSS_DAMAGE_IMMUNITY * 100)}%，
           每一击都先免疫掉该比例再扣血，抗控 {bossBuff.ctrlResist}%、最高 85%），后期两张传说卡秒不掉，必须走倒计时/CD 循环；同一张卡叠多道循环时，
           后叠的循环强度逐道递减（第二道 78%、第三道 61%……）。
           卡牌碎片 🧩 {props.fragments}，可在卡面下方直接升阶。
@@ -5070,7 +5162,8 @@ function DeckScreen(props: {
       </aside>
       {/* Right: the 16 skill cards as modeled faces with ranks */}
       <div className="slim-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-4 @min-[640px]:pt-3">
-        <h3 className="font-display text-base font-bold">
+        <ReactionGuide compact />
+        <h3 className="font-display mt-3 text-base font-bold">
           选择 8 张高级卡带入本关（已选 {props.deck.length} / 8）
         </h3>
         <div className="mt-2 grid grid-cols-4 gap-1 @min-[768px]:grid-cols-6 @min-[1280px]:grid-cols-8">
@@ -5252,6 +5345,7 @@ function CodexPanel(props: { save: SaveData }) {
   const seenSet = new Set(save.seenMonsters);
   return (
     <section aria-label="图鉴" className="mt-3 flex flex-col gap-4">
+      <ReactionGuide />
       <div>
         <h3 className="font-display text-base font-bold">怪物图鉴（已遇见 {save.seenMonsters.length} / {Object.keys(MONSTER_TYPES).length}）</h3>
         <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
@@ -5262,10 +5356,10 @@ function CodexPanel(props: { save: SaveData }) {
           主要靠武器核心（术法核心）的「术法灭小」宝石让平 A 概率直接秒杀，卡牌负责控制拖时间；
           <b>普通怪</b>不吃秒杀、也没有护体/韧性，靠平 A 与卡牌正常打死，血量与伤害随强度曲线同步爬坡；
           <b>精英</b>不吃秒杀，生命最高 +750%、<b>精英韧性</b>最高免疫 60% 常规伤害、抗控最高 78%、伤害最高 +20%、移速最高 +15%，
-          只能靠高塔血量硬抗、削抗加控制链拖住、传说卡多轮 CD 把伤害灌死；<b>Boss</b>也不吃秒杀，在强度曲线之外另有一档（前期为削弱档：生命 ×0.70、伤害 ×0.75，150 关后最高 +35% 生命、+25% 伤害），精英占比也随关卡爬坡（前期约为后期四成），
+          只能靠高塔血量硬抗、削抗加控制链拖住、传说卡多轮 CD 把伤害灌死；<b>Boss</b>也不吃秒杀，在强度曲线之外另有一档（前期为削弱档：生命 ×0.70、伤害 ×0.75，150 关后最高 +62% 生命、+25% 伤害），精英占比也随关卡爬坡（前期约为后期四成），
           常驻<b>比例免伤</b>（1 关 {Math.round(BOSS_WARD_BASE * 100)}% → 30 关 22% → 65 关 39% → 100 关 56% → 150 关 82% → 200 关末波 {Math.round(BOSS_DAMAGE_IMMUNITY * 100)}%，每一击都先免疫掉该比例再扣血，从出场到死亡一直有），
           两张传说卡直接秒不掉，必须走倒计时/CD 循环；同一张卡叠多道循环时后叠的强度逐道递减（78%/道）。所有怪物另有平 A 减伤（最高 35%）；Boss 抗控最高 85%，只有 150 关后最后一波的 Boss
-          完全免疫硬控制（减速仍有效）。每关只有一只骨龙 Boss，只在最后一波出现。被硬控的怪物不能移动、不能攻击，还会持续掉血。
+          完全免疫硬控制（减速仍有效）。每关第 30 波（最后一波）只有一只骨龙 Boss。被硬控的怪物不能移动、不能攻击，还会持续掉血。
         </p>
         <div className="mt-2 grid grid-cols-1 gap-2 @min-[640px]:grid-cols-2 @min-[1024px]:grid-cols-3">
           {Object.values(MONSTER_TYPES).map((m) => {
@@ -5311,7 +5405,7 @@ function CodexPanel(props: { save: SaveData }) {
       <div>
         <h3 className="font-display text-base font-bold">普通卡图鉴（共 {NORMAL_CARDS.length} 张 · 含永久阶位）</h3>
         <p className="mt-1 text-xs text-[var(--dim)]">
-          战斗中由倒计时随机发放（手牌上限 10 张，满手继续抽、抽到直接丢弃）；阶位是永久成长，星级是本局内满手时 3 张同名同星自动合成的临时强化（最高 4 星：1 白、2 蓝、3 紫、4 金），以永久阶位为基础。图鉴只供查看，升阶请去「卡牌选择」。
+          战斗中由倒计时随机发放（你当前手牌上限 {currentHandLimit(save.lotteryLevels)} 张：新玩家基础 6 张，抽奖「手牌上限」3/5/8/10 级各 +1、最高 10 张；满手继续抽、抽到直接丢弃）；阶位是永久成长，星级是本局内凑齐 3 张同名同星立刻自动合成的临时强化（最高 4 星：1 白、2 蓝、3 紫、4 金），以永久阶位为基础。图鉴只供查看，升阶请去「卡牌选择」。
         </p>
         <div className="mt-2 grid grid-cols-1 gap-2 @min-[640px]:grid-cols-2 @min-[1024px]:grid-cols-3">
           {NORMAL_CARDS.map((c) => {
@@ -5472,6 +5566,18 @@ function ResultScreen(props: {
         <div className="gothic-panel mt-5 w-full p-4 text-left text-sm leading-7">
           <div>
             击杀金币：<b className="text-[var(--accent-2)]">🪙 +{r.coinsEarned}</b>
+          </div>
+          <div aria-label={`本局元素反应触发 ${r.reactionCount} 次`}>
+            🌈 元素反应：<b className="text-[var(--accent-2)]">触发 {r.reactionCount} 次</b>
+            {r.reactionCount > 0 ? (
+              <span className="text-[var(--dim)]">
+                （{REACTIONS.filter((x) => (r.reactionCounts[x.key] ?? 0) > 0)
+                  .map((x) => `${x.name}×${r.reactionCounts[x.key]}`)
+                  .join(" · ")}）
+              </span>
+            ) : (
+              <span className="text-[var(--dim)]">（连着释放不同元素的卡进连锁池，再放配对卡命中，系统自动同时触发，图鉴里有五种配对说明）</span>
+            )}
           </div>
           {!r.dungeon && !r.challenge && (
             <>

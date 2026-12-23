@@ -20,14 +20,14 @@ export const SKILL_CARDS: SkillCard[] = [
   { id: 1, name: "月光藤蔓", tier: "高级", type: "控制", cd: 11, target: "position", desc: "藤蔓破土交织成牢笼困住一片怪物，空中怪物同样被伸高的藤蔓缠住：缠绕减速、持续掉血并削控制抵抗", icon: "🌿" },
   { id: 2, name: "恶魔齿轮", tier: "高级", type: "控制", cd: 12, target: "position", desc: "释放位置上方浮现紫黑恶魔头，吐出锁链相连的冰蓝齿轮砸落地面；齿轮碰到的怪物全部冻结（Boss 也一样），齿轮停留数秒后被锁链拉回恶魔嘴中，沿途再冻一片；恶魔头不会消失，会一直挂在原地待命，冷却一到就再次吐出齿轮；升阶增加齿轮数量与停留时长", icon: "⚙️" },
   { id: 3, name: "圣光锁链", tier: "高级", type: "控制", cd: 13, target: "target", desc: "地面圣光阵法成形后，五条锁链从地面伸出锁住同一只怪不能移动和攻击，并削减它的控制抵抗", icon: "⛓️" },
-  { id: 4, name: "迷雾领域", tier: "高级", type: "控制", cd: 14, target: "position", desc: "固定迷雾：怪物减速，远程攻击容易落空", icon: "🌫️" },
+  { id: 4, name: "迷雾领域", tier: "高级", type: "控制", cd: 14, target: "position", desc: "固定迷雾：怪物减速、远程攻击容易落空，并持续受到水雾侵蚀伤害（持续伤害也能按连锁池触发元素反应）", icon: "🌫️" },
   { id: 5, name: "爆裂火球", tier: "高级", type: "伤害", cd: 9, target: "position", desc: "指定位置爆炸，命中怪物持续燃烧", icon: "🔥" },
   { id: 6, name: "雷电连锁", tier: "高级", type: "伤害", cd: 10, target: "target", desc: "闪电在多只怪之间连锁，并麻痹命中怪物", icon: "⚡" },
   { id: 7, name: "奥术箭雨", tier: "高级", type: "伤害", cd: 13, target: "position", desc: "主角从左侧连射奥术箭，沿抛物线飞入固定区域多段打击，附带百分比生命伤害", icon: "🏹" },
   { id: 8, name: "精灵贯穿箭", tier: "高级", type: "伤害", cd: 11, target: "line", desc: "左侧展开法阵，三支贯穿箭依次拉弓射出，贯穿整排怪物", icon: "➶" },
   { id: 9, name: "时间停滞", tier: "传说", type: "控制", cd: 34, target: "full", desc: "全屏怪物停滞，不能移动不能攻击（Boss 大幅减速）", icon: "⏳" },
   { id: 10, name: "世界树根须", tier: "传说", type: "控制", cd: 32, target: "full", desc: "每只怪脚下都窜出粗大根须缠绕捆绑，缠绕期间持续消耗掉血", icon: "🌳" },
-  { id: 11, name: "月蚀领域", tier: "传说", type: "控制", cd: 30, target: "position", desc: "月蚀领域内怪物受到的卡牌伤害大幅增加", icon: "🌘" },
+  { id: 11, name: "月蚀领域", tier: "传说", type: "控制", cd: 30, target: "position", desc: "月蚀领域内怪物受到的卡牌伤害大幅增加，并持续受到月蚀侵蚀伤害（持续伤害也能按连锁池触发元素反应）", icon: "🌘" },
   { id: 12, name: "放逐之门", tier: "传说", type: "控制", cd: 36, target: "target", desc: "召唤地狱之门，门中锁链伸出将锁定的精英怪拖入地狱，数秒后放回并受到重创", icon: "🌀" },
   { id: 13, name: "陨星坠落", tier: "传说", type: "伤害", cd: 34, target: "full", desc: "五颗陨星拖着流动的火焰高低错落、接连坠落覆盖全场，全屏伤害，落地后多处岩浆池并排铺满地面持续灼烧", icon: "☄️" },
   { id: 14, name: "圣光审判", tier: "传说", type: "伤害", cd: 36, target: "full", desc: "光明巨剑从天而降、垂直插在场地正中——下落时只有巨剑本身，插地瞬间才引发全屏审判，对精英和 Boss 额外增伤", icon: "✨" },
@@ -78,6 +78,36 @@ export const NORMAL_FIRE_R = [64, 112, 118, 118];
 export const NORMAL_THORN_R = [78, 128, 140, 620];
 export const NORMAL_POISON_R = [72, 118, 128, 640];
 export const NORMAL_WIND_R = [90, 145, 190, 600];
+
+// Full-field cards (user, 2026-12-22: 全屏伤害的卡牌无需给手指的
+// 范围提示框）: while dragging one of these, Battle shows NO range
+// hint at the finger — no full-screen dashed frame, no range ring,
+// no landing box, no ground-band highlight or snap guide. Only the
+// card ghost and the 松手释放/松手取消 label follow the finger;
+// release, element cost, CD loops and effects are unchanged.
+// Membership follows the engine's real hit tests (castSkillAt /
+// castNormalAt in engine.ts), not the card-face wording:
+//   skill target "full" — 时间停滞 / 世界树根须 / 陨星坠落 /
+//     圣光审判 / 古龙吐息 hit or bind every monster on the field;
+//   skill target "line" — 精灵贯穿箭 / 终焉之箭 pierce the whole
+//     road width (every monster in the row, |m.y - groundY| < 85);
+//   normal 4★ forms — 冰锥术全屏冻结 (r=1250 blast), 藤蔓毒刺地面
+//     长满 (r=620 zone centred mid-field), 闪电箭全屏雷暴 (every
+//     monster struck), 毒雾全屏满层 (r=640 zone centred mid-field),
+//     疾风波三阵龙卷 (funnels travel the whole road, every monster
+//     reached is gusted).
+// Everything else keeps its finger range preview, whose radius
+// mirrors the engine (Battle.previewRadius): position/target skill
+// cards, normal cards at 1-3★, and 小火球 4★ (three local bursts,
+// not full-field).
+export function isFullFieldCard(kind: "skill" | "normal", id: number, star = 1): boolean {
+  if (kind === "skill") {
+    const target = SKILL_CARDS.find((c) => c.id === id)?.target;
+    return target === "full" || target === "line";
+  }
+  return star >= 4 && [2, 3, 4, 5, 6].includes(id);
+}
+
 // 藤蔓毒刺 ground-spike damage per second while a monster stands on
 // the thorns, and (3★+) the poison each stack ticks for.
 export function thornSpikeDps(star: number, rank: number): number {
@@ -173,10 +203,16 @@ export interface MonsterType {
 // landing in full on the first Boss: it starts as a discount
 // (x0.70 HP / x0.75 damage — early Boss HP otherwise doubles by
 // level 3 on log growth alone and walls a new account), crosses
-// x1.00 around level 80, and reaches +35%/+25% at level 150.
+// x1.00 around level 80, and reaches +62%/+25% at level 150
+// (HP tier raised 1.35 -> 1.62 on 2026-12-21: with card-pool
+// multi-reactions a full-build double-crit double-vulnerability
+// two-legendary volley removed 51.4% of the level-200 Boss).
 // Permanent proportional immunity
 // climbs 10% (level 1) -> 22% (30) -> 39% (65) -> 56% (100) ->
-// 82% (150) -> 88% (200). Control resistance and the three-layer
+// 82% (150) -> 90% (200, raised from 88% in the same pass; the
+// volley above now removes 40.5% and a pre-stacked-loop full
+// build needs 131-178 s of CD rounds — multi-round, no one-shot).
+// Control resistance and the three-layer
 // resistances （术法护体 / 精英韧性 / 平A减伤） likewise only grow
 // into their late caps (monsterBuffs), so the early game teaches
 // the loop and farms resources while the late game keeps the full
@@ -185,10 +221,10 @@ export const MONSTER_STRENGTH_MULT = 5; // late-game overall threat cap
 export const MONSTER_STRENGTH_FULL_LEVEL = 150;
 export const MONSTER_HP_MULT = Math.sqrt(MONSTER_STRENGTH_MULT); // late cap ≈2.236
 export const MONSTER_DMG_MULT = Math.sqrt(MONSTER_STRENGTH_MULT); // late cap ≈2.236
-export const BOSS_EXTRA_HP_MULT = 1.35; // late cap, ramped in below
+export const BOSS_EXTRA_HP_MULT = 1.62; // late cap, ramped in below (was 1.35 pre-multi-reaction)
 export const BOSS_EXTRA_DMG_MULT = 1.25; // late cap, ramped in below
 export const BOSS_WARD_BASE = 0.1; // level-1 Boss permanent immunity
-export const BOSS_WARD_MAX = 0.88; // level-200 Boss permanent immunity
+export const BOSS_WARD_MAX = 0.90; // level-200 Boss permanent immunity (was 0.88)
 export const BOSS_CTRL_RESIST_MAX = 85;
 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
@@ -216,8 +252,7 @@ export function monsterStrengthSplit(level: number): number {
 
 // Boss extra tier, ramped: a discount on the first Bosses
 // (x0.70 HP / x0.75 damage), crossing x1.00 around level 80 and
-// reaching the full x1.35 HP / x1.25 damage from level 150 on
-// (200 unchanged).
+// reaching the full x1.62 HP / x1.25 damage from level 150 on.
 export function bossExtraHpMult(level: number, wave = 30): number {
   return 0.7 + (BOSS_EXTRA_HP_MULT - 0.7) * Math.pow(monsterStrengthProgress(level, wave), 1.1);
 }
@@ -226,8 +261,8 @@ export function bossExtraDmgMult(level: number, wave = 30): number {
 }
 
 // Boss permanent proportional immunity in percent. Always on from
-// the first Boss, but only 10% there; the last six points arrive
-// across 150-200 so the level-200 Boss keeps its full 88%.
+// the first Boss, but only 10% there; the last eight points arrive
+// across 150-200 so the level-200 Boss keeps its full 90%.
 export function bossWardPct(level: number, wave = 30): number {
   const q = Math.pow(monsterStrengthProgress(level, wave), 1.1);
   const tail = clamp01((Math.max(1, level) - MONSTER_STRENGTH_FULL_LEVEL) / 50);
@@ -237,8 +272,8 @@ export function bossWardPct(level: number, wave = 30): number {
 // Base HP / damage / shield on the x40 balance scale (see the
 // balance note above TOWER_BASE_HP). Level growth multiplies these
 // in engine spawnMonster, and levelScaling folds in the strength
-// curve above, so at level 200 wave 30 the 骨龙 still ends at
-// ~13,980,000 HP with 88% permanent immunity hitting the tower
+// curve above, so at level 200 wave 30 the 骨龙 ends at
+// ~16,780,000 HP with 90% permanent immunity hitting the tower
 // for ~36,400 raw (~20,400 through a full build's 44% armor),
 // while level 1 monsters sit slightly below their pre-x5 values.
 export const MONSTER_TYPES: Record<string, MonsterType> = {
@@ -546,13 +581,13 @@ export function buildWaves(level: number): string[][] {
 //          applies to every hit from the first Boss on, and on top
 //          of the strength curve it carries one extra tier — both
 //          ramped with progress (bossExtraHpMult / bossWardPct
-//          above): extra HP/damage ~+0% early up to +35%/+25% from
-//          level 150, immunity 10% -> 88%, control resistance up
+//          above): extra HP/damage ~+0% early up to +62%/+25% from
+//          level 150, immunity 10% -> 90%, control resistance up
 //          to 85%. Nothing about the Boss lands in full early.
 // Shared effects:
 //   hpPct      — +% max HP (shared up to +200%, then tier extras;
 //                the Boss's total is then multiplied by its ramped
-//                extra-HP tier, +508% at 200/30);
+//                extra-HP tier, +629% at 200/30);
 //   ctrlResist — elites up to 78%, bosses up to 85%; control cards
 //                and the 破抗 gem shred it back down;
 //   ctrlImmune — full hard-control immunity, ONLY for the final-wave
@@ -561,7 +596,7 @@ export function buildWaves(level: number): string[][] {
 //   coreWardPct— 小怪 only, conventional-damage cut (up to 98%);
 //   eliteWardPct— 精英 only late conventional-damage cut (up to 60%);
 //   bossWardPct — Boss only permanent proportional immunity on every
-//                hit, 10% on the first Boss up to 88% at 200/30;
+//                hit, 10% on the first Boss up to 90% at 200/30;
 //   damageMul  — 精英 late damage multiplier (up to x1.20) and the
 //                Boss's ramped extra tier (x1.00 early -> x1.25);
 //   speedMul   — 精英 / Boss late speed multiplier, so the two tiers
@@ -596,8 +631,8 @@ export function monsterBuffs(level: number, wave: number, tier: string): Monster
   if (tier === "Boss") {
     hpPct += Math.round(150 * Math.pow(late, 1.2));
     // Boss extra tier, ramped with the strength curve: x0.70 on
-    // the first Boss, the full x1.35 from level 150 on
-    // (200/30 +350% -> +508%, unchanged).
+    // the first Boss, the full x1.62 from level 150 on
+    // (200/30 +350% -> +629%).
     hpPct = Math.round(((1 + hpPct / 100) * bossExtraHpMult(level, wave) - 1) * 100);
   }
   const aaResist = Math.round(35 * Math.pow(p, 1.2));
@@ -642,14 +677,14 @@ export const SKILL_NUMBERS: Record<number, SkillNumbers> = {
   1: { ctrl: 5, shred: 15, zoneDps: 480 }, // 月光藤蔓 A： 缠绕消耗
   2: { dmg: 2200, ctrl: 1.6, shred: 10 }, // 恶魔齿轮： 齿轮砸落伤害 + 接触冻结（齿轮数/停留时长随阶位，见 engine)
   3: { ctrl: 3, shred: 25 }, // 圣光锁链 A： 束缚削抗
-  4: { ctrl: 6 }, // 迷雾领域 A： 减速落空
+  4: { ctrl: 6, zoneDps: 420 }, // 迷雾领域 A： 减速落空 + 水雾持续侵蚀（tick 带水元素触发反应）
   5: { dmg: 4800, shieldMul: 1.5, zoneDps: 1000 }, // 爆裂火球 A： 爆炸燃烧（zoneDps = 燃烧/秒）
   6: { dmg: 3600, eliteMul: 1.3, ctrl: 0.6 }, // 雷电连锁 A： 连锁麻痹（ctrl = 麻痹秒数）
   7: { zoneDps: 1200, pct: 0.01 }, // 奥术箭雨 A： 多段百分比（pct = 每秒最大生命 %)
   8: { dmg: 2600, shieldMul: 2 }, // 精灵贯穿箭 C： 多重贯穿箭（dmg = 每支）
   9: { ctrl: 3, shred: 20 }, // 时间停滞 A： 全屏停滞
   10: { ctrl: 2.5, shred: 20 }, // 世界树根须 A： 全屏缠绕消耗
-  11: { vuln: 0.3, ctrl: 6 }, // 月蚀领域 C： 月蚀增伤（领域内卡牌伤害 +30%)
+  11: { vuln: 0.3, ctrl: 6, zoneDps: 900 }, // 月蚀领域 C： 月蚀增伤（领域内卡牌伤害 +30%）+ 月蚀持续侵蚀（tick 带水元素触发反应）
   // Legendary damage was cut on 2026-12-20 together with the Boss's
   // permanent proportional immunity (user: balance BOTH sides —
   // lower legendaries AND buff the Boss, neither alone). Flat/zone
@@ -842,19 +877,48 @@ export const LEVEL_REWARD = (levelIndex: number) => 100 + Math.round(Math.sqrt(l
 // 3s tuning — the first 高级 skill card takes a few minutes of
 // draws and merges to afford, legendaries later still.
 export const NORMAL_CARD_INTERVAL = 8;
-// In-battle hand cap (user rule, 2026-12-20): hard cap of 10 normal
-// cards. The draw timer keeps running on a full hand and a card
-// drawn at 10/10 is discarded outright （不存、不合成、错过就没了）.
-// Merging never happens early: 3 same name+star only fuse (chaining
-// included) once a draw fills the hand to 10.
-export const NORMAL_HAND_LIMIT = 10;
+// In-battle hand cap (user rule, 2026-12-21): a new player starts
+// at 6 normal cards; the 抽奖「手牌上限」bonus raises it slowly to
+// 10 (Lv0-2: 6, Lv3-4: 7, Lv5-7: 8, Lv8-9: 9, Lv10: 10 — see
+// handLimitForLevel). The draw timer keeps running on a full hand
+// and a card drawn into a full hand is discarded outright （不存、
+// 不合成、错过就没了）. Merging is immediate （三张立刻合成）: 3 same
+// name+star in hand fuse at once (chaining included), full hand or
+// not; only the card drawn into an already-full hand is discarded
+// unmerged.
+export const NORMAL_HAND_LIMIT_BASE = 6;
+export const NORMAL_HAND_LIMIT_MAX = 10;
 
-// ---------- elements （金木水火土） & particles （颗粒） ----------
+// Hand cap for a 抽奖「手牌上限」level (0-10). Thresholds at
+// Lv3/5/8/10, +1 card each: 6 -> 7 -> 8 -> 9 -> 10.
+export function handLimitForLevel(level: number): number {
+  const lv = Math.max(0, Math.min(10, Math.floor(level) || 0));
+  if (lv >= 10) return 10;
+  if (lv >= 8) return 9;
+  if (lv >= 5) return 8;
+  if (lv >= 3) return 7;
+  return NORMAL_HAND_LIMIT_BASE;
+}
+
+// Next level at which the hand cap grows (null at max), so the
+// lottery card can always show what the next threshold buys —
+// levels between thresholds are never a silent dead档.
+export function handLimitNextThreshold(
+  level: number,
+): { level: number; limit: number } | null {
+  const lv = Math.max(0, Math.min(10, Math.floor(level) || 0));
+  for (const threshold of [3, 5, 8, 10]) {
+    if (lv < threshold) return { level: threshold, limit: handLimitForLevel(threshold) };
+  }
+  return null;
+}
+
+// ---------- elements （金木水火土风） & particles （颗粒） ----------
 // Gaining a normal card grants particles of that card's element;
 // merging grants bonus particles; every 10 particles convert into 1
-// whole element (overflow particles are kept). A skill card's FIRST
-// manual cast in a battle consumes whole elements (SKILL_COSTS); its
-// automatic re-casts from the top bar are free.
+// whole element (overflow particles are kept). EVERY manual cast
+// of a skill card consumes whole elements (SKILL_COSTS); only the
+// automatic CD-loop re-casts from the top bar are free.
 // Six elements: the classic 金木水火土 plus 风 (wind), added when
 // 击退波 was redesigned into the wind card 疾风波. No skill card
 // costs wind yet — wind particles/elements simply accumulate from
@@ -889,8 +953,8 @@ export const NORMAL_ELEMENT: Record<number, ElementKey> = {
   6: "wind", // 疾风波（风系）
 };
 
-// Whole-element cost of a skill card's first manual cast per battle
-// (user-fixed table). Auto re-casts never consume elements.
+// Whole-element cost charged on EVERY manual cast of a skill card
+// (user-fixed table). Auto CD-loop re-casts never consume elements.
 export const SKILL_COSTS: Record<number, Partial<Record<ElementKey, number>>> = {
   1: { wood: 3, water: 2 }, // 月光藤蔓
   2: { water: 4, metal: 1 }, // 恶魔齿轮
@@ -1041,12 +1105,36 @@ export const PET_DUNGEON_REWARD = 40;
 export const PET_DUNGEON_RUNS_PER_DAY = 3;
 export const PET_DUNGEON_DROPS_PER_RUN = 8;
 // 挂机： 1 coin per 30 minutes, accrual capped at 24 (12 hours).
+// Claiming only advances the anchor by the whole 30-minute blocks
+// actually paid out, so a sub-30-minute remainder keeps accruing
+// toward the next coin （零头保留）. Once the cap is full, further
+// offline time does NOT accrue （满后不再累计）: a claim that pays
+// the cap after over-cap time resets the anchor to now, and the
+// panel copy says so.
 export const PET_IDLE_MS_PER_COIN = 30 * 60 * 1000;
 export const PET_IDLE_CAP = 24;
 
 export function idlePetCoins(lastClaimAt: number, now: number): number {
   if (!lastClaimAt || lastClaimAt > now) return 0;
   return Math.min(PET_IDLE_CAP, Math.floor((now - lastClaimAt) / PET_IDLE_MS_PER_COIN));
+}
+
+// One idle claim: coins paid plus the anchor to store. Below the
+// cap the anchor moves forward by exactly coins x 30min, keeping
+// the remainder; past the cap the over-cap time is dropped
+// （满后不再累计） and the anchor restarts at `now`.
+export function idlePetClaim(
+  lastClaimAt: number,
+  now: number,
+): { coins: number; nextAnchor: number; capped: boolean } {
+  if (!lastClaimAt || lastClaimAt > now) return { coins: 0, nextAnchor: lastClaimAt, capped: false };
+  const raw = Math.floor((now - lastClaimAt) / PET_IDLE_MS_PER_COIN);
+  if (raw > PET_IDLE_CAP) return { coins: PET_IDLE_CAP, nextAnchor: now, capped: true };
+  return {
+    coins: raw,
+    nextAnchor: lastClaimAt + raw * PET_IDLE_MS_PER_COIN,
+    capped: raw >= PET_IDLE_CAP,
+  };
 }
 
 // 分解 refund: half the shop price back, plus realm/points value —
@@ -1078,6 +1166,19 @@ export function normalRankRangeMult(rank: number): number {
   return r <= RANK_MAX ? 1 + 0.05 * (r - 1) : 1.2 + 0.005 * (r - RANK_MAX);
 }
 
+// Single source of truth for the ground-zone radius of 藤蔓毒刺 (3)
+// and 毒雾 (5): the engine's cast zone and the Battle drag-preview
+// ring both call this, so preview == actual at every rank/star.
+// 4-star forms cover the whole road at their fixed base radius;
+// 1-3 stars grow only by the capped normalRankRangeMult (100阶 =
+// 1.675x), never the old uncapped 1 + 0.05*(rank-1) (100阶 = 5.95x)
+// the engine used while the preview already showed the cap.
+export function normalZoneRadius(cardId: number, star: number, rank: number): number {
+  const table = cardId === 3 ? NORMAL_THORN_R : NORMAL_POISON_R;
+  const base = table[star - 1] ?? (cardId === 3 ? 78 : 72);
+  return star >= 4 ? base : base * normalRankRangeMult(rank);
+}
+
 // ---------- 暴击上限 (crit caps, 2026-12-20, user: 压暴伤上限，
 // 别让终焉一发秒 Boss，平衡暴击堆叠） ----------
 // Crit rate / crit damage stack from THREE systems (lottery +
@@ -1103,22 +1204,27 @@ export function normalRankRangeMult(rank: number): number {
 // So the cap is gone and Bosses instead immunize a permanent
 // share of every conventional damage instance from spawn to
 // death — 10% on the first Boss, ramping with the strength curve
-// to 88% at level 200 wave 30 (the x5 + Boss extra tier only land
+// to 90% at level 200 wave 30 (the x5 + Boss extra tier only land
 // in full late; see monsterStrengthMult / bossWardPct above)
 // (monsterBuffs bossWardPct; BOSS_DAMAGE_IMMUNITY is that late
 // maximum) — 平A, skill and normal cards, DoT, control drain,
-// reactions, pet damage, %-of-max-HP damage and banish return
-// damage alike — while legendary flat/zone damage came down 10%
+// pet damage, %-of-max-HP damage and banish return damage alike;
+// reaction damage settles clean off the triggering hit's actual
+// dealt damage, so the ward is honoured exactly once there too —
+// while legendary flat/zone damage came down 10%
 // and legendary %-of-max-HP damage 50-67% at the same time
 // (SKILL_NUMBERS), sustained DoT/control ticks halved, and
 // same-card CD loops stack with diminishing returns
 // (LOOP_STACK_FACTOR). Neither side carries the balance alone:
 // the two strongest legendaries （终焉之箭 + 放逐之门） at full
-// build vs the level-200 Boss (13,980,506 HP, 88% immunity,
-// after the x5 strength split + Boss extra tier) remove 562,685
-// (4.0%) non-crit, and 1,832,635 (13.1%) even when both crit
-// under 月蚀 + 麒麟 double vulnerability — the countdown/CD
-// loops have to run for several rounds, which is the design. Training dummies are exempt so the camp still
+// build vs the level-200 Boss removed 4.0% non-crit and 13.1%
+// double-crit under 月蚀 + 麒麟 double vulnerability at the old
+// 13,980,506 HP / 88% immunity. Card-pool multi-reactions
+// (2026-12-21) pushed a 陨星+终焉 double-crit double-vulnerability
+// volley with a full pool to 51.4%, so the Boss tier was raised
+// instead of nerfing reactions: 16.78M HP / 90% immunity, volley
+// 40.5%, pre-stacked-loop full-build kill 131-178 s — the
+// countdown/CD loops still run for several rounds, by design. Training dummies are exempt so the camp still
 // shows true card numbers; elites get 精英韧性 instead (see
 // monsterBuffs), and no instant-kill effect ever applies to a
 // Boss or an elite.
@@ -1129,7 +1235,7 @@ export const CRIT_DMG_BONUS_CAP = 0.5; // multiplier cap 200%
 export const CRIT_RATE_FULL = 0.3;
 export const CRIT_RATE_EXCESS_RATE = 1 / 2;
 export const CRIT_RATE_CAP = 0.5;
-export const BOSS_DAMAGE_IMMUNITY = BOSS_WARD_MAX; // 0.88, level-200 cap
+export const BOSS_DAMAGE_IMMUNITY = BOSS_WARD_MAX; // 0.90, level-200 cap
 // Same-card CD-loop stacking diminishing returns (2026-12-20): the
 // first loop of a card is full strength, each additional loop of
 // the SAME card multiplies damage / control / %-of-max-HP / shred
@@ -1242,7 +1348,7 @@ export const LOTTERY_BONUSES: LotteryBonus[] = [
   { key: "towerArmor", name: "高塔减伤", quality: "purple", icon: "🧱", perLevel: 2, unit: "%", desc: "高塔受到的伤害降低" },
   // 蓝 6
   { key: "openingParticles", name: "开局颗粒", quality: "blue", icon: "🌱", perLevel: 1, unit: "flat", desc: "每局开局六种元素各多得颗粒" },
-  { key: "handLimit", name: "手牌上限", quality: "blue", icon: "🖐️", perLevel: 0, unit: "special", desc: "普通卡手牌上限固定 10 张，满手才合成升星；满手后右下角继续抽，抽到的直接丢弃" },
+  { key: "handLimit", name: "手牌上限", quality: "blue", icon: "🖐️", perLevel: 0, unit: "special", desc: "普通卡手牌上限：新玩家基础 6 张，本加成 0–2 级 6 张、3–4 级 7 张、5–7 级 8 张、8–9 级 9 张、10 级 10 张；凑齐 3 张同名同星立刻合成升星，满手后右下角继续抽，抽到的直接丢弃" },
   { key: "waveHeal", name: "波次回复", quality: "blue", icon: "🌊", perLevel: 0.4, unit: "%", desc: "每守住一波，高塔回复生命" },
   { key: "splashRadius", name: "溅射范围", quality: "blue", icon: "💦", perLevel: 4, unit: "%", desc: "爆裂/月蚀/古龙法杖平A爆炸范围变大" },
   { key: "chainRange", name: "连锁范围", quality: "blue", icon: "🔗", perLevel: 4, unit: "%", desc: "连锁类平A与闪电卡跳跃得更远" },
@@ -1270,12 +1376,29 @@ export function lotteryLevelOf(levels: number[] | undefined, key: string): numbe
   return Math.max(0, Math.min(LOTTERY_MAX_LEVEL, Math.floor(levels?.[idx] ?? 0)));
 }
 
+// The player's current normal-card hand cap from their lottery
+// levels (base 6, up to 10 at 手牌上限 Lv10). Every surface —
+// battle draw pile, codex, deck panel — reads this, never a
+// hard-coded 10.
+export function currentHandLimit(levels: number[] | undefined): number {
+  return handLimitForLevel(lotteryLevelOf(levels, "handLimit"));
+}
+
 // Human-readable total effect of one bonus at a level ("+24%",
 // "+3 目标", "手牌上限 +1", …). Level 0 renders "未获得".
 export function lotteryEffectText(bonus: LotteryBonus, level: number): string {
+  if (bonus.key === "handLimit") {
+    // Always show the live cap plus the next threshold, so levels
+    // between thresholds (Lv1-2 still 6, Lv6-7 still 8…) say
+    // exactly when the next card slot arrives.
+    const limit = handLimitForLevel(level);
+    const next = handLimitNextThreshold(level);
+    return next
+      ? `手牌上限 ${limit} 张（${next.level}级→${next.limit}张）`
+      : `手牌上限 ${limit} 张（满级）`;
+  }
   if (level <= 0) return "未获得";
   if (bonus.key === "multiTarget") return `平A额外 +${multiTargetExtra(level)} 个目标`;
-  if (bonus.key === "handLimit") return "手牌上限 10 张";
   const total = bonus.perLevel * level;
   const num = Number.isInteger(total) ? total.toLocaleString("en-US") : total.toFixed(2).replace(/0$/, "");
   if (bonus.key === "towerRegen") return `每秒回复 ${num}% 塔血`;
@@ -1286,7 +1409,7 @@ export function lotteryEffectText(bonus: LotteryBonus, level: number): string {
 
 export function lotteryPerLevelText(bonus: LotteryBonus): string {
   if (bonus.key === "multiTarget") return "1/4/7/10级各+1目标";
-  if (bonus.key === "handLimit") return "固定 10 张";
+  if (bonus.key === "handLimit") return "3/5/8/10级各+1张（6→10）";
   const num = Number.isInteger(bonus.perLevel) ? `${bonus.perLevel}` : `${bonus.perLevel}`;
   return bonus.unit === "%" ? `每级 +${num}%` : `每级 +${num}`;
 }
@@ -1381,6 +1504,9 @@ export interface LotteryStats {
   towerRegenPct: number;
   towerArmor: number;
   openingParticles: number;
+  // Normal-card hand cap for this battle (base 6 + 手牌上限 bonus,
+  // max 10) and the bonus part alone.
+  handLimit: number;
   handLimitBonus: number;
   waveHealPct: number;
   splashRadius: number;
@@ -1420,7 +1546,8 @@ export function lotteryStats(levels: number[] | undefined): LotteryStats {
     towerRegenPct: pct("towerRegen"),
     towerArmor: pct("towerArmor"),
     openingParticles: lv("openingParticles"),
-    handLimitBonus: Math.floor(lv("handLimit") / 5),
+    handLimit: handLimitForLevel(lv("handLimit")),
+    handLimitBonus: handLimitForLevel(lv("handLimit")) - NORMAL_HAND_LIMIT_BASE,
     waveHealPct: pct("waveHeal"),
     splashRadius: pct("splashRadius"),
     chainRange: pct("chainRange"),
@@ -1747,17 +1874,19 @@ export function bestPetOfSpecies(pets: PetInstance[], speciesId: number): PetIns
   return best;
 }
 
-// ---------- 元素反应 (elemental reactions, 2026-12-18) ----------
-// User-fixed set of exactly FIVE reactions. A monster carries ONE
-// elemental aura （附着） at a time for a few seconds (engine.ts
-// Monster.aura); a hit of a second element that pairs with the
-// aura triggers the reaction and consumes the aura. Wind never
-// attaches by itself — it only reacts with an aura already there
-// （扩散）, per the user: 风要搭配一个，不能一个元素就触发.
-// Reaction elements are their own axis, separate from the
-// 金木水火土风 element economy above: 雷 is its own element here
-// (the economy folds lightning into 金）, and 冰 is distinct from
-// 水 so 冰+水 can freeze.
+// ---------- 元素反应 (elemental reactions, 2026-12-18; card-pool
+// auto-judgment 2026-12-21) ----------
+// User-fixed set of exactly FIVE reactions. The system judges the
+// CARDS the player releases: every elemental card release (normal,
+// skill, CD-loop auto re-cast) puts its element into a 连锁池 for
+// 10 s, and when an elemental card hit lands, every pairing
+// reaction between the hit element and the pool fires at once on
+// the monster hit — several different reactions simultaneously.
+// Wind alone in an empty pool triggers nothing （风不能单元素触发）;
+// with anything else in the pool it swirls. Reaction elements are
+// their own axis, separate from the 金木水火土风 element economy
+// above: 雷 is its own element here (the economy folds lightning
+// into 金）, and 冰 is distinct from 水 so 冰+水 can freeze.
 export type ReactionElement = "fire" | "water" | "ice" | "thunder" | "wood" | "wind";
 
 export const REACTION_ELEMENT_META: Record<
@@ -1772,8 +1901,10 @@ export const REACTION_ELEMENT_META: Record<
   wind: { label: "风", icon: "🌪️", color: "#5eead4" },
 };
 
+export type ReactionKey = "vaporize" | "overload" | "freeze" | "burning" | "swirl";
+
 export interface ReactionDef {
-  key: "vaporize" | "overload" | "freeze" | "burning" | "swirl";
+  key: ReactionKey;
   name: string;
   combo: string;
   desc: string;
@@ -1781,17 +1912,20 @@ export interface ReactionDef {
 }
 
 // The five reactions and what the engine does with each (numbers
-// in engine.ts triggerReaction; 术法灭小宝石放大全部反应伤害）.
+// in engine.ts REACTION_MULT; damage is a multiple of the
+// triggering hit's ACTUAL dealt damage, settled clean — no second
+// round of bonuses/ward; 术法灭小宝石放大全部反应伤害）.
 export const REACTIONS: ReactionDef[] = [
-  { key: "vaporize", name: "蒸发", combo: "水 + 火", desc: "额外造成触发一击 150% 的伤害", color: "#ffa94d" },
-  { key: "overload", name: "超载", combo: "雷 + 火", desc: "原地爆炸，范围伤害并击退周围怪物", color: "#e599f7" },
-  { key: "freeze", name: "冻结", combo: "冰 + 水", desc: "冻结 1.6 秒（吃控制抵抗，控制时长宝石延长）", color: "#a5f3fc" },
-  { key: "burning", name: "燃烧", combo: "木 + 火", desc: "点燃 4 秒，持续掉血（按触发一击折算）", color: "#ff6b6b" },
-  { key: "swirl", name: "扩散", combo: "风 + 任意附着", desc: "把附着元素扩散给周围怪物并造成范围伤害；风单独命中不附着、不触发", color: "#5eead4" },
+  { key: "vaporize", name: "蒸发", combo: "水 + 火", desc: "额外造成触发一击实际伤害 250% 的伤害", color: "#ffa94d" },
+  { key: "overload", name: "超载", combo: "雷 + 火", desc: "原地爆炸：周围怪物各受触发一击实际伤害 180% 并被击退", color: "#e599f7" },
+  { key: "freeze", name: "冻结", combo: "冰 + 水", desc: "冻结 1.6 秒（吃控制抵抗，控制时长宝石延长）并造成触发一击实际伤害 100%", color: "#a5f3fc" },
+  { key: "burning", name: "燃烧", combo: "木 + 火", desc: "点燃 4 秒，合计造成触发一击实际伤害 200%", color: "#ff6b6b" },
+  { key: "swirl", name: "扩散", combo: "风 + 任意元素", desc: "把连锁池里的元素扩散开：周围怪物各受触发一击实际伤害 120%，并刷新池中元素时间；池子空时风单独不触发", color: "#5eead4" },
 ];
 
-// Which reaction element each card's hits carry (null = the card
-// is elementless for reactions: holy light, arrows, time, poison).
+// Which reaction element each card carries into the 连锁池 on
+// release and on its hits (null = elementless for reactions:
+// holy light, arrows, time, poison — never enters the pool).
 export const SKILL_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
   1: "wood", // 月光藤蔓
   2: "ice", // 恶魔齿轮（冰齿轮）
@@ -1820,13 +1954,9 @@ export const NORMAL_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
   6: "wind", // 疾风波
 };
 
-// Weapon auto-attacks carry an element only for the elemental
-// staves; the rest are plain moonlight.
-export const WEAPON_REACTION_ELEMENT: Record<number, ReactionElement | null> = {
-  5: "ice", // 寒霜法杖
-  7: "fire", // 古龙法杖
-  8: "thunder", // 雷霆法杖
-};
+// Auto-attacks and pet skills are not cards: they neither enter
+// the 连锁池 nor trigger reactions (2026-12-21 user rule — the
+// system judges the cards the player releases).
 
 // ---------- 武器核心 · 宝石 (weapon core gems, 2026-12-18) ----------
 // The weapon core IS the original 术法核心 design (user correction,
@@ -1895,7 +2025,12 @@ export const GEM_QUALITIES: GemQuality[] = [
 export const GEM_DRAW_PRICE = 100; // coins per draw
 export const GEM_DRAW_TEN_PRICE = 900;
 export const GEM_PITY_LIMIT = 60; // draws without 橙色+ force the next to 橙色+
-export const GEM_INVENTORY_MAX = 200;
+// Inventory cap unified at 300 (2026-12-21): the server schema and
+// save clamp already allowed 300 gems/clothes while the client
+// blocked gains at 200/100 — the higher number wins so no owned
+// item is ever dropped by unifying. Mirrors the 300 in
+// server/src/actions.ts (schema + auction return) and saveUtil.
+export const GEM_INVENTORY_MAX = 300;
 
 // Swallow-to-upgrade （吞噬升品质）, same numbers as the pet system.
 export const GEM_QUALITY_MAX = GEM_QUALITIES.length - 1; // 彩虹
@@ -1933,7 +2068,7 @@ export const GEM_KINDS: GemKind[] = [
   { id: 6, key: "ctrlDur", name: "控制时长", category: "control", icon: "⛓️", base: 2, desc: "冻结/缠绕/麻痹等硬控制持续更久（反应冻结也算）" },
   { id: 7, key: "slowPotency", name: "减速强化", category: "control", icon: "🐌", base: 2, desc: "所有减速效果更强（迷雾/藤蔓/寒霜等）" },
   { id: 8, key: "shred", name: "破抗", category: "control", icon: "🛡️", base: 1, desc: "常驻削减怪物控制抵抗（百分点，精英/Boss 的抗性也吃）" },
-  { id: 9, key: "auraDur", name: "附着延长", category: "control", icon: "🫧", base: 3, desc: "元素附着在怪物身上停留更久，更容易凑出反应" },
+  { id: 9, key: "auraDur", name: "连锁延长", category: "control", icon: "🫧", base: 3, desc: "释放卡牌的元素在连锁池里停留更久（基础 10 秒），更容易同时凑出多个反应" },
   { id: 10, key: "knockback", name: "击退强化", category: "control", icon: "💨", base: 3, desc: "击退距离更远（疾风波/超载爆炸等）" },
   // 生存 5
   { id: 11, key: "lifesteal", name: "吸血", category: "survival", icon: "🩸", base: 0.15, desc: "造成伤害时按比例回复高塔生命（上限 8%）" },
@@ -2238,7 +2373,7 @@ export const CLOTHING_SLOTS: ClothingSlot[] = [
 ];
 
 export const CLOTHING_LEVEL_MAX = 5;
-export const CLOTHING_INVENTORY_MAX = 100;
+export const CLOTHING_INVENTORY_MAX = 300; // unified with server/auction cap (see GEM_INVENTORY_MAX)
 // Shop price in 游戏币 by piece level (index = level - 1); the
 // same table prices every slot. 拟定待调 against coin income
 // (a clear pays ~100 early to ~2,500 at level 200 plus kill coins).
@@ -2574,7 +2709,7 @@ export function formatPowerShort(n: number): string {
 // nothing to spare, hence the recommendation sits at the cap).
 // The late game needs the weapon core's 术法灭小 gem for late
 // 小怪， plus 衣服 / 宠物（含阵法）/ 抽奖加成 to tank elites and
-// pour legendary damage through 88% Boss immunity. It is a guide,
+// pour legendary damage through 90% Boss immunity. It is a guide,
 // never a gate: below it the game warns 战力不足 but still lets
 // you fight.
 const RECOMMENDED_POWER_ANCHORS: Array<[number, number]> = [

@@ -5,6 +5,17 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./theme.css";
 
+// Boot splash stage (2026-12-22): the inline splash in index.html
+// shows real download stages; reaching this line means the bundle
+// downloaded and is executing, so advance it before React mounts
+// and replaces the splash.
+declare global {
+  interface Window {
+    __bootStage?: (pct: number, message: string) => void;
+  }
+}
+window.__bootStage?.(92, "游戏文件下载完成，正在打开游戏…");
+
 const rootEl = document.querySelector<HTMLElement>("[data-generated-space-root]");
 if (!rootEl) {
   throw new Error("missing generated space root element");

@@ -31,6 +31,7 @@ ROAD_Y,
 TIMESTOP_FORM_T,
 TOWER_X,
 W,
+entrancePose,
 dragonFlameLength,
 type BattleState,
 type Effect,
@@ -494,11 +495,9 @@ function drawGroundStatic(g: G, vx: number, vy: number, vw: number, vh: number) 
 // ---------- 高塔与门 ----------
 
 function doorOpenAmount(elapsed: number): number {
-  if (elapsed < 0.6) return 0;
-  if (elapsed < 2.0) return smooth((elapsed - 0.6) / 1.4);
-  if (elapsed < 3.4) return 1;
-  if (elapsed < 4.8) return 1 - smooth((elapsed - 3.4) / 1.4);
-  return 0;
+  // Walk-out entrance timeline (engine entrancePose): the door
+  // opens, the elf + pet walk out, the door closes behind them.
+  return entrancePose(elapsed).doorOpen;
 }
 
 /**
@@ -507,6 +506,145 @@ function doorOpenAmount(elapsed: number): number {
  * 双开木门带开合动画（开局打开再合上，doorOverride 优先）、
  * 两侧火把、宠物爪印圈。受击时整塔红闪抖动。
  */
+
+/** 拱形门洞路径：门洞 x -196..-118、门顶 y186、塔基 y347。 */
+function towerDoorArch(): Path2D {
+  const baseY = ROAD_Y + 12;
+  const doorL = -196;
+  const doorR = -118;
+  const doorTop = 186;
+  const arch = new Path2D();
+  arch.moveTo(doorL, baseY);
+  arch.lineTo(doorL, doorTop + 44);
+  arch.quadraticCurveTo(doorL, doorTop, (doorL + doorR) / 2, doorTop);
+  arch.quadraticCurveTo(doorR, doorTop, doorR, doorTop + 44);
+  arch.lineTo(doorR, baseY);
+  arch.closePath();
+  return arch;
+}
+
+/**
+ * 大门本体：不透明深色门洞 + 只落在门框边缘/门槛地面的暖光 +
+ * 双开木门（open 0..1，两扇错峰开合）+ 门框石块。overlayOnly
+ * 时只重画门扇与门框——出场动画里主角/宠物画在塔与门扇之间，
+ * 靠这一层把他们压回门内（门关时完全遮住、开门时只露门缝后
+ * 的轮廓、走出后门扇在身后合上）。门洞绝不能铺一整面半透明
+ * 黄色：那会让主角像隔着黄玻璃被看见（2026-12-22 真机反馈）。
+ */
+function drawTowerDoor(g: G, open: number, overlayOnly = false) {
+  const baseY = ROAD_Y + 12;
+  const doorL = -196;
+  const doorR = -118;
+  const doorTop = 186;
+  const arch = towerDoorArch();
+  if (!overlayOnly) paint(g, arch, "#1d0f33", OW + 1);
+  g.save();
+  g.clip(arch);
+  if (!overlayOnly) {
+    // 室内纵深：左右内壁都是不透明暗色块，后墙保持深紫黑，
+    // 主角站在门内时背景是实打实的暗部，不是透光的黄面。
+    paint(
+      g,
+      poly([[doorL, baseY], [doorL, doorTop + 42], [doorL + 14, doorTop + 58], [doorL + 14, baseY]]),
+      "#2d1847",
+      0,
+    );
+    paint(
+      g,
+      poly([[doorR, baseY], [doorR, doorTop + 42], [doorR - 14, doorTop + 58], [doorR - 14, baseY]]),
+      "#140826",
+      0,
+    );
+    if (open > 0.02) {
+      // 暖光只许落在两处：门槛地面一小片光池、门洞内缘一圈
+      // 细 rim。两者都画在主角/宠物之前（他们随后以不透明
+      // 身体盖住光池），出场遮罩再把门内部分整体压暗，
+      // 所以暖色永远不会以半透明面罩在人物身上。
+      paint(g, ell(-157, baseY - 4, 26 + open * 10, 8), "#8a5a1d", 0, 0.5 * open);
+      paint(g, ell(-157, baseY - 4, 17 + open * 7, 5), "#c98a2d", 0, 0.45 * open);
+      g.save();
+      g.strokeStyle = `rgba(201,138,45,${0.55 * open})`;
+      g.lineWidth = 7;
+      g.lineJoin = "round";
+      g.stroke(arch);
+      g.restore();
+    }
+  }
+  const leaf = (hingeX: number, dir: 1 | -1, amt: number) => {
+    const w = 39 * (1 - amt * 0.82);
+    const x0 = dir === 1 ? hingeX : hingeX - w;
+    const p = new Path2D();
+    p.moveTo(x0, baseY);
+    p.lineTo(x0, doorTop + 40);
+    p.quadraticCurveTo(x0 + (dir === 1 ? w : 0), doorTop + 2, x0 + w, doorTop + 26);
+    p.lineTo(x0 + w, baseY);
+    p.closePath();
+    paint(g, p, "#b5651d", OW_S);
+    // 木板粗线 + 铁带 + 门环
+    g.save();
+    g.clip(p);
+    g.strokeStyle = INK;
+    g.lineWidth = OW_S * 0.8;
+    for (let i = 1; i < 3; i++) {
+      g.beginPath();
+      g.moveTo(x0 + (w / 3) * i, doorTop);
+      g.lineTo(x0 + (w / 3) * i, baseY);
+      g.stroke();
+    }
+    g.restore();
+    for (const by of [doorTop + 58, doorTop + 108]) {
+      paint(g, rr(x0 + 2, by, Math.max(4, w - 4), 11, 4), "#495057", OW_S * 0.7);
+      paint(g, circ(x0 + 8, by + 5.5, 2.6), "#ffd23f", 1.6);
+      paint(g, circ(x0 + w - 8, by + 5.5, 2.6), "#ffd23f", 1.6);
+    }
+    const ringX = dir === 1 ? x0 + w - 9 : x0 + 9;
+    g.save();
+    g.strokeStyle = INK;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
+    g.stroke();
+    g.strokeStyle = "#ffd23f";
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
+    g.stroke();
+    g.restore();
+  };
+  leaf(doorL, 1, Math.min(1, open * 1.12));
+  leaf(doorR, -1, Math.max(0, Math.min(1, (open - 0.09) / 0.91)));
+  g.restore();
+  paint(g, arch, "rgba(0,0,0,0)", OW + 1);
+  // 门框石块
+  for (let i = 0; i < 5; i++) {
+    const a = Math.PI * (0.08 + i * 0.21);
+    const x = -157 + Math.cos(a) * -46;
+    const y = doorTop + 40 - Math.sin(a) * 46;
+    paint(g, circ(x, y, 9), "#8f7bd8", OW_S);
+  }
+}
+
+/**
+ * 出场遮罩层（draw.ts 在主角/宠物之后调用，仅出场期间）：先给
+ * 门洞内部压一层足够深的暗色——还在门内的人只剩暗色轮廓、
+ * 已迈出门框的部分立刻恢复正常颜色（遮罩严格裁在拱形门洞
+ * 内，空间上分界，不靠时间淡出）——再把门扇与门框重画在他
+ * 们前面。门全关时这一层把主角完全藏回门内，开门后她从门
+ * 缝后迈步走出。宠物同层处理。
+ */
+export function drawTowerDoorwayOverlay(g: G, s: BattleState) {
+  const pose = entrancePose(s.elapsed);
+  if (!pose.active) return;
+  if (pose.doorwayShade > 0.01) {
+    g.save();
+    g.globalAlpha = pose.doorwayShade;
+    g.fillStyle = "#10051f";
+    g.fill(towerDoorArch());
+    g.restore();
+  }
+  drawTowerDoor(g, s.doorOverride ?? pose.doorOpen, true);
+}
+
 let towerLayer: LayerCache | null = null;
 
 export function drawCartoonTower(g: G, s: BattleState, now: number) {
@@ -579,75 +717,8 @@ function drawTowerStatic(g: G) {
   thickLine(g, [[-262, baseY], [-252, 280], [-260, 220]], "#2f9e44", 6);
   for (const [lx, ly, a] of [[-254, 292, -0.7], [-248, 252, 0.6], [-258, 214, -0.5]] as Array<[number, number, number]>)
     paint(g, ell(lx, ly, 13, 8, a), "#40c057", OW_S);
-  // ---- 大门：拱形门洞 + 双开木门（开合动画） ----
-  const doorL = -196;
-  const doorR = -118;
-  const doorTop = 186;
-  const arch = new Path2D();
-  arch.moveTo(doorL, baseY);
-  arch.lineTo(doorL, doorTop + 44);
-  arch.quadraticCurveTo(doorL, doorTop, (doorL + doorR) / 2, doorTop);
-  arch.quadraticCurveTo(doorR, doorTop, doorR, doorTop + 44);
-  arch.lineTo(doorR, baseY);
-  arch.closePath();
-  paint(g, arch, "#2c1a4d", OW + 1);
-  const open = 0; // 静止层固定关门，开门动画走逐帧版
-  g.save();
-  g.clip(arch);
-  // 门内暖光
-  if (open > 0.02) paint(g, ell(-157, baseY - 60, 30 + open * 26, 78), "#ffd23f", 0, 0.35 + open * 0.4);
-  const leaf = (hingeX: number, dir: 1 | -1, amt: number) => {
-    const w = 39 * (1 - amt * 0.82);
-    const x0 = dir === 1 ? hingeX : hingeX - w;
-    const p = new Path2D();
-    p.moveTo(x0, baseY);
-    p.lineTo(x0, doorTop + 40);
-    p.quadraticCurveTo(x0 + (dir === 1 ? w : 0), doorTop + 2, x0 + w, doorTop + 26);
-    p.lineTo(x0 + w, baseY);
-    p.closePath();
-    paint(g, p, "#b5651d", OW_S);
-    // 木板粗线 + 铁带 + 门环
-    g.save();
-    g.clip(p);
-    g.strokeStyle = INK;
-    g.lineWidth = OW_S * 0.8;
-    for (let i = 1; i < 3; i++) {
-      g.beginPath();
-      g.moveTo(x0 + (w / 3) * i, doorTop);
-      g.lineTo(x0 + (w / 3) * i, baseY);
-      g.stroke();
-    }
-    g.restore();
-    for (const by of [doorTop + 58, doorTop + 108]) {
-      paint(g, rr(x0 + 2, by, Math.max(4, w - 4), 11, 4), "#495057", OW_S * 0.7);
-      paint(g, circ(x0 + 8, by + 5.5, 2.6), "#ffd23f", 1.6);
-      paint(g, circ(x0 + w - 8, by + 5.5, 2.6), "#ffd23f", 1.6);
-    }
-    const ringX = dir === 1 ? x0 + w - 9 : x0 + 9;
-    g.save();
-    g.strokeStyle = INK;
-    g.lineWidth = 4;
-    g.beginPath();
-    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
-    g.stroke();
-    g.strokeStyle = "#ffd23f";
-    g.lineWidth = 2.2;
-    g.beginPath();
-    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
-    g.stroke();
-    g.restore();
-  };
-  leaf(doorL, 1, Math.min(1, open * 1.12));
-  leaf(doorR, -1, Math.max(0, Math.min(1, (open - 0.09) / 0.91)));
-  g.restore();
-  paint(g, arch, "rgba(0,0,0,0)", OW + 1);
-  // 门框石块
-  for (let i = 0; i < 5; i++) {
-    const a = Math.PI * (0.08 + i * 0.21);
-    const x = -157 + Math.cos(a) * -46;
-    const y = doorTop + 40 - Math.sin(a) * 46;
-    paint(g, circ(x, y, 9), "#8f7bd8", OW_S);
-  }
+  // ---- 大门：拱形门洞 + 双开木门（静止层固定关门） ----
+  drawTowerDoor(g, 0);
 }
 
 /** 逐帧层：旗帜飘动、两侧火把、宠物爪印圈呼吸。 */
@@ -741,75 +812,8 @@ function drawCartoonTowerLive(g: G, s: BattleState, now: number) {
   thickLine(g, [[-262, baseY], [-252, 280], [-260, 220]], "#2f9e44", 6);
   for (const [lx, ly, a] of [[-254, 292, -0.7], [-248, 252, 0.6], [-258, 214, -0.5]] as Array<[number, number, number]>)
     paint(g, ell(lx, ly, 13, 8, a), "#40c057", OW_S);
-  // ---- 大门：拱形门洞 + 双开木门（开合动画） ----
-  const doorL = -196;
-  const doorR = -118;
-  const doorTop = 186;
-  const arch = new Path2D();
-  arch.moveTo(doorL, baseY);
-  arch.lineTo(doorL, doorTop + 44);
-  arch.quadraticCurveTo(doorL, doorTop, (doorL + doorR) / 2, doorTop);
-  arch.quadraticCurveTo(doorR, doorTop, doorR, doorTop + 44);
-  arch.lineTo(doorR, baseY);
-  arch.closePath();
-  paint(g, arch, "#2c1a4d", OW + 1);
-  const open = s.doorOverride ?? doorOpenAmount(s.elapsed);
-  g.save();
-  g.clip(arch);
-  // 门内暖光
-  if (open > 0.02) paint(g, ell(-157, baseY - 60, 30 + open * 26, 78), "#ffd23f", 0, 0.35 + open * 0.4);
-  const leaf = (hingeX: number, dir: 1 | -1, amt: number) => {
-    const w = 39 * (1 - amt * 0.82);
-    const x0 = dir === 1 ? hingeX : hingeX - w;
-    const p = new Path2D();
-    p.moveTo(x0, baseY);
-    p.lineTo(x0, doorTop + 40);
-    p.quadraticCurveTo(x0 + (dir === 1 ? w : 0), doorTop + 2, x0 + w, doorTop + 26);
-    p.lineTo(x0 + w, baseY);
-    p.closePath();
-    paint(g, p, "#b5651d", OW_S);
-    // 木板粗线 + 铁带 + 门环
-    g.save();
-    g.clip(p);
-    g.strokeStyle = INK;
-    g.lineWidth = OW_S * 0.8;
-    for (let i = 1; i < 3; i++) {
-      g.beginPath();
-      g.moveTo(x0 + (w / 3) * i, doorTop);
-      g.lineTo(x0 + (w / 3) * i, baseY);
-      g.stroke();
-    }
-    g.restore();
-    for (const by of [doorTop + 58, doorTop + 108]) {
-      paint(g, rr(x0 + 2, by, Math.max(4, w - 4), 11, 4), "#495057", OW_S * 0.7);
-      paint(g, circ(x0 + 8, by + 5.5, 2.6), "#ffd23f", 1.6);
-      paint(g, circ(x0 + w - 8, by + 5.5, 2.6), "#ffd23f", 1.6);
-    }
-    const ringX = dir === 1 ? x0 + w - 9 : x0 + 9;
-    g.save();
-    g.strokeStyle = INK;
-    g.lineWidth = 4;
-    g.beginPath();
-    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
-    g.stroke();
-    g.strokeStyle = "#ffd23f";
-    g.lineWidth = 2.2;
-    g.beginPath();
-    g.arc(ringX, doorTop + 88, 7, 0, Math.PI * 2);
-    g.stroke();
-    g.restore();
-  };
-  leaf(doorL, 1, Math.min(1, open * 1.12));
-  leaf(doorR, -1, Math.max(0, Math.min(1, (open - 0.09) / 0.91)));
-  g.restore();
-  paint(g, arch, "rgba(0,0,0,0)", OW + 1);
-  // 门框石块
-  for (let i = 0; i < 5; i++) {
-    const a = Math.PI * (0.08 + i * 0.21);
-    const x = -157 + Math.cos(a) * -46;
-    const y = doorTop + 40 - Math.sin(a) * 46;
-    paint(g, circ(x, y, 9), "#8f7bd8", OW_S);
-  }
+  // ---- 大门：拱形门洞 + 双开木门（出场开合） ----
+  drawTowerDoor(g, s.doorOverride ?? doorOpenAmount(s.elapsed));
   // 两侧火把：粗火焰团
   for (const tx of [-216, -98]) {
     thickLine(g, [[tx, 252], [tx, 228]], "#8a5a2b", 7);
@@ -844,6 +848,13 @@ function drawCartoonTowerLive(g: G, s: BattleState, now: number) {
 // orbiting star pips （恶魔 grey .. 魔神 red, one pip per realm step
 // above 恶魔）; casting pops the pet with a jelly squash (castT).
 const PET_REALM_AURA = ["#adb5bd", "#51cf66", "#4dabf7", "#9775fa", "#ff922b", "#fa5252"];
+export interface PetWalkPose {
+  phase: number;
+  amp: number;
+  /** Realm aura strength 0..1 (fades in as the pet reaches its circle). */
+  aura: number;
+}
+
 export function drawCartoonPet(
   g: G,
   speciesId: number,
@@ -852,18 +863,26 @@ export function drawCartoonPet(
   feetY: number,
   now: number,
   castT: number,
+  walk?: PetWalkPose,
 ) {
   const r = Math.max(0, Math.min(5, Math.floor(realm) || 0));
   const scale = speciesId >= 5 ? 0.78 : speciesId >= 3 ? 0.68 : 0.58;
   const flying = speciesId === 1 || speciesId === 4 || speciesId === 5 || speciesId === 6;
-  const bob = flying
-    ? Math.sin(now / 380 + speciesId) * 4 - 16
-    : Math.abs(Math.sin(now / 460 + speciesId)) * -2.5;
+  // 出场跟随（2026-12-22）：地面宠小步蹦跳、飞行宠压低身子扑翼
+  // 跟上，身体随步伐倾斜，影子随蹦跳缩放；amp=0 时为原待机。
+  const wAmp = walk?.amp ?? 0;
+  const wPh = walk?.phase ?? 0;
+  const hop = flying ? Math.sin(wPh) * 3.5 * wAmp : -Math.abs(Math.sin(wPh)) * 7.5 * wAmp;
+  const bob = (flying
+    ? Math.sin(now / 380 + speciesId) * 4 - 16 + 7 * wAmp
+    : Math.abs(Math.sin(now / 460 + speciesId)) * -2.5 * (1 - wAmp)) + hop;
+  const auraK = walk?.aura ?? 1;
   const castPop = castT > 0 ? 1 + Math.sin((0.7 - castT) / 0.7 * Math.PI) * 0.16 : 1;
   // Realm aura: flat ring on the road + orbiting pips.
   const aura = PET_REALM_AURA[r] ?? "#adb5bd";
-  paint(g, ell(x, feetY + 1, 30 * scale + 8, 9 * scale + 2.5), aura, OW_S, 0.32);
+  paint(g, ell(x, feetY + 1, 30 * scale + 8, 9 * scale + 2.5), aura, OW_S, 0.32 * auraK);
   g.save();
+  g.globalAlpha = auraK;
   g.strokeStyle = aura;
   g.lineWidth = 2.6;
   g.setLineDash([6, 5]);
@@ -875,14 +894,15 @@ export function drawCartoonPet(
   g.restore();
   for (let i = 0; i < r; i++) {
     const a = now / 1400 + (i / Math.max(1, r)) * Math.PI * 2;
-    paint(g, star4(x + Math.cos(a) * (34 * scale + 6), feetY - 26 * scale + Math.sin(a) * 12, 5.5, a), aura, OW_S * 0.6, 0.95);
+    paint(g, star4(x + Math.cos(a) * (34 * scale + 6), feetY - 26 * scale + Math.sin(a) * 12, 5.5, a), aura, OW_S * 0.6, 0.95 * auraK);
   }
-  paint(g, ell(x, feetY + 3, 24 * scale, 6 * scale), "#241133", 0, 0.3);
+  paint(g, ell(x, feetY + 3, (24 + hop * 0.7) * scale, 6 * scale), "#241133", 0, 0.3 + hop * 0.012);
 
   g.save();
   g.translate(x, feetY + bob);
+  g.rotate(Math.sin(wPh) * 0.06 * wAmp + (flying ? 0.14 * wAmp : 0.05 * wAmp));
   g.scale(scale * castPop, scale / Math.sqrt(castPop));
-  const flap = Math.sin(now / 130 + speciesId * 2) * 0.35;
+  const flap = Math.sin(now / (130 - 45 * wAmp) + speciesId * 2) * (0.35 + 0.3 * wAmp);
   const eyes = (x1: number, x2: number, y: number, er = 4.6) => {
     paint(g, ell(x1, y, er, er * 1.35), INK, 0);
     paint(g, ell(x2, y, er, er * 1.35), INK, 0);
@@ -1031,56 +1051,104 @@ export function drawCartoonPet(
  * 白裙、法杖大蓝宝珠（宝珠落在 elfPos = 脚位 +30,-95，弹道从杖尖
  * 发出不变）。平 A/放卡时只有持杖手臂与法杖挥动，身体站定。
  * origin 为脚底中心，h 为身高。
+ *
+ * walk（出场迈步，2026-12-22）：phase 为步伐相位、amp 0..1 为步幅
+ * 包络、settle 为到位停步的下沉脉冲。双腿交替迈步（前摆抬脚、
+ * 落地蹬直、膝盖前顶）、身体随步伐上下起伏并微微前倾、裙摆与
+ * 斗篷向后拖摆、垂发滞后摆动、左臂与对侧腿反相摆、持杖手随
+ * 身体起伏且法杖随步伐倾斜点地、脚下影子随起伏缩放——是真迈步，
+ * 不是整图平移。amp=0 时与原待机姿态逐像素一致。
  */
+export interface ElfWalkPose {
+  phase: number;
+  amp: number;
+  settle: number;
+}
+
 export function drawCartoonElf(
   g: G, x: number, feetY: number, h: number, attackT: number, now: number,
+  walk?: ElfWalkPose,
 ) {
   const u = h / 124;
-  const breathe = Math.sin(now / 640) * 1.1 * u;
+  const amp = walk?.amp ?? 0;
+  const ph = walk?.phase ?? 0;
+  const settle = walk?.settle ?? 0;
+  // 步伐派生量：左右脚反相，前摆时抬脚（cos>0 的半周期），
+  // 身体在双脚交替的 passing 位最高、步幅最大时最低。
+  const stepL = Math.sin(ph);
+  const stepR = Math.sin(ph + Math.PI);
+  const liftL = Math.max(0, Math.cos(ph)) * 8.5 * amp;
+  const liftR = Math.max(0, Math.cos(ph + Math.PI)) * 8.5 * amp;
+  const bob = -2.7 * amp * (1 - Math.abs(Math.sin(ph))) + settle * 2.4;
+  const leanX = 3.6 * amp - settle * 1.2; // 行进前倾，到位收回
+  const breathe = Math.sin(now / 640) * 1.1 * u * (1 - amp) + bob;
   let mix = 0;
   if (attackT < 0.3)
     mix = attackT < 0.09 ? smooth(attackT / 0.09) : attackT < 0.18 ? 1 : 1 - smooth((attackT - 0.18) / 0.12);
   g.save();
   g.translate(x, feetY);
   g.scale(u, u);
-  paint(g, ell(6, 3, 30, 7), "#241133", 0, 0.32);
-  // 斗篷（身后大色块，随呼吸微摆）
-  const sway = Math.sin(now / 900) * 3;
+  // 脚下影子跟随身体：起伏高时影子收小变淡，落步时摊开
+  paint(g, ell(6 + leanX * 0.4, 3, 30 + bob * 1.1, 7), "#241133", 0, 0.32 + bob * 0.012);
+  // 斗篷（身后大色块：待机随呼吸微摆，行进时向后拖摆）
+  const sway = Math.sin(now / 900) * 3 * (1 - amp) - 9 * amp + Math.sin(ph - 0.7) * 3.2 * amp;
   paint(
     g,
-    poly([[-6, -84 + breathe], [-34 + sway, -30], [-30 + sway, -2], [-8, -6], [2, -40]]),
+    poly([[-6 + leanX, -84 + breathe], [-34 + sway, -30], [-30 + sway, -2], [-8, -6], [2 + leanX * 0.5, -40]]),
     "#0ca678",
     OW,
   );
-  paint(g, poly([[-6, -84 + breathe], [-20 + sway * 0.6, -34], [-8, -6], [2, -40]]), "#12b886", 0, 0.9);
-  // 腿与鞋
-  thickLine(g, [[-4, -34], [-5, -6]], "#ffd8a8", 8);
-  thickLine(g, [[8, -34], [10, -6]], "#ffd8a8", 8);
-  paint(g, ell(-3, -3, 9, 5), "#845ef7", OW_S);
-  paint(g, ell(13, -3, 9, 5), "#845ef7", OW_S);
-  // 裙子大色块
+  paint(g, poly([[-6 + leanX, -84 + breathe], [-20 + sway * 0.6, -34], [-8, -6], [2 + leanX * 0.5, -40]]), "#12b886", 0, 0.9);
+  // 腿与鞋：髋—膝—脚三点，前摆抬脚、膝盖前顶，落地蹬直
+  const leg = (hipX: number, footBaseX: number, step: number, lift: number) => {
+    const footX = footBaseX + step * 12.5 * amp;
+    const footY = -3 - lift;
+    const kneeX = (hipX + footX) / 2 + 3.5 * amp + lift * 0.35;
+    const kneeY = -19 - lift * 0.45 + bob * 0.3;
+    thickLine(g, [[hipX + leanX * 0.4, -34 + bob * 0.5], [kneeX, kneeY], [footX, footY - 2]], "#ffd8a8", 8);
+    // 鞋尖朝行进方向，抬脚时鞋跟先离地（鞋身微倾）
+    paint(g, ell(footX + 2, footY, 9, 5, -lift * 0.022), "#845ef7", OW_S);
+  };
+  leg(-4, -5, stepL, liftL);
+  leg(8, 11, stepR, liftR);
+  // 裙子大色块：裙摆向后拖、随步伐左右摆，摆幅滞后于腿
+  const hemSway = -4.5 * amp + Math.sin(ph - 0.5) * 3.4 * amp;
+  const hemLift = Math.abs(Math.sin(ph)) * 1.6 * amp;
   paint(
     g,
-    poly([[-13, -78 + breathe], [15, -78 + breathe], [24, -30], [10, -24], [0, -31], [-12, -24], [-22, -30]]),
+    poly([
+      [-13 + leanX, -78 + breathe], [15 + leanX, -78 + breathe],
+      [24 + hemSway, -30 - hemLift], [10 + hemSway, -24 - hemLift * 0.6],
+      [0 + hemSway, -31], [-12 + hemSway, -24], [-22 + hemSway, -30 - hemLift * 0.5],
+    ]),
     "#f1f3f5",
     OW,
   );
-  paint(g, poly([[2, -78 + breathe], [15, -78 + breathe], [24, -30], [10, -24], [2, -30]]), "#dee2e6", 0, 0.9);
+  paint(
+    g,
+    poly([[2 + leanX, -78 + breathe], [15 + leanX, -78 + breathe], [24 + hemSway, -30 - hemLift], [10 + hemSway, -24 - hemLift * 0.6], [2 + hemSway, -30]]),
+    "#dee2e6",
+    0,
+    0.9,
+  );
   // 腰带 + 月亮扣
-  paint(g, rr(-14, -82 + breathe, 30, 10, 5), "#4dabf7", OW_S);
-  paint(g, circ(1, -77 + breathe, 6), "#ffd23f", OW_S);
-  paint(g, circ(4, -79 + breathe, 5), "#4dabf7", 0);
-  // 左臂（垂下）
-  thickLine(g, [[-11, -76 + breathe], [-20, -52]], "#ffd8a8", 8);
-  paint(g, circ(-20, -50, 5.5), "#ffd8a8", OW_S);
-  // 持杖右臂 + 法杖：mix 驱动挥杖，宝珠静止位 (30,-95)
+  paint(g, rr(-14 + leanX, -82 + breathe, 30, 10, 5), "#4dabf7", OW_S);
+  paint(g, circ(1 + leanX, -77 + breathe, 6), "#ffd23f", OW_S);
+  paint(g, circ(4 + leanX, -79 + breathe, 5), "#4dabf7", 0);
+  // 左臂：待机垂下，行进时与左腿反相摆动
+  const armSwingX = stepR * 7.5 * amp;
+  const armLift = Math.max(0, Math.cos(ph + Math.PI)) * 3 * amp;
+  thickLine(g, [[-11 + leanX, -76 + breathe], [-20 + armSwingX, -52 - armLift]], "#ffd8a8", 8);
+  paint(g, circ(-20 + armSwingX, -50 - armLift, 5.5), "#ffd8a8", OW_S);
+  // 持杖右臂 + 法杖：mix 驱动挥杖，宝珠静止位 (30,-95)；
+  // 行进时手随身体起伏、法杖随步伐倾斜，杖尾交替点地
   const swing = mix * 0.55;
-  const handX = 16 + mix * 7;
+  const handX = 16 + leanX + mix * 7;
   const handY = -70 + breathe - mix * 12;
-  thickLine(g, [[12, -76 + breathe], [handX, handY]], "#ffd8a8", 8);
+  thickLine(g, [[12 + leanX, -76 + breathe], [handX, handY]], "#ffd8a8", 8);
   g.save();
   g.translate(handX, handY);
-  g.rotate(-swing * 0.7 + Math.sin(now / 800) * 0.02);
+  g.rotate(-swing * 0.7 + Math.sin(now / 800) * 0.02 * (1 - amp) + Math.sin(ph) * 0.075 * amp - settle * 0.05);
   // 杖身：从手下探到地面、向上到宝珠
   thickLine(g, [[-3, 58], [14, -25]], "#8a5a2b", 6.5);
   paint(g, circ(14, -25, 5), "#ffd23f", OW_S);
@@ -1092,31 +1160,33 @@ export function drawCartoonElf(
   paint(g, circ(18, -32, orbR * 0.2), "#1971c2", 0, 0.85);
   g.restore();
   paint(g, circ(handX, handY, 5.5), "#ffd8a8", OW_S);
-  // 头：大脸 + 尖耳 + 金发大团
+  // 头：大脸 + 尖耳 + 金发大团（行进时随身体前倾、垂发滞后摆）
+  const headX = leanX * 1.15;
   const headY = -102 + breathe;
-  paint(g, poly([[-16, headY - 4], [-34, headY - 14], [-18, headY + 8]]), "#ffd8a8", OW_S);
-  paint(g, poly([[16, headY - 4], [32, headY - 16], [18, headY + 8]]), "#ffd8a8", OW_S);
-  paint(g, circ(0, headY, 21), "#ffe3c2", OW);
+  const hairSway = -3.2 * amp + Math.sin(ph - 0.9) * 2.6 * amp;
+  paint(g, poly([[-16 + headX, headY - 4], [-34 + headX + hairSway * 0.5, headY - 14], [-18 + headX, headY + 8]]), "#ffd8a8", OW_S);
+  paint(g, poly([[16 + headX, headY - 4], [32 + headX, headY - 16], [18 + headX, headY + 8]]), "#ffd8a8", OW_S);
+  paint(g, circ(headX, headY, 21), "#ffe3c2", OW);
   // 头发：头顶大团 + 两侧垂发
-  paint(g, blob(0, headY - 13, 21, 3.3, now, 0.06, 1.08, 0.78), "#ffd23f", OW);
-  paint(g, blob(-17, headY + 8, 11, 5.1, now, 0.08, 0.72, 1.5), "#fab005", OW_S);
-  paint(g, blob(17, headY + 6, 10, 7.7, now, 0.08, 0.7, 1.4), "#fab005", OW_S);
-  paint(g, blob(-6, headY - 17, 12, 9.2, now, 0.05, 1.1, 0.62), "#ffe066", 0, 0.95);
+  paint(g, blob(headX, headY - 13, 21, 3.3, now, 0.06, 1.08, 0.78), "#ffd23f", OW);
+  paint(g, blob(-17 + headX + hairSway, headY + 8, 11, 5.1, now, 0.08, 0.72, 1.5), "#fab005", OW_S);
+  paint(g, blob(17 + headX + hairSway * 0.7, headY + 6, 10, 7.7, now, 0.08, 0.7, 1.4), "#fab005", OW_S);
+  paint(g, blob(-6 + headX, headY - 17, 12, 9.2, now, 0.05, 1.1, 0.62), "#ffe066", 0, 0.95);
   // 月亮额饰
-  paint(g, circ(0, headY - 14, 6), "#e7f5ff", OW_S);
-  paint(g, circ(2.6, headY - 15.5, 5), "#ffd23f", 0);
+  paint(g, circ(headX, headY - 14, 6), "#e7f5ff", OW_S);
+  paint(g, circ(2.6 + headX, headY - 15.5, 5), "#ffd23f", 0);
   // 脸：大眼睛（朝右看怪）、腮红、小嘴
   for (const ex of [3, 14]) {
-    paint(g, ell(ex, headY + 2, 3.6, 5), "#241133", 0);
-    paint(g, circ(ex + 1.2, headY, 1.5), "#ffffff", 0);
+    paint(g, ell(ex + headX, headY + 2, 3.6, 5), "#241133", 0);
+    paint(g, circ(ex + 1.2 + headX, headY, 1.5), "#ffffff", 0);
   }
-  paint(g, ell(16, headY + 9, 5, 3.2), "#ffa8a8", 0, 0.9);
+  paint(g, ell(16 + headX, headY + 9, 5, 3.2), "#ffa8a8", 0, 0.9);
   g.save();
   g.strokeStyle = INK;
   g.lineWidth = 2.6;
   g.lineCap = "round";
   g.beginPath();
-  g.arc(10, headY + 9, 4.5, Math.PI * 0.1, Math.PI * 0.75);
+  g.arc(10 + headX, headY + 9, 4.5, Math.PI * 0.1, Math.PI * 0.75);
   g.stroke();
   g.restore();
   g.restore();

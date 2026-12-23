@@ -51,6 +51,7 @@ ROAD_Y,
 TOWER_X,
 PET_X,
 PET_Y,
+entrancePose,
 W,
 type BattleState,
 type DemonGear,
@@ -80,7 +81,6 @@ drawTrueFlameWake,
 drawTrueMeteorFall,
 } from "./flameFx";
 import { drawNormalEffect, drawNormalTornadoes, drawNormalZone } from "./normalFx";
-import { REACTION_ELEMENT_META } from "./gameData";
 import { SKILL_ART } from "./cardArt";
 import {
 drawCartoonBackground,
@@ -94,6 +94,7 @@ drawCartoonPet,
 drawCartoonProjectile,
 drawCartoonRoots,
 drawCartoonTower,
+drawTowerDoorwayOverlay,
 drawCartoonVineFront,
 drawCartoonZone,
 } from "./cartoon";
@@ -3914,7 +3915,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     if (m.dead || m.rootBindT <= 0) continue;
     drawCartoonRoots(g, m, now);
   }
-  sorted.forEach((m, i) => drawMonsterBars(g, m, barTops[i] ?? -m.r * 2));
+  sorted.forEach((m, i) => drawMonsterBars(g, m, barTops[i] ?? -m.r * 2, now));
 
   // Projectiles（卡通月光球 / 敌方火球血球骨头）
   for (const p of s.projectiles) {
@@ -5149,6 +5150,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
   // dark outline so they pop off the field.
   g.textAlign = "center";
   for (const f of s.floats) {
+    if (f.kind) continue; // reaction plates draw after ambience
     const sc = f.scale ?? 1;
     g.font = `900 ${Math.round(15 * sc)}px system-ui, sans-serif`;
     g.globalAlpha = Math.min(1, f.t * 2);
@@ -5282,6 +5284,53 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     g.fillStyle = `rgba(251,191,36,${tintA})`;
     g.fillRect(BATTLE_VIEW_X, BATTLE_VIEW_Y, BATTLE_VIEW_W, BATTLE_VIEW_H);
   }
+
+  // 元素反应大飘字 (2026-12-21): plated, oversized and drawn after
+  // every dimming layer, so triggered reactions read over a screen
+  // full of damage numbers. Plates pop in, hold ~1.65 s (vs 0.9 s
+  // for damage numbers), carry the actual damage dealt, and stack
+  // upward when several reactions fire on one monster at once.
+  for (const f of s.floats) {
+    if (!f.kind) continue;
+    const dur = f.dur ?? 1;
+    const age = dur - f.t;
+    const fade = Math.min(1, f.t / 0.35);
+    const pop =
+      f.kind === "reaction"
+        ? age < 0.14
+          ? 0.72 + (age / 0.14) * 0.4
+          : age < 0.26
+            ? 1.12 - ((age - 0.14) / 0.12) * 0.12
+            : 1
+        : age < 0.12
+          ? 0.8 + (age / 0.12) * 0.2
+          : 1;
+    const fontPx = Math.round(15 * (f.scale ?? 1) * pop);
+    g.save();
+    g.globalAlpha = Math.max(0, Math.min(1, fade));
+    g.font = `900 ${fontPx}px system-ui, sans-serif`;
+    g.textAlign = "center";
+    const label = f.text.replace(/\d{4,}/g, (mm) => Number(mm).toLocaleString("en-US"));
+    const w = textWidth(g, label) + (f.kind === "reaction" ? 30 : 20);
+    const h = fontPx + (f.kind === "reaction" ? 16 : 11);
+    g.shadowColor = f.color;
+    g.shadowBlur = f.kind === "reaction" ? 16 : 9;
+    g.beginPath();
+    g.roundRect(f.x - w / 2, f.y - h / 2, w, h, f.kind === "reaction" ? 11 : 8);
+    g.fillStyle = "rgba(24,12,44,0.93)";
+    g.fill();
+    g.shadowBlur = 0;
+    g.lineWidth = f.kind === "reaction" ? 3.5 : 2.5;
+    g.strokeStyle = f.color;
+    g.stroke();
+    g.lineWidth = 4;
+    g.strokeStyle = "rgba(24,12,44,0.9)";
+    g.strokeText(label, f.x, f.y + fontPx * 0.36);
+    g.fillStyle = f.kind === "reaction" ? "#fff8e6" : f.color;
+    g.fillText(label, f.x, f.y + fontPx * 0.36);
+    g.restore();
+  }
+  g.globalAlpha = 1;
 
   // ---- 打击感分档： legendary manual-cast banner ----
   // Card-face close-up + name plate + two light pillars, sliding
@@ -7409,11 +7458,7 @@ const DOOR_H = 134;
 const DOOR_SPRING_H = 98;
 
 function doorOpenAmount(elapsed: number): number {
-  if (elapsed < 0.6) return 0;
-  if (elapsed < 2.0) return smooth01((elapsed - 0.6) / 1.4);
-  if (elapsed < 3.4) return 1;
-  if (elapsed < 4.8) return 1 - smooth01((elapsed - 3.4) / 1.4);
-  return 0;
+  return entrancePose(elapsed).doorOpen;
 }
 // One door leaf in local space: hinge at (0, 0), leaf extends to
 // (lw, dh). Rebuilt to the highest spec (2026-12-13, user: "门做得
@@ -8531,9 +8576,37 @@ function drawTower(g: CanvasRenderingContext2D, s: BattleState, now: number) {
   // B 卡通夸张风高塔 + 门 + 主角（cartoon.ts），站位/脚线不变：
   // 主角脚底 ELF_FEET_Y、宝珠落在 elfPos（TOWER_X+30, 248）。
   drawCartoonTower(g, s, now);
-  drawCartoonElf(g, TOWER_X, ELF_FEET_Y, ELF_H, s.elfAttackT, now);
-  // 出战宠物站在主角旁的爪印圈上（没出战宠物时只留爪印圈）。
-  if (s.pet) drawCartoonPet(g, s.pet.speciesId, s.pet.realm, PET_X, PET_Y, now, s.petCastT);
+  // 出场走出大门（2026-12-22，engine entrancePose）：开局约 1.5 秒
+  // 主角不在战斗位——门先打开、她在门内暗处只露轮廓，随后迈步
+  // 走出（双腿交替/身体起伏/衣摆法杖随步伐摆）、到位停步，宠物
+  // 跟随走出到爪印圈，门在身后关上。绘制顺序是关键：宠物与主角
+  // 画在塔之后、门洞遮罩层（暗色 + 门扇 + 门框）之前，所以门关
+  // 时他们被完全藏在门内，开门时只从门缝后露出来，走出门框的
+  // 部分立刻变亮。训练营同一时序。出场结束后走原站位绘制。
+  const pose = entrancePose(s.elapsed);
+  if (pose.active) {
+    drawCartoonElf(g, pose.heroX, pose.heroY, ELF_H, s.elfAttackT, now, {
+      phase: pose.heroWalkPhase,
+      amp: pose.heroWalkAmp,
+      settle: pose.heroSettle,
+    });
+    // Pet after the elf (same layer order as the settled scene) so
+    // it reads beside her legs while following her out, instead of
+    // vanishing behind her cape for the whole walk.
+    if (s.pet) {
+      const aura = Math.min(1, Math.max(0, (pose.petX + 130) / 32));
+      drawCartoonPet(g, s.pet.speciesId, s.pet.realm, pose.petX, pose.petY, now, s.petCastT, {
+        phase: pose.petWalkPhase,
+        amp: pose.petWalkAmp,
+        aura,
+      });
+    }
+    drawTowerDoorwayOverlay(g, s);
+  } else {
+    drawCartoonElf(g, TOWER_X, ELF_FEET_Y, ELF_H, s.elfAttackT, now);
+    // 出战宠物站在主角旁的爪印圈上（没出战宠物时只留爪印圈）。
+    if (s.pet) drawCartoonPet(g, s.pet.speciesId, s.pet.realm, PET_X, PET_Y, now, s.petCastT);
+  }
   // 小蝙蝠护盾：塔身一层蓝泡，护盾还在就一直显示。
   if (s.towerShield > 0) {
     g.save();
@@ -8943,7 +9016,7 @@ function drawMonster(g: CanvasRenderingContext2D, m: Monster, now: number): numb
 
 // HP / shield bars, name, buff badges and the hard-control countdown
 // above the sprite's head — drawn after the 月光藤蔓 front layer.
-function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number) {
+function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number, _now: number) {
   const bw = Math.max(36, m.r * 2);
   const bx = m.x - bw / 2;
   const by = m.y + topOff - 12;
@@ -8984,12 +9057,6 @@ function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number
   // already covers 平A and two cut tags would just clutter the row.
   if (m.aaResist >= 20 && m.coreWardPct < 20 && m.eliteWardPct < 20) badges.push({ text: `平A减伤${m.aaResist}%`, color: "#fcd34d" });
   if (m.poisonStacks > 0) badges.push({ text: `毒×${m.poisonStacks}`, color: "#bef264" });
-  // 元素附着 badge: the aura a pairing hit would react with, with
-  // its remaining seconds so the player can time the combo.
-  if (m.aura && m.auraT > 0) {
-    const meta = REACTION_ELEMENT_META[m.aura];
-    badges.push({ text: `${meta.icon}${meta.label} ${m.auraT.toFixed(0)}s`, color: meta.color });
-  }
   if (m.vulnT > 0 && m.vulnPct > 0) badges.push({ text: `易伤+${Math.round(m.vulnPct * 100)}%`, color: "#fcd34d" });
   if (badges.length) {
     g.font = "bold 9px system-ui, sans-serif";
@@ -9008,6 +9075,9 @@ function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number
       cx += w + 4;
     }
   }
+  // 元素反应 (2026-12-21 card-pool auto-judgment): monsters carry
+  // no aura plate any more — the setup lives in the HUD 连锁池 chip
+  // (Battle.tsx) and triggered reactions print as stacked plates.
   // Hard-control countdown above the head: the player can see exactly
   // how long the chain still holds this monster.
   const ctrlLeft = Math.max(m.freeze, m.root, m.stun);

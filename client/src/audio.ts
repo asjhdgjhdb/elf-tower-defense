@@ -294,6 +294,39 @@ class AudioEngine {
     this.blip(196, 98, 0.5, "sawtooth", 0.05);
   }
 
+  // ----- 元素反应触发音 (2026-12-21) -----
+  // One short, tell-apart-by-ear cue per reaction, layered from the
+  // same thump/noise/blip primitives as the impact tiers. A global
+  // gate keeps a field of simultaneous reactions from stacking into
+  // noise; the counter chip and plates carry the rest.
+  reaction(key: string) {
+    if (!this.gate("reaction", 90)) return;
+    switch (key) {
+      case "vaporize": // 蒸发： steam hiss lifting away
+        this.noise(0.32, 0.09, "highpass", 1800, 5200);
+        this.blip(620, 1240, 0.24, "sine", 0.06);
+        break;
+      case "overload": // 超载： the explosion itself, with a crack
+        this.thump(170, 38, 0.34, 0.3);
+        this.noise(0.26, 0.16, "lowpass", 3200, 160);
+        this.blip(1500, 300, 0.16, "square", 0.05);
+        break;
+      case "freeze": // 冻结： two crystal pings, ice locking shut
+        this.blip(1568, 2093, 0.16, "sine", 0.08);
+        this.blip(2093, 2637, 0.2, "sine", 0.06);
+        this.noise(0.12, 0.04, "highpass", 4200, 6000);
+        break;
+      case "burning": // 燃烧： low crackle catching
+        this.noise(0.4, 0.1, "lowpass", 900, 260);
+        this.blip(392, 196, 0.3, "sawtooth", 0.045);
+        break;
+      case "swirl": // 扩散： a whoosh sweeping outward
+        this.noise(0.34, 0.11, "bandpass", 500, 2600);
+        this.blip(520, 1040, 0.26, "triangle", 0.05);
+        break;
+    }
+  }
+
   victory() {
     if (!this.soundOn) return;
     const ctx = this.ensure();

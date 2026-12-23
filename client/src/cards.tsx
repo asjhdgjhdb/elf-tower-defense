@@ -56,7 +56,7 @@ function facePropsEqual<T extends object>(a: T, b: T): boolean {
   return true;
 }
 
-// The whole-element cost of a skill card's first manual cast, as
+// The whole-element cost charged on every manual cast of a skill card, as
 // coloured element glyphs (金3 水2 …). Used on both card-face sizes.
 export function CostGlyphs(props: { cardId: number; className?: string }) {
   const cost = SKILL_COSTS[props.cardId] ?? {};

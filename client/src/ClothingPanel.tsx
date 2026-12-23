@@ -6,7 +6,7 @@
 // Worn pieces are always on in battle and fill the 1,500,000
 // clothing power slot at six Lv5 pieces.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import { GameTextField } from "./gameKeyboard";
@@ -194,8 +194,22 @@ export function ClothingPanel(props: {
   });
   // The list response carries the freshest server save (settled
   // auctions may have moved coins/pieces since our last persist).
+  // Adopt it whenever its version is newer than our working copy —
+  // a plain list refresh (manual or the 15s poll) must surface
+  // lazy-expiry settlement coins/pieces exactly like the mutation
+  // responses do. The version guard keeps a slow list response
+  // from clobbering newer local progress; App's adopt additionally
+  // defers while a persist is in flight/queued.
+  const listSave = auction.data?.save;
+  useEffect(() => {
+    if (listSave && listSave.version > save.version) {
+      props.onReplaceSave(listSave);
+      setNotice("已同步最新存档：拍卖结算的金币/衣服如有到账，余额与衣柜已更新。");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listSave, save.version]);
   const syncFromAuction = (nextSave: SaveData) => {
-    props.onReplaceSave(nextSave);
+    if (nextSave.version > save.version) props.onReplaceSave(nextSave);
     void queryClient.invalidateQueries({ queryKey: ["auction", props.token] });
   };
   const auctionError = (e: unknown) =>
@@ -635,7 +649,7 @@ export function ClothingPanel(props: {
               🔄 刷新
             </button>
             <span className="text-xs text-[var(--dim)]">
-              出价金币先托管，被超过自动退回；到期最高价成交。想卖衣服去衣柜点「上架拍卖」。
+              出价金币先托管，被超过自动退回；到期最高价成交，刷新列表即可同步到账金币/衣服。衣柜上限 {CLOTHING_INVENTORY_MAX} 件，满柜时返还的衣服自动分解为金币到账，不会消失。想卖衣服去衣柜点「上架拍卖」。
             </span>
           </div>
           {auction.isPending ? (

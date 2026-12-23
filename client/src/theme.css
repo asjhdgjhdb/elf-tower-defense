@@ -382,3 +382,17 @@ button.gothic-panel:active {
 @media (prefers-reduced-motion: reduce) {
   .lottery-pop { animation: none; }
 }
+
+/* 元素反应计数牌：每次触发时数字弹一下（Battle.tsx 以计数为 key 重播）。 */
+@keyframes reaction-chip-pop {
+  0% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+.reaction-chip-pop {
+  display: inline-block;
+  transform-origin: right center;
+  animation: reaction-chip-pop 0.4s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .reaction-chip-pop { animation: none; }
+}

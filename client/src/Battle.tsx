@@ -16,22 +16,23 @@ ELEMENT_ORDER,
 MONSTER_TYPES,
 NORMAL_CARD_INTERVAL,
 NORMAL_FIRE_R,
-NORMAL_HAND_LIMIT,
-NORMAL_POISON_R,
-NORMAL_THORN_R,
+currentHandLimit,
 NORMAL_WIND_R,
 PARTICLES_PER_ELEMENT,
+REACTION_ELEMENT_META,
 coinReward,
 crystalBallReward,
 fragmentReward,
 lotteryStats,
 normalById,
+isFullFieldCard,
 petSkillDesc,
 petSpeciesById,
 PET_REALMS,
 skillById,
 normalRankOf,
 normalRankRangeMult,
+normalZoneRadius,
 skillRankMults,
 type ElementKey,
 type GemStats,
@@ -54,6 +55,7 @@ ROAD_Y,
 W,
 clearTrainingEffects,
 isAreaCardTarget,
+isDropCenterOnScreen,
 createBattle,
 createTraining,
 resetTrainingCooldowns,
@@ -79,6 +81,9 @@ export interface BattleResult {
   totalWaves: number;
   coinsEarned: number;
   bossKills: number;
+  // 元素反应本局触发次数 + 五种分项（结算页显示）。
+  reactionCount: number;
+  reactionCounts: Record<string, number>;
   seenTypes: string[];
   // Lost because the level time limit ran out (not the tower).
   timedOut: boolean;
@@ -120,6 +125,12 @@ interface Hud {
   speed: number;
   petCharges: number;
   petChargeFrac: number;
+  // 元素反应计数牌：本局触发总数 + 最近一种（null = 还没触发过），
+  // 加连锁池当前元素与各自剩余秒数（卡牌自动判定，2026-12-21）。
+  reactionCount: number;
+  lastReactionName: string | null;
+  lastReactionColor: string | null;
+  reactionPool: Array<{ element: string; remain: number }>;
   towerShield: number;
   phoenixRevivePct: number;
   message: string;
@@ -164,6 +175,12 @@ function snapshot(s: BattleState): Hud {
       s.petCharges >= PET_SKILL_MAX_CHARGES
         ? 1
         : Math.round(Math.min(1, s.petChargeHits / PET_SKILL_HITS_PER_CHARGE) / 0.02) * 0.02,
+    reactionCount: s.reactionCount,
+    lastReactionName: s.lastReactionName,
+    lastReactionColor: s.lastReactionColor,
+    reactionPool: s.reactionPool
+      .filter((e) => e.expiresAt > s.elapsed)
+      .map((e) => ({ element: e.element, remain: Math.ceil(e.expiresAt - s.elapsed) })),
     towerShield: Math.round(s.towerShield),
     phoenixRevivePct: s.phoenixRevivePct,
     message: s.messageT > 0 ? s.message : "",
@@ -181,7 +198,8 @@ function hudEqual(a: Hud | null, b: Hud): boolean {
     "wavesCleared", "nextWaveIn", "timeLeft", "bossIncoming", "bossAlive",
     "spawnPaused", "aliveCount", "controlledCount", "coins", "normalTimer",
     "nextNormalId", "castingSkill", "castingNormalUid", "paused", "speed",
-    "petCharges", "petChargeFrac", "towerShield", "phoenixRevivePct",
+    "petCharges", "petChargeFrac", "reactionCount", "lastReactionName",
+    "lastReactionColor", "towerShield", "phoenixRevivePct",
     "message", "phase",
   ] as const;
   for (const k of scalarKeys) if (!Object.is(a[k], b[k])) return false;
@@ -199,6 +217,12 @@ function hudEqual(a: Hud | null, b: Hud): boolean {
   }
   for (const k of ELEMENT_ORDER) {
     if (a.elements[k] !== b.elements[k] || a.particles[k] !== b.particles[k]) return false;
+  }
+  if (a.reactionPool.length !== b.reactionPool.length) return false;
+  for (let i = 0; i < a.reactionPool.length; i++) {
+    const x = a.reactionPool[i]!;
+    const y = b.reactionPool[i]!;
+    if (x.element !== y.element || x.remain !== y.remain) return false;
   }
   const cdKeys = Object.keys(b.cooldowns);
   if (Object.keys(a.cooldowns).length !== cdKeys.length) return false;
@@ -238,8 +262,10 @@ function previewRadius(kind: "skill" | "normal", id: number, star: number, rank:
     const r = base[id];
     return r ? r * skillRankMults(rank).range : 0;
   }
-  // Four-star shapes (mirrors engine castNormalAt): gold 4★ forms
-  // cover the whole road, so their ring spans the battlefield.
+  // Four-star full-field forms (ids 2-6) never reach this ring —
+  // isFullFieldCard suppresses their preview entirely (2026-12-22);
+  // the 600-class values below only mirror their actual coverage.
+  // 小火球 4★ is three local bursts and keeps its ring.
   switch (id) {
     case 1:
       return NORMAL_FIRE_R[star - 1] ?? 64;
@@ -249,9 +275,9 @@ function previewRadius(kind: "skill" | "normal", id: number, star: number, rank:
       return coneR * (star === 1 ? 1 : star === 2 ? 1.85 : 2.45);
     }
     case 3:
-      return star === 4 ? 600 : (NORMAL_THORN_R[star - 1] ?? 78) * normalRankRangeMult(rank);
     case 5:
-      return star === 4 ? 600 : (NORMAL_POISON_R[star - 1] ?? 72) * normalRankRangeMult(rank);
+      // Same function the engine casts with: preview == actual.
+      return normalZoneRadius(id, star, rank);
     case 6:
       return NORMAL_WIND_R[star - 1] ?? 90;
     default:
@@ -284,6 +310,12 @@ function playFx(name: string) {
     case "legendaryCast": audio.legendaryCast(); break;
     case "legendaryImpact": audio.legendaryImpact(); break;
     case "dragonBreath": audio.dragonBreath(); break;
+    // 元素反应触发音：五种各有专属短音（engine noteReaction）。
+    case "reaction-vaporize": audio.reaction("vaporize"); break;
+    case "reaction-overload": audio.reaction("overload"); break;
+    case "reaction-freeze": audio.reaction("freeze"); break;
+    case "reaction-burning": audio.reaction("burning"); break;
+    case "reaction-swirl": audio.reaction("swirl"); break;
   }
 }
 
@@ -463,6 +495,8 @@ export function BattleScreen(props: {
           totalWaves: s.totalWaves,
           coinsEarned: s.coinsEarned,
           bossKills: s.bossKills,
+          reactionCount: s.reactionCount,
+          reactionCounts: { ...s.reactionCounts },
           seenTypes: Array.from(s.seenTypes),
           timedOut: s.timedOut,
         };
@@ -571,12 +605,15 @@ export function BattleScreen(props: {
   const onCanvasTap = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const s = stateRef.current;
     if (!s) return;
+    // A second finger tapping the field mid-drag must not release
+    // or disarm anything under the dragging finger.
+    if (dragRef.current && dragRef.current.pointerId !== e.pointerId) return;
     audio.unlock();
     // Tapping open ground just lowers any raised card.
     setRaised(null);
     const loc = clientToLocal(e.clientX, e.clientY);
     if (!loc) return;
-    if (loc.worldX < 0 || loc.worldX > W || loc.worldY < 0 || loc.worldY > H) return;
+    if (!isDropCenterOnScreen(loc.worldX, loc.worldY)) return;
     tapBattle(s, loc.worldX, loc.worldY);
     sync();
   };
@@ -584,7 +621,7 @@ export function BattleScreen(props: {
   const cardBarRef = useRef<HTMLDivElement | null>(null);
   const skillRowRef = useRef<HTMLDivElement | null>(null);
   const normalRowRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<(DragInfo & { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void }) | null>(null);
+  const dragRef = useRef<(DragInfo & { move: (e: PointerEvent) => void; end: (e: PointerEvent) => void; cancel: (e: PointerEvent) => void }) | null>(null);
   const suppressClickRef = useRef(false);
   const [dragUi, setDragUi] = useState<DragInfo | null>(null);
   const dragRafRef = useRef(0);
@@ -595,7 +632,7 @@ export function BattleScreen(props: {
       if (d) {
         window.removeEventListener("pointermove", d.move);
         window.removeEventListener("pointerup", d.end);
-        window.removeEventListener("pointercancel", d.end);
+        window.removeEventListener("pointercancel", d.cancel);
         dragRef.current = null;
       }
     };
@@ -641,7 +678,9 @@ export function BattleScreen(props: {
   // Press-and-drag a hand card onto the battlefield to cast it there:
   // the card ghost follows the finger with a landing/range preview,
   // releasing over the battlefield casts, and releasing back over the
-  // card bar (or outside the world) cancels with no cost, no cooldown.
+  // card bar (or with the drop centre outside the visible screen,
+  // isDropCenterOnScreen) cancels with no cost, no cooldown. The
+  // centre may hug any screen edge; the range ring may hang off it.
   // Works for touch and mouse. A plain tap keeps the old behaviour
   // (arm the card, then tap the battlefield).
   const beginDrag = (
@@ -649,6 +688,10 @@ export function BattleScreen(props: {
     info: { kind: "skill" | "normal"; id: number; uid: number | null; star: number },
   ) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    // Multi-touch guard: while one finger owns a drag, a second
+    // finger pressing another card must not steal or overwrite the
+    // drag state (its move/up/cancel are ignored entirely).
+    if (dragRef.current) return;
     const s = stateRef.current;
     if (!s || s.paused || s.phase !== "fighting") return;
     // Skill cards are never drag-blocked by their looping CD
@@ -720,7 +763,7 @@ export function BattleScreen(props: {
       }
       if (d.active) {
         const barTop = cardBarRef.current?.offsetTop ?? Number.POSITIVE_INFINITY;
-        d.valid = l.worldX >= 0 && l.worldX <= W && l.worldY >= 0 && l.worldY <= H && l.py < barTop - 2;
+        d.valid = isDropCenterOnScreen(l.worldX, l.worldY) && l.py < barTop - 2;
         // Coalesce to one React render per animation frame
         // (2026-12-18 卡顿优化）: pointermove can fire far faster
         // than the display, and each setDragUi reconciled the
@@ -729,17 +772,48 @@ export function BattleScreen(props: {
         if (!dragRafRef.current) {
           dragRafRef.current = requestAnimationFrame(() => {
             dragRafRef.current = 0;
-            if (dragRef.current) setDragUi({ ...d });
+            if (dragRef.current?.pointerId === d.pointerId) setDragUi({ ...d });
           });
         }
       }
+    };
+    // Shared teardown for pointerup / pointercancel. Only `end`
+    // (a real pointerup) may cast; `cancel` never does.
+    const cleanupDrag = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", cancel);
+      if (dragRef.current?.pointerId === d.pointerId) dragRef.current = null;
+      if (dragRafRef.current) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = 0;
+      }
+      setDragUi(null);
+      if (d.scrollLocked || d.active) {
+        // Swallow the click the browser may still fire on the card
+        // the gesture started on, so neither a scroll swipe nor a
+        // cancelled drag raises/arms it.
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 80);
+      }
+      if (d.active) setRaised(null);
+    };
+    // pointercancel (browser took the gesture over: scroll hijack,
+    // system gesture, touch interrupted) only cancels the drag —
+    // it must NEVER release the card, however valid the last
+    // position looked (2026-12-21).
+    const cancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== d.pointerId) return;
+      cleanupDrag();
     };
     const end = (ev: PointerEvent) => {
       if (ev.pointerId !== d.pointerId) return;
       // Decide cast-vs-cancel from the RELEASE point itself, mapped
       // through the same equal-ratio conversion: the last move event
       // can lag where the finger actually left the screen, and a
-      // release over the card bar or outside the world must cancel
+      // release over the card bar or with the centre off-screen must cancel
       // even if the final move still looked valid.
       const l = clientToLocal(ev.clientX, ev.clientY);
       if (l) {
@@ -752,42 +826,16 @@ export function BattleScreen(props: {
         d.oy = l.oy;
         if (d.active) {
           const barTop = cardBarRef.current?.offsetTop ?? Number.POSITIVE_INFINITY;
-          d.valid = l.worldX >= 0 && l.worldX <= W && l.worldY >= 0 && l.worldY <= H && l.py < barTop - 2;
+          d.valid = isDropCenterOnScreen(l.worldX, l.worldY) && l.py < barTop - 2;
         }
       }
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      dragRef.current = null;
-      if (dragRafRef.current) {
-        cancelAnimationFrame(dragRafRef.current);
-        dragRafRef.current = 0;
-      }
-      setDragUi(null);
-      if (d.scrollLocked) {
-        // A scroll swipe also ends in a click on the card it started
-        // on — swallow it so browsing never raises/lowers a card.
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 80);
-      }
-      if (d.active) {
-        // The dragged card settles back into the hand row either way.
-        setRaised(null);
-        // The browser still fires the card's click after pointerup;
-        // swallow exactly that one so a drag never also arms the card.
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 80);
-        if (d.valid) castDragged(d, d.worldX, d.worldY);
-      }
+      cleanupDrag();
+      if (d.active && d.valid) castDragged(d, d.worldX, d.worldY);
     };
-    dragRef.current = { ...d, move, end };
+    dragRef.current = { ...d, move, end, cancel };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
+    window.addEventListener("pointercancel", cancel);
   };
 
   const toggleFullscreen = () => {
@@ -924,13 +972,13 @@ export function BattleScreen(props: {
             aria-label={
               hud.bossAlive
                 ? "警告：骨龙 Boss 正在场上"
-                : `警告：下一波是最后一波，骨龙 Boss 将在 ${hud.nextWaveIn} 秒后随波次出现`
+                : "警告：下一波是最后一波，骨龙 Boss 将随波次出现"
             }
             className="absolute left-1/2 top-[110px] -translate-x-1/2 whitespace-nowrap rounded-md border border-rose-300/60 bg-[#3d1220]/85 px-2.5 py-1 text-[11px] font-bold leading-none text-rose-100 shadow-[0_2px_8px_rgba(0,0,0,0.45)]"
           >
             {hud.bossAlive
               ? "⚠️ 骨龙 Boss 在场！"
-              : `⚠️ 下一波是 Boss 波（最后一波）· ${hud.nextWaveIn}s`}
+              : "⚠️ 下一波是 Boss 波（最后一波）"}
           </div>
         )}
         {/* Whole-level time limit (levels past 75 / 125): remaining
@@ -945,6 +993,44 @@ export function BattleScreen(props: {
             ⏱ {Math.floor(hud.timeLeft / 60)}:{String(hud.timeLeft % 60).padStart(2, "0")}
           </div>
         )}
+        {/* 元素反应计数牌 + 连锁池 (2026-12-21 card-pool
+            auto-judgment): always on screen under the top-right
+            buttons (below the time chip when the level is timed).
+            Line 1 confirms reactions triggered; line 2 shows the
+            pool of recently released card elements the system will
+            judge the next elemental hit against. */}
+        <div
+          aria-label={`本局元素反应已触发 ${hud?.reactionCount ?? 0} 次${hud?.lastReactionName ? `，最近一次是${hud.lastReactionName}` : "，还没有触发过"}。连锁池里有${hud?.reactionPool?.length ? hud.reactionPool.map((e) => REACTION_ELEMENT_META[e.element as keyof typeof REACTION_ELEMENT_META]?.label ?? e.element).join("、") : "没有元素"}：释放带元素的卡进池，再放能配对的卡命中怪物，系统自动同时触发多个反应`}
+          className={`crystal-panel absolute right-1.5 rounded-md px-2 py-1 text-[11px] font-bold leading-none text-sky-100/90 ${
+            hud?.timeLeft !== null && hud?.timeLeft !== undefined ? "top-[74px]" : "top-[46px]"
+          }`}
+          style={
+            hud?.lastReactionColor
+              ? { borderColor: hud.lastReactionColor, boxShadow: `0 3px 0 #241133, 0 0 10px ${hud.lastReactionColor}66` }
+              : undefined
+          }
+        >
+          <span key={hud?.reactionCount ?? 0} className="reaction-chip-pop whitespace-nowrap">
+            🌈 元素反应 ×{hud?.reactionCount ?? 0}
+            <span style={hud?.lastReactionColor ? { color: hud.lastReactionColor } : undefined}>
+              {" "}· 最近：{hud?.lastReactionName ?? "—"}
+            </span>
+          </span>
+          <span className="mt-1 block whitespace-nowrap text-[10px] leading-none text-sky-100/85">
+            连锁池：
+            {hud?.reactionPool?.length
+              ? hud.reactionPool.map((e) => {
+                  const meta = REACTION_ELEMENT_META[e.element as keyof typeof REACTION_ELEMENT_META];
+                  return (
+                    <span key={e.element} style={{ color: meta?.color }} className="ml-1 font-bold">
+                      {meta?.icon}
+                      {meta?.label} {e.remain}s
+                    </span>
+                  );
+                })
+              : "空（放带元素的卡入池）"}
+          </span>
+        </div>
         {/* Shield HP plaque flush at the top-left (the WAVE banner
             inside this row is absolutely pinned to the top centre) —
             the only HP readout on the whole page (the duplicate
@@ -1164,6 +1250,20 @@ export function BattleScreen(props: {
         </div>
       )}
 
+      {/* Training-only reaction rehearsal hint: how to set up each
+          of the five reactions on the dummies and where the
+          confirmation shows (big plate + counter chip top-right). */}
+      {props.training && (
+        <div
+          aria-label="元素反应练习说明：连着释放不同元素的卡进连锁池，右上角看池子，再释放能配对的卡打中木桩，系统自动同时触发多个反应。蒸发水加火，超载雷加火，冻结冰加水，燃烧木加火，扩散风加任意元素。触发时木桩头顶飘大字，右上角计数增加"
+          className="crystal-panel pointer-events-none absolute left-2 top-[98px] max-w-[318px] rounded-md px-2 py-1 text-[10px] font-bold leading-tight text-sky-100/95"
+        >
+          🌈 反应练习：连放不同元素的卡进连锁池（右上看池），再放配对卡打中木桩，系统自动同时触发多个
+          <br />
+          蒸发 水+火 · 超载 雷+火 · 冻结 冰+水 · 燃烧 木+火 · 扩散 风+任意元素
+        </div>
+      )}
+
       {/* Effect-loading gate: the battlefield is visible but the
           fight does not start (and cards cannot be cast) until the
           deck's effect frames/paintings have decoded. */}
@@ -1261,7 +1361,7 @@ export function BattleScreen(props: {
             .join("、")}${nextWaveComp.elites > 0 ? `，含精英 ${nextWaveComp.elites} 只` : ""}${nextWaveComp.boss ? "，含 Boss" : ""}`}
         >
           <span className="shrink-0 whitespace-nowrap text-[10px] font-bold leading-none text-sky-100/90">
-            下一波 {hud?.nextWaveIn ?? ""}s
+            下一波
           </span>
           <span className="flex items-center gap-1">
             {nextWaveComp.entries.slice(0, 4).map(([k, n]) => (
@@ -1286,7 +1386,10 @@ export function BattleScreen(props: {
       )}
 
       {/* Drag-to-cast preview: landing/range indicator on the battlefield
-          plus a card ghost following the finger. */}
+          plus a card ghost following the finger. Full-field cards
+          (isFullFieldCard, user 2026-12-22) get NO range hint at the
+          finger — no frame/ring/landing box/ground band/snap guide —
+          only the card ghost and its 松手释放/松手取消 label. */}
       {dragUi?.active &&
         (() => {
           const isSkill = dragUi.kind === "skill";
@@ -1300,15 +1403,16 @@ export function BattleScreen(props: {
           // ring is pinned to the road surface, and when the finger is
           // up in the air a guide line shows the point snapping down
           // to the ground (releasing there still casts — on the ground).
+          const fullField = isFullFieldCard(dragUi.kind, dragUi.id, dragUi.star);
           const groundCard = isAreaCardTarget(card.target);
           const groundY = groundCard ? ROAD_Y : Math.max(240, Math.min(ROAD_Y, dragUi.worldY));
           const cyGround = dragUi.oy + groundY * dragUi.scale;
           const cyFree = dragUi.oy + dragUi.worldY * dragUi.scale;
-          const snapped = groundCard && dragUi.worldY < GROUND_TOP;
-          const r = previewRadius(dragUi.kind, dragUi.id, dragUi.star, rank);
+          const snapped = !fullField && groundCard && dragUi.worldY < GROUND_TOP;
+          const r = fullField ? 0 : previewRadius(dragUi.kind, dragUi.id, dragUi.star, rank);
           return (
             <>
-              {groundCard && (
+              {!fullField && groundCard && (
                 <div
                   className="pointer-events-none absolute z-10"
                   style={{
@@ -1334,7 +1438,7 @@ export function BattleScreen(props: {
                   }}
                 />
               )}
-              {card.target === "full" || card.target === "instant" ? (
+              {fullField ? null : card.target === "full" || card.target === "instant" ? (
                 <div
                   className="pointer-events-none absolute z-10 rounded-md border-2 border-dashed"
                   style={{
@@ -1405,7 +1509,7 @@ export function BattleScreen(props: {
                   )}
                 </div>
                 <div className="mt-1 rounded px-1 text-center text-[10px] font-bold" style={{ color, background: "rgba(0,0,0,0.55)" }}>
-                  {dragUi.valid ? (snapped ? "范围卡只能在地面 · 已吸附到地面，松手释放" : groundCard ? "地面释放 · 松手释放" : "松手释放") : "松手取消"}
+                  {dragUi.valid ? (fullField ? "松手释放" : snapped ? "范围卡只能在地面 · 已吸附到地面，松手释放" : groundCard ? "地面释放 · 松手释放" : "松手释放") : "松手取消"}
                 </div>
               </div>
             </>
@@ -1467,7 +1571,7 @@ export function BattleScreen(props: {
               over the battlefield. */}
           <div className="flex min-w-0 flex-1 flex-col justify-end gap-1 px-1.5 pb-1 pt-1">
             <div
-              className="flex items-center gap-x-2.5 px-0.5 [text-shadow:0_1px_3px_rgba(0,0,0,0.9),0_0_6px_rgba(0,0,0,0.7)]"
+              className="flex items-center gap-x-2 px-0.5 [text-shadow:0_1px_3px_rgba(0,0,0,0.9),0_0_6px_rgba(0,0,0,0.7)]"
               aria-label="元素存量"
             >
               {ELEMENT_ORDER.map((key) => {
@@ -1489,8 +1593,11 @@ export function BattleScreen(props: {
                         filter: `drop-shadow(0 0 4px ${meta.color})`,
                       }}
                     />
+                    <span className="text-[10px] font-bold leading-none" style={{ color: meta.color }}>
+                      {meta.label}
+                    </span>
                     <b className="text-[11px] leading-none">{count}</b>
-                    <span className="relative h-1 w-5 overflow-hidden rounded-full bg-slate-950/55 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6),0_0_0_1px_rgba(186,230,253,0.18)]">
+                    <span className="relative h-1 w-4 overflow-hidden rounded-full bg-slate-950/55 shadow-[inset_0_1px_2px_rgba(0,0,0,0.6),0_0_0_1px_rgba(186,230,253,0.18)]">
                       <span
                         className="absolute inset-y-0 left-0 rounded-full"
                         style={{
@@ -1617,11 +1724,12 @@ export function BattleScreen(props: {
               bottom edge as generation progresses. No seconds
               number; the corner badge carries the hand count. The
               pile keeps generating even on a full hand — a card
-              drawn at 10/10 is discarded on the spot, so the fill
+              drawn into a full hand is discarded on the spot, so the fill
               keeps cycling and the pile flags 满 in rose. */}
           {!props.training && (() => {
             const handCount = hud?.hand.length ?? 0;
-            const handFull = handCount >= NORMAL_HAND_LIMIT;
+            const handLimit = currentHandLimit(props.lotteryLevels);
+            const handFull = handCount >= handLimit;
             const fillPct = Math.min(
               100,
               Math.max(
@@ -1634,7 +1742,7 @@ export function BattleScreen(props: {
             return (
               <div
                 role="progressbar"
-                aria-label={`下一张普通卡${nextName ? `「${nextName}」` : ""}生成进度，手牌 ${handCount}/${NORMAL_HAND_LIMIT}${handFull ? "，已满，抽到的直接丢弃" : ""}`}
+                aria-label={`下一张普通卡${nextName ? `「${nextName}」` : ""}生成进度，手牌 ${handCount}/${handLimit}${handFull ? "，已满，抽到的直接丢弃" : ""}`}
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={Math.round(fillPct)}
@@ -1672,7 +1780,7 @@ export function BattleScreen(props: {
                   {handFull ? "满·丢弃" : "☾"}
                 </span>
                 <span className={`absolute bottom-1 right-1 z-10 flex h-4 min-w-4 items-center justify-center rounded-full border px-1 text-[9px] font-bold leading-none ${handFull ? "border-rose-300/70 bg-[#4a0f22]/90 text-rose-100" : "border-sky-100/35 bg-[#2c2470]/90 text-sky-50"}`}>
-                  {handCount}
+                  {handCount}/{handLimit}
                 </span>
               </div>
             );

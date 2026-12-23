@@ -18,6 +18,13 @@ const legacyDifficultySchema = z.enum(["normal", "hard", "hell", "nightmare"]);
 
 const WAVES_PER_LEVEL = 30;
 
+// Inventory caps, unified 2026-12-21 at the higher of the old
+// client/server numbers so no owned item is dropped: clothes and
+// gems both 300 everywhere (client gameData CLOTHING/GEM_
+// INVENTORY_MAX, saveUtil clamp, this schema, auction return).
+const CLOTHING_INVENTORY_MAX = 300;
+const GEM_INVENTORY_MAX = 300;
+
 // 钳制 (clamping, user-fixed 2026-12-18): a save field over its
 // cap is truncated/clamped down to the cap — only the overflow is
 // cut, every other field saves as usual. No cap in this schema may
@@ -176,7 +183,7 @@ const saveDataSchema = z.object({
       quality: clampedInt(0, 7),
       points: clampedInt(0, 9).default(0),
     }),
-    300,
+    GEM_INVENTORY_MAX,
   ).default([]),
   gemSockets: clampedArray(clampedString(64).nullable(), 15).default([]),
   gemPity: clampedInt(0, 59).default(0),
@@ -199,7 +206,7 @@ const saveDataSchema = z.object({
       slot: clampedInt(1, 6),
       level: clampedInt(1, 5),
     }),
-    300,
+    CLOTHING_INVENTORY_MAX,
   ).default([]),
   equippedClothes: clampedArray(clampedString(64).nullable(), 6).default([]),
   challengeDate: clampedString(10).default(""),
@@ -959,7 +966,7 @@ async function givePiece(
   await mutateSaveData(ctx, account, (data) => {
     const clothes = normalizeClothes(data);
     if (clothes.some((c) => c.uid === piece.uid)) return data;
-    if (clothes.length >= 300) {
+    if (clothes.length >= CLOTHING_INVENTORY_MAX) {
       const prices = [200, 600, 1500, 3200, 6500];
       const refund = Math.round((prices[Math.max(1, Math.min(5, piece.level)) - 1] ?? 200) * 0.3);
       return { ...data, coins: data.coins + refund };
@@ -1176,10 +1183,18 @@ export const Actions = {
     request: z.object({
       token: z.string().min(1).max(128),
       save: saveDataSchema,
-      // 存档版本号 the payload was based on. Optional only so a
-      // pre-versioning client still saves; the current client
-      // always sends it and serializes its writes.
-      baseVersion: z.number().int().min(0).optional(),
+      // 存档版本号 the payload was based on — REQUIRED (2026-12-21):
+      // a write without it must never overwrite the stored save.
+      // The custom message carries 存档冲突 so the client treats a
+      // missing/invalid version exactly like a version mismatch:
+      // drop the stale payload and sync the freshest server save.
+      // A fresh account's first save sends 0 (loadSave creates the
+      // row at version 0); legacy rows already at version 0 match
+      // a baseVersion of 0 and migrate up on their next save.
+      baseVersion: z
+        .number({ error: "存档冲突：缺少存档版本号，已为你同步最新存档" })
+        .int("存档冲突：存档版本号无效，已为你同步最新存档")
+        .min(0, "存档冲突：存档版本号无效，已为你同步最新存档"),
     }),
     response: z.object({ ok: z.literal(true), updatedAt: z.string(), version: z.number() }),
     async handler(ctx, args): Promise<{ ok: true; updatedAt: string; version: number }> {
@@ -1206,11 +1221,16 @@ export const Actions = {
       // device, an auction settlement) — reject it instead of
       // letting it冲掉 newer progress. The client refetches and
       // adopts the freshest save on this error.
-      if (
-        args.baseVersion != null &&
-        existingRow &&
-        existingRow.version !== args.baseVersion
-      ) {
+      if (!Number.isInteger(args.baseVersion) || args.baseVersion < 0) {
+        throw new Error("存档冲突：缺少存档版本号，已为你同步最新存档");
+      }
+      if (existingRow && existingRow.version !== args.baseVersion) {
+        throw new Error("存档冲突：存档已在别处更新，已为你同步最新存档");
+      }
+      // No stored row yet: only a first save based on version 0
+      // may create it; anything else is based on a save that no
+      // longer exists here and must resync instead of recreating.
+      if (!existingRow && args.baseVersion !== 0) {
         throw new Error("存档冲突：存档已在别处更新，已为你同步最新存档");
       }
       // 管理员测验号： currencies refill to cap on every save. The
@@ -1563,7 +1583,7 @@ export const Actions = {
   }),
 
   leaderboard: defineAction({
-    description: "Returns two top-50 boards: leaderboard score (best waves held per level, weighted by each level's fixed difficulty band) and total 战力 (combat power from card ranks and the equipped weapon), plus the caller's own ranks when logged in.",
+    description: "Returns two top-50 boards: leaderboard score (best waves held per level, weighted by each level's fixed difficulty band) and total 战力 (all 22 card ranks + equipped weapon + 抽奖 lottery bonuses + formation pets + weapon-core gems + worn clothing, recomputed from each save; admin 玩家001 excluded), plus the caller's own ranks when logged in.",
     request: z.object({ token: z.string().max(128).optional() }),
     response: z.object({
       entries: z.array(
@@ -1607,24 +1627,69 @@ export const Actions = {
           score: schema.saves.score,
           totalStars: schema.saves.totalStars,
           highestLevel: schema.saves.highestLevel,
+          version: schema.saves.version,
           data: schema.saves.data,
         })
         .from(schema.saves)
-        .innerJoin(schema.accounts, eq(schema.accounts.id, schema.saves.accountId))
-        .orderBy(desc(schema.saves.score), desc(schema.saves.totalStars), desc(schema.saves.highestLevel));
+        .innerJoin(schema.accounts, eq(schema.accounts.id, schema.saves.accountId));
+      // Denormalized stats are recomputed from each save's content
+      // on every read (2026-12-21): rows written by older builds
+      // (or before a stats-formula change) carry stale
+      // score/total_stars/highest_level, so the board ranks by the
+      // recomputed values and refreshes the stored columns when
+      // they differ. The refresh is version-guarded and does not
+      // bump the save version, so it can never clobber a concurrent
+      // saveProgress or make a client's baseVersion stale. Power
+      // likewise comes from the save content; a save that needs
+      // salvage is scored from its salvaged fields, never silently
+      // zeroed.
+      const recomputed = await Promise.all(
+        rows.map(async (row) => {
+          let data: SaveData;
+          try {
+            const parsed = saveDataSchema.safeParse(JSON.parse(row.data));
+            data = parsed.success ? parsed.data : salvageSave(row.data);
+          } catch {
+            data = salvageSave(row.data);
+          }
+          const stats = statsOf(data);
+          if (
+            stats.score !== row.score ||
+            stats.totalWaves !== row.totalStars ||
+            stats.highestLevel !== row.highestLevel
+          ) {
+            await db
+              .update(schema.saves)
+              .set({
+                score: stats.score,
+                totalStars: stats.totalWaves,
+                highestLevel: stats.highestLevel,
+              })
+              .where(
+                and(
+                  eq(schema.saves.accountId, row.accountId),
+                  eq(schema.saves.version, row.version),
+                ),
+              );
+          }
+          return {
+            accountId: row.accountId,
+            username: row.username,
+            score: stats.score,
+            totalStars: stats.totalWaves,
+            highestLevel: stats.highestLevel,
+            power: powerOf(data),
+          };
+        }),
+      );
       // 管理员测验号不上排行榜： excluded from both boards and the
       // player count, so test progress never pollutes the ranks.
-      const visibleRows = rows.filter((row) => !isAdmin(row.username));
-      const withPower = visibleRows.map((row) => {
-        let power = 0;
-        try {
-          const parsed = saveDataSchema.safeParse(JSON.parse(row.data));
-          if (parsed.success) power = powerOf(parsed.data);
-        } catch {
-          power = 0;
-        }
-        return { ...row, power };
-      });
+      const withPower = recomputed
+        .filter((row) => !isAdmin(row.username))
+        .sort(
+          (a, b) =>
+            b.score - a.score || b.totalStars - a.totalStars || b.highestLevel - a.highestLevel,
+        );
       const ranked = withPower.map((row, i) => ({
         rank: i + 1,
         username: row.username,

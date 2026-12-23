@@ -7,6 +7,8 @@ import type { ApiResponse } from "./api";
 import { api } from "./api";
 import {
 CHALLENGE_RUNS_PER_DAY,
+CLOTHING_INVENTORY_MAX,
+GEM_INVENTORY_MAX,
 GEM_SOCKET_COUNT,
 PET_DUNGEON_RUNS_PER_DAY,
 normalizeNormalRankTracks,
@@ -99,11 +101,11 @@ export function clampSave(next: SavePayload): SavePayload {
     formationPetUids: next.formationPetUids.slice(0, 3),
     petDungeonCount: clampInt(next.petDungeonCount, 0, 99),
     petIdleAt: clampInt(next.petIdleAt, 0, 9999999999999),
-    gems: next.gems.slice(0, 300),
+    gems: next.gems.slice(0, GEM_INVENTORY_MAX),
     gemSockets: next.gemSockets.slice(0, 15),
     gemPity: clampInt(next.gemPity, 0, 59),
     gemDraws: clampInt(next.gemDraws, 0, 1000000),
-    clothes: next.clothes.slice(0, 300),
+    clothes: next.clothes.slice(0, CLOTHING_INVENTORY_MAX),
     equippedClothes: next.equippedClothes.slice(0, 6),
     challengeCount: clampInt(next.challengeCount, 0, 99),
     deck:
