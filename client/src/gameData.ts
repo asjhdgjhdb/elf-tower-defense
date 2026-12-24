@@ -163,7 +163,16 @@ export const WEAPONS: Weapon[] = [
   { id: 4, name: "月蚀法杖", cost: 0, dmg: 1200, rate: 0.75, mode: "eclipse", desc: "活动武器：爆炸；镶嵌「术法灭小」宝石时，平 A 秒杀小怪几率 +8 个百分点", activity: true, icon: "🌙" },
   { id: 5, name: "寒霜法杖", cost: 450, dmg: 1040, rate: 0.73, mode: "frost", desc: "平 A 减速并短暂冻结目标", icon: "❄️" },
   { id: 6, name: "圣光法杖", cost: 0, dmg: 1200, rate: 0.73, mode: "holy", desc: "活动武器：对黑暗生物造成额外伤害", activity: true, icon: "✨" },
-  { id: 7, name: "古龙法杖", cost: 0, dmg: 1440, rate: 0.96, mode: "dragon", desc: "活动武器：爆炸并点燃怪物", activity: true, icon: "🐉" },
+  // 古龙法杖数值下调 (2026-12-24, user: 能力还行就是数值太高）:
+  // mechanism unchanged (main-target ignite + 50% splash), panel
+  // 1440/0.96s -> 1080/0.92s and burn 480 -> 320/s (engine), power
+  // 1,500,000 -> 450,000 (WEAPON_POWER) — about the Lv30 recommended
+  // TOTAL power (460,000), so the free Lv15 claim no longer jumps
+  // the player past the next fifteen levels. The shop staffs above
+  // it （寒霜 720,000 / 雷霆 1,200,000) keep their purchase value;
+  // the dragon staff stays competitive as an area/burn sidegrade,
+  // not a power upgrade over 圣光/月蚀.
+  { id: 7, name: "古龙法杖", cost: 0, dmg: 1080, rate: 0.92, mode: "dragon", desc: "活动武器：主目标点燃 320/秒持续 2.5 秒，周围怪物吃 50% 溅射", activity: true, icon: "🐉" },
   { id: 8, name: "雷霆法杖", cost: 650, dmg: 1120, rate: 0.8, mode: "thunder", desc: "平 A 连锁并短暂麻痹", icon: "⚡" },
 ];
 
@@ -920,9 +929,13 @@ export function handLimitNextThreshold(
 // of a skill card consumes whole elements (SKILL_COSTS); only the
 // automatic CD-loop re-casts from the top bar are free.
 // Six elements: the classic 金木水火土 plus 风 (wind), added when
-// 击退波 was redesigned into the wind card 疾风波. No skill card
-// costs wind yet — wind particles/elements simply accumulate from
-// 疾风波 gains and merges like the other five.
+// 击退波 was redesigned into the wind card 疾风波. No skill card's
+// printed cost includes wind; instead, wind is the universal
+// substitute (2026-12-24): after paying every printed element the
+// player actually has, each missing printed element can be covered
+// by WIND_SUBSTITUTE_RATE wind elements. This gives 疾风波 output a
+// real sink without rewriting any card's cost table or slowing the
+// existing deck rhythm.
 export type ElementKey = "metal" | "wood" | "water" | "fire" | "earth" | "wind";
 
 export const ELEMENT_ORDER: ElementKey[] = ["metal", "wood", "water", "fire", "earth", "wind"];
@@ -973,6 +986,23 @@ export const SKILL_COSTS: Record<number, Partial<Record<ElementKey, number>>> = 
   15: { wood: 3, fire: 3, earth: 2 }, // 古龙吐息
   16: { metal: 4, wood: 2, earth: 2 }, // 终焉之箭
 };
+
+// Wind substitute rate: 2 wind elements cover 1 missing printed
+// element on a manual skill cast. Printed wind (if a future card
+// ever costs wind directly) is paid first and never double-counted.
+export const WIND_SUBSTITUTE_RATE = 2;
+
+// 特殊装备 · 开局抽卡匣 (user design 2026-12-16, implemented
+// 2026-12-24): a one-time coin purchase. When carried into a real
+// battle (formal level / daily dungeon / world challenge, not the
+// training camp), it draws 6 extra normal cards on top of the usual
+// 3-card opening hand. Elements are uniform random; stars are
+// 1★ 70% / 2★ 25% / 3★ 5% and never the 4★ maximum. The cards are
+// ordinary hand cards: they grant their element particles and take
+// part in the immediate three-of-a-kind merge.
+export const SPECIAL_GEAR_PRICE = 600;
+export const SPECIAL_GEAR_OPENING_CARDS = 6;
+export const SPECIAL_GEAR_STAR_WEIGHTS = [70, 25, 5] as const; // 1★ / 2★ / 3★
 
 // ---------- card ranks （升阶） ----------
 // Skill cards （高级/传说） have a permanent rank from 1 to 5; normal
@@ -1135,6 +1165,141 @@ export function idlePetClaim(
     nextAnchor: lastClaimAt + raw * PET_IDLE_MS_PER_COIN,
     capped: raw >= PET_IDLE_CAP,
   };
+}
+
+// ---------- 挂机奖励 + 一键扫荡 (2026-12-24) ----------
+// The long level countdowns stay exactly as designed (75-125:
+// 3500 s, 126+: 1500 s — they stop a complete control chain from
+// grinding a level forever). What changes is that cleared levels
+// now keep paying without replaying them:
+//   * 扫荡： each cleared level can be swept 3 times a day for its
+//     full-clear settlement reward, instantly. Sweeping never
+//     changes progress and never pays activity first-clear rewards.
+//   * 挂机奖励： based on the HIGHEST cleared level, accrues online
+//     and offline up to 24 hours, then stops until claimed.
+// Rates are deliberately per-currency: fragments (the 35,504-piece
+// full-rank grind) pay 200% of a clear per hour so the output
+// finally matches the designed battle length, while crystal balls
+// and pet coins — currencies with their own shops/caps — pay a
+// smaller share so idle time cannot blow through those economies.
+// Coins and fragments include the same 抽奖 gains as a real clear.
+export const SWEEP_RUNS_PER_LEVEL_PER_DAY = 3;
+export const IDLE_REWARD_CAP_MS = 24 * 60 * 60 * 1000;
+export const IDLE_COIN_RATE = 0.5;
+export const IDLE_FRAGMENT_RATE = 2;
+export const IDLE_CRYSTAL_BALL_RATE = 0.25;
+export const IDLE_PET_COIN_RATE = 0.2;
+
+export interface ClearReward {
+  coins: number;
+  fragments: number;
+  crystalBalls: number;
+  petCoins: number;
+}
+
+const ZERO_CLEAR_REWARD: ClearReward = {
+  coins: 0,
+  fragments: 0,
+  crystalBalls: 0,
+  petCoins: 0,
+};
+
+export function highestClearedLevel(
+  progress: Array<{ level: number; waves: number }> | undefined,
+): number {
+  return (progress ?? []).reduce(
+    (max, entry) =>
+      entry.waves >= WAVES_PER_LEVEL && entry.level > max ? entry.level : max,
+    0,
+  );
+}
+
+// The exact full-clear settlement a sweep pays: same coin/fragment
+// lottery gains as handleFinish, full crystal balls, and full pet
+// coins including the single Boss kill. Kill coins and activity
+// rewards are not part of a sweep.
+export function fullClearReward(
+  level: number,
+  coinGain = 0,
+  fragmentGain = 0,
+): ClearReward {
+  const lv = Math.max(1, Math.min(200, Math.floor(level) || 1));
+  return {
+    coins: coinReward(true, WAVES_PER_LEVEL, lv, coinGain),
+    fragments: Math.round(fullFragmentReward(lv) * (1 + fragmentGain)),
+    crystalBalls: fullCrystalBallReward(lv),
+    petCoins: fullPetCoinReward(lv) + PET_COIN_BOSS_KILL,
+  };
+}
+
+// Idle output per hour at the highest cleared level. Pet coins use
+// the clear's base amount (not the Boss bonus); crystal balls pay
+// at least 1/hour once any level is cleared.
+export function idleHourlyReward(
+  highestCleared: number,
+  coinGain = 0,
+  fragmentGain = 0,
+): ClearReward {
+  if (highestCleared < 1) return { ...ZERO_CLEAR_REWARD };
+  const lv = Math.min(200, Math.floor(highestCleared));
+  return {
+    coins: Math.floor(fullCoinReward(lv) * IDLE_COIN_RATE * (1 + coinGain)),
+    fragments: Math.floor(
+      fullFragmentReward(lv) * IDLE_FRAGMENT_RATE * (1 + fragmentGain),
+    ),
+    crystalBalls: Math.max(
+      1,
+      Math.floor(fullCrystalBallReward(lv) * IDLE_CRYSTAL_BALL_RATE),
+    ),
+    petCoins: Math.floor(fullPetCoinReward(lv) * IDLE_PET_COIN_RATE),
+  };
+}
+
+export function idleAccruedMs(idleRewardAt: number, now: number): number {
+  if (!idleRewardAt || idleRewardAt > now) return 0;
+  return Math.min(IDLE_REWARD_CAP_MS, now - idleRewardAt);
+}
+
+export function idleClaimReward(
+  highestCleared: number,
+  idleRewardAt: number,
+  now: number,
+  coinGain = 0,
+  fragmentGain = 0,
+): ClearReward {
+  const hours = idleAccruedMs(idleRewardAt, now) / 3_600_000;
+  const hourly = idleHourlyReward(highestCleared, coinGain, fragmentGain);
+  return {
+    coins: Math.floor(hourly.coins * hours),
+    fragments: Math.floor(hourly.fragments * hours),
+    crystalBalls: Math.floor(hourly.crystalBalls * hours),
+    petCoins: Math.floor(hourly.petCoins * hours),
+  };
+}
+
+export function clearRewardTotal(reward: ClearReward): number {
+  return reward.coins + reward.fragments + reward.crystalBalls + reward.petCoins;
+}
+
+// Fragments still needed to max every card: all 24 normal-card
+// star tracks to 100阶 plus all 16 skill cards to 五阶. A fresh
+// account needs 35,504 (32,304 normal + 3,200 skill).
+export function remainingRankFragments(
+  normalRanks: number[] | undefined,
+  skillRanks: number[] | undefined,
+): number {
+  let total = 0;
+  for (const rank of normalizeNormalRankTracks(normalRanks)) {
+    for (let r = rank; r < NORMAL_RANK_MAX; r++) total += normalRankUpCost(r);
+  }
+  for (const card of SKILL_CARDS) {
+    const rank = Math.max(
+      1,
+      Math.min(RANK_MAX, Math.floor(skillRanks?.[card.id - 1] ?? 1) || 1),
+    );
+    for (let r = rank; r < RANK_MAX; r++) total += skillRankUpCost(card, r);
+  }
+  return total;
 }
 
 // 分解 refund: half the shop price back, plus realm/points value —
@@ -2343,6 +2508,11 @@ export function gemPower(
 // dropped by 世界挑战 (daily challenge battle, below), and traded
 // player-to-player in the 拍卖行 (auction house, server actions).
 // Duplicates decompose back into coins at 30% of the shop price.
+// 世界挑战 drops are NOT shop clothes at another level: they are
+// independent 特殊衣服 (user correction 2026-12-24) with their own
+// names, a 1.2x main-stat effect and prismatic styling, and the
+// shop never sells them. Legacy pieces have no `special` flag and
+// stay ordinary shop clothes — nothing is recalled or renamed.
 export type ClothingStatKey =
   | "critDmg"
   | "cardDmg"
@@ -2393,14 +2563,51 @@ export interface ClothingInstance {
   uid: string;
   slot: number; // 1-6 into CLOTHING_SLOTS
   level: number; // 1-5
+  // 世界挑战特殊衣服 only. Absent/false = ordinary shop clothing
+  // (including every legacy piece); the shop never creates these.
+  special?: boolean;
+}
+
+// Special-clothing identity: one independent name per slot (level
+// is shown separately), main stat at 1.2x the shop piece of the
+// same slot+level. 战力 stays level-based, so six special Lv5
+// pieces still fill — and never exceed — the 1,500,000 slot.
+export const SPECIAL_CLOTHING_NAMES: Record<number, string> = {
+  1: "世界星冕",
+  2: "世界星袍",
+  3: "世界星裤",
+  4: "世界星靴",
+  5: "世界星斗篷",
+  6: "世界星坠",
+};
+export const SPECIAL_CLOTHING_EFFECT_MULT = 1.2;
+
+export function isSpecialClothing(piece: { special?: boolean }): boolean {
+  return piece.special === true;
+}
+
+// Strength comparison for auto-wear / 一键穿最佳： a special piece
+// counts as 1.2 levels, so special Lv5 is never displaced by an
+// ordinary Lv5 and special Lv4 (4.8) still loses to ordinary Lv5.
+export function clothingCompareValue(piece: {
+  level: number;
+  special?: boolean;
+}): number {
+  const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(piece.level) || 1));
+  return lv * (piece.special ? SPECIAL_CLOTHING_EFFECT_MULT : 1);
 }
 
 export function clothingSlotById(id: number): ClothingSlot {
   return CLOTHING_SLOTS.find((s) => s.id === id) ?? CLOTHING_SLOTS[0]!;
 }
 
-export function clothingPieceName(piece: { slot: number; level: number }): string {
+export function clothingPieceName(piece: {
+  slot: number;
+  level: number;
+  special?: boolean;
+}): string {
   const slot = clothingSlotById(piece.slot);
+  if (piece.special) return SPECIAL_CLOTHING_NAMES[slot.id] ?? `世界星${slot.name}`;
   const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(piece.level) || 1));
   return slot.pieceNames[lv - 1] ?? slot.name;
 }
@@ -2465,7 +2672,8 @@ export function clothingStats(
   for (const { piece } of equippedClothes(clothes, equipped)) {
     const slot = clothingSlotById(piece.slot);
     const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(piece.level) || 1));
-    st[slot.stat] += (slot.perLevel * lv) / 100;
+    const mult = piece.special ? SPECIAL_CLOTHING_EFFECT_MULT : 1;
+    st[slot.stat] += (slot.perLevel * lv * mult) / 100;
   }
   return st;
 }
@@ -2482,55 +2690,48 @@ export function clothingPower(
   return Math.min(1_500_000, total);
 }
 
-export function clothingEffectText(piece: { slot: number; level: number }): string {
+export function clothingEffectText(piece: {
+  slot: number;
+  level: number;
+  special?: boolean;
+}): string {
   const slot = clothingSlotById(piece.slot);
   const lv = Math.max(1, Math.min(CLOTHING_LEVEL_MAX, Math.floor(piece.level) || 1));
-  return `${slot.statLabel} +${slot.perLevel * lv}%`;
+  const pct = slot.perLevel * lv * (piece.special ? SPECIAL_CLOTHING_EFFECT_MULT : 1);
+  const shown = Number.isInteger(pct) ? String(pct) : pct.toFixed(1).replace(/\.0$/, "");
+  return `${slot.statLabel} +${shown}%${piece.special ? "（特殊衣服 ×1.2）" : ""}`;
 }
 
-// 世界挑战 (world challenge, 2026-12-18): a daily challenge battle
-// whose reward is clothing. Strength scales off the player's
-// progress like the pet dungeon but hotter (highest cleared + 15,
-// clamped 10..100, monster HP x1.5 / damage x1.3 on top of the
-// level scaling). 3 runs a day, counted on finish like the
-// dungeon. A clear drops one piece (random slot, level by the
-// weights below — Lv5 is a 5% chase); a loss that still holds 20+
-// waves drops one Lv1-2 piece so a hard fight is never empty.
-// Drop weights/prices are 拟定待调 after playtesting.
+// 世界挑战 · 世界Boss (2026-12-24 redesign, user-fixed form):
+// ONE very strong boss for the whole server with ONE shared HP
+// bar stored on the server. A run is a 90-second timed output
+// battle against the single boss at FIXED level-200 strength
+// (same numbers for everyone, so damage is comparable); the tower
+// cannot fall during the run — it is pure output. The run's boss
+// damage is reported to the server, deducted from the shared bar
+// and accumulated into the cycle damage leaderboard. The cycle
+// settles when the boss dies or the 7-day window ends: ranks 1-3
+// receive 特殊衣服 (above), lower ranks descending rewards, then
+// a fresh boss spawns with HP scaled from the last cycle. Daily
+// runs stay 3 (enforced server-side too). Admin 玩家001 may fight
+// but its damage is not counted. Numbers marked 拟定 are tuning
+// values shown in-game.
 export const CHALLENGE_RUNS_PER_DAY = 3;
-export const CHALLENGE_LEVEL_BONUS = 15;
-export const CHALLENGE_HP_MUL = 1.5;
-export const CHALLENGE_DMG_MUL = 1.3;
-export const CHALLENGE_COIN_MUL = 1.2;
-export const CHALLENGE_DROP_WEIGHTS = [35, 30, 20, 10, 5]; // Lv1..Lv5 on a clear
-export const CHALLENGE_LOSS_MIN_WAVES = 20;
-
-export function challengeLevelFor(highestCleared: number): number {
-  return Math.max(10, Math.min(100, highestCleared + CHALLENGE_LEVEL_BONUS));
-}
-
-// One challenge drop roll, or null when the run earns nothing.
-// `rng` is injectable for tests.
-export function rollChallengeDrop(
-  won: boolean,
-  wavesHeld: number,
-  rng: () => number = Math.random,
-): { slot: number; level: number } | null {
-  const slot = 1 + Math.floor(rng() * CLOTHING_SLOTS.length);
-  if (won) {
-    const total = CHALLENGE_DROP_WEIGHTS.reduce((a, b) => a + b, 0);
-    let roll = rng() * total;
-    for (let i = 0; i < CHALLENGE_DROP_WEIGHTS.length; i++) {
-      roll -= CHALLENGE_DROP_WEIGHTS[i]!;
-      if (roll < 0) return { slot, level: i + 1 };
-    }
-    return { slot, level: CLOTHING_LEVEL_MAX };
-  }
-  if (wavesHeld >= CHALLENGE_LOSS_MIN_WAVES) {
-    return { slot, level: rng() < 0.7 ? 1 : 2 };
-  }
-  return null;
-}
+export const WORLD_BOSS_SECONDS = 90; // 拟定：单场输出时长
+export const WORLD_BOSS_LEVEL = 200; // 固定强度，保证伤害可比
+export const WORLD_BOSS_HP_MUL = 3; // 本地 Boss 血量倍率（90 秒打不死）
+export const WORLD_BOSS_RUN_DAMAGE_CAP = 30_000_000; // 服务端单场钳制（拟定）
+export const WORLD_BOSS_CYCLE_DAYS = 7; // 拟定：一轮周期
+// 拟定奖励表 — must match worldBossRewardForRank in actions.ts.
+export const WORLD_BOSS_REWARD_TABLE: { rank: string; reward: string }[] = [
+  { rank: "第 1 名", reward: "✨特殊衣服 5 级 1 件 + 🪙20000 + 🔮50 + 🧩500" },
+  { rank: "第 2 名", reward: "✨特殊衣服 4 级 1 件 + 🪙15000 + 🔮30 + 🧩400" },
+  { rank: "第 3 名", reward: "✨特殊衣服 4 级 1 件 + 🪙12000 + 🔮25 + 🧩300" },
+  { rank: "第 4–10 名", reward: "🪙8000 + 🔮20 + 🧩300" },
+  { rank: "第 11–50 名", reward: "🪙4000 + 🔮10 + 🧩150" },
+  { rank: "第 51–100 名", reward: "🪙2000 + 🔮5 + 🧩80" },
+  { rank: "其余参与", reward: "参与奖 🪙1000 + 🔮2 + 🧩30" },
+];
 
 // 拍卖行 (auction house): player listings run 24 hours; the
 // server (actions.ts) owns escrow/settlement. These bounds are
@@ -2542,7 +2743,9 @@ export const AUCTION_MAX_PRICE = 9_999_999;
 // ---------- 战力 (combat power) ----------
 // One total power number per player, derived entirely from the save
 // (no extra stored field, so existing accounts get their power the
-// moment this ships). Full build = 11,920,000, split by system
+// moment this ships). Full build = 11,620,000 since the 古龙法杖
+// power cut (2026-12-24; the shop 雷霆法杖 at 1,200,000 is now the
+// highest-power weapon), split by system
 // (user-fixed 2026-12-18; 武器核心宝石 +500,000, normal cards
 // to 100阶 +720,000 and 衣服 raised 800,000 → 1,500,000 the same
 // day without shrinking any existing slot):
@@ -2550,7 +2753,7 @@ export const AUCTION_MAX_PRICE = 9_999_999;
 //     + 8 传说，
 //     every card's permanent rank counts whether or not the card is
 //     in the 8-card deck brought into a battle.
-//   武器 1,500,000 — the currently EQUIPPED weapon only; swapping
+//   武器 1,200,000 — the currently EQUIPPED weapon only; swapping
 //     weapons moves the total.
 //   抽奖加成 1,000,000 — the 30 lottery bonuses above, by level
 //     and quality (lotteryPower).
@@ -2562,13 +2765,13 @@ export const AUCTION_MAX_PRICE = 9_999_999;
 //     斗篷/饰品） by level (clothingPower; six Lv5 fill it exactly).
 // A brand-new account (all cards 一阶 + 普通法杖） starts at exactly
 // 190,000.
-export const POWER_MAX_TOTAL = 11_920_000;
+export const POWER_MAX_TOTAL = 11_620_000;
 
 export const POWER_CAPS = {
   normalCards: 1_440_000, // 6 张 × 4 星 × 60,000 (100阶/条）
   advancedCards: 1_280_000, // 8 张高级 × 160,000
   legendaryCards: 2_000_000, // 8 张传说 × 250,000
-  weapon: 1_500_000,
+  weapon: 1_200_000, // 雷霆法杖 (shop) is the highest-power weapon
   clothing: 1_500_000, // 6 部位 × 250,000 (Lv5)
   lottery: 1_000_000,
   pet: 2_700_000, // 宠物含阵法
@@ -2601,9 +2804,13 @@ export function skillCardPower(card: SkillCard, rank: number): number {
   return rankPower(card.tier === "传说" ? 250_000 : 160_000, rank);
 }
 
-// Power of each weapon while equipped. The strongest weapon
-// （古龙法杖） fills the whole 1,500,000 weapon slot; shop weapons
-// climb with their price, activity weapons sit by their strength.
+// Power of each weapon while equipped. Shop weapons climb with
+// their price and 雷霆法杖 (650 coins) tops the slot at 1,200,000.
+// Activity weapons: 月蚀 750,000 (Lv5) and 圣光 975,000 (Lv10) sit
+// high; 古龙 was cut 1,500,000 -> 450,000 on 2026-12-24 so its free
+// Lv15 claim matches the Lv30 recommended total (460,000) instead
+// of jumping past it — it is an area/burn sidegrade now, and the
+// shop staffs above it keep their value.
 export const WEAPON_POWER: Record<number, number> = {
   0: 30_000, // 普通法杖
   1: 180_000, // 贯穿法杖
@@ -2612,7 +2819,7 @@ export const WEAPON_POWER: Record<number, number> = {
   4: 750_000, // 月蚀法杖（活动）
   5: 720_000, // 寒霜法杖
   6: 975_000, // 圣光法杖（活动）
-  7: 1_500_000, // 古龙法杖（活动，满配）
+  7: 450_000, // 古龙法杖（活动，2026-12-24 自 1,500,000 下调）
   8: 1_200_000, // 雷霆法杖
 };
 
@@ -2704,7 +2911,7 @@ export function formatPowerShort(n: number): string {
 // is smooth with no cliff): 1:150,000 (a new account's 190,000
 // starts ABOVE it — no 战力不足 warning on the first levels),
 // 10:205,000, 30:460,000, 65:1,550,000, 100:3,350,000,
-// 150:7,600,000, 200:11,920,000 (full-build cap; autoplay
+// 150:7,600,000, 200:11,620,000 (full-build cap; autoplay
 // calibration 2026-12-20: full build clears 200 with almost
 // nothing to spare, hence the recommendation sits at the cap).
 // The late game needs the weapon core's 术法灭小 gem for late

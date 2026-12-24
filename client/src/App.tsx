@@ -12,147 +12,150 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import {
-ballsBoughtToday,
-challengeRunsUsedToday,
-clampSave,
-dungeonRunsUsedToday,
-stripSave,
-todayKey,
-type SaveData,
-type SavePayload,
+  ballsBoughtToday,
+  challengeRunsUsedToday,
+  clampSave,
+  dungeonRunsUsedToday,
+  stripSave,
+  sweepRunsUsedToday,
+  todayKey,
+  type SaveData,
+  type SavePayload,
 } from "./saveUtil";
 import { ClothingPanel } from "./ClothingPanel";
 import {
-ACTIVITIES,
-DIFFICULTIES,
-LEVELS,
-MONSTER_TYPES,
-NORMAL_CARDS,
-NORMAL_RANK_MAX,
-RANK_MAX,
-RANK_NAMES,
-SKILL_CARDS,
-TOWER_BASE_HP,
-TOWER_HP_PER_LEVEL,
-BOSS_DAMAGE_IMMUNITY,
-BOSS_WARD_BASE,
-TOWER_UPGRADE_COST,
-WEAPONS,
-anyCleared,
-buildWaves,
-computePower,
-difficultyForLevel,
-formatPower,
-formatPowerShort,
-fragmentReward,
-isUnlocked, levelScaling, monsterBuffs, normalCardPower, normalRankIndex, normalRankLabel, normalRankOf, normalRankUpCost, normalStatLine, normalizeNormalRankTracks, NORMAL_STAR_MAX,
-claimableMilestones,
-coinReward,
-CRYSTAL_BALL_DAILY_LIMIT,
-CRYSTAL_BALL_PRICE,
-crystalBallReward,
-effectiveTowerMax,
-fullCoinReward,
-fullCrystalBallReward,
-fullFragmentReward,
-levelTimeLimit,
-MAX_FIELD_MONSTERS,
-waveIntervalSeconds,
-LOTTERY_BONUSES,
-LOTTERY_MAX_LEVEL,
-LOTTERY_PITY_LIMIT,
-LOTTERY_QUALITY_META,
-LOTTERY_QUALITY_ORDER,
-lotteryEffectText,
-lotteryPerLevelText,
-lotteryPower,
-lotteryRemaining,
-lotteryStats,
-currentHandLimit,
-rollLottery,
-POWER_CAPS,
-POWER_MAX_TOTAL,
-POWER_MILESTONES,
-recommendedPower,
-skillById, skillCardPower, skillStatLine,
-skillRankUpCost,
-totalScoreOf,
-totalWavesOf,
-wavesAt,
-weaponById,
-weaponPower,
-WAVES_PER_LEVEL,
-PET_SPECIES,
-PET_QUALITY_META,
-PET_QUALITY_ORDER,
-PET_REALMS,
-PET_REALM_COLORS,
-PET_REALM_MAX,
-PET_POINTS_PER_REALM,
-PET_INVENTORY_MAX,
-FORMATION_SLOT_NAMES,
-FORMATION_SLOT_SCALES,
-formationPets,
-bestPetOfSpecies,
-fullPetCoinReward,
-petCoinReward,
-petInstancePower,
-petPower,
-petPrice,
-petSkillDesc,
-petSpeciesById,
-PET_COIN_BOSS_KILL,
-PET_DUNGEON_REWARD,
-PET_DUNGEON_RUNS_PER_DAY,
-PET_DUNGEON_DROPS_PER_RUN,
-petDungeonDropCount,
-rollPetDungeonDrops,
-PET_IDLE_CAP,
-idlePetClaim,
-idlePetCoins,
-petDecomposeValue,
-swallowPet,
-GEM_CATEGORY_META,
-GEM_DRAW_PRICE,
-GEM_DRAW_TEN_PRICE,
-GEM_INVENTORY_MAX,
-GEM_KINDS,
-GEM_PITY_LIMIT,
-GEM_POINTS_PER_QUALITY,
-GEM_QUALITIES,
-GEM_QUALITY_MAX,
-GEM_SOCKET_COUNT,
-REACTIONS,
-gemCategoryOfKind,
-gemDecomposeValue,
-gemEffectText,
-gemInstancePower,
-gemKindById,
-gemPower,
-gemSocketCategory,
-gemStats,
-rollGem,
-socketedGems,
-swallowGem, CLOTHING_LEVEL_COLORS, CLOTHING_INVENTORY_MAX,
-clothingDecomposeValue,
-clothingEffectText,
-clothingPieceName, clothingPower, clothingSlotById,
-clothingStats,
-equippedClothes,
-CHALLENGE_RUNS_PER_DAY,
-CHALLENGE_DROP_WEIGHTS,
-CHALLENGE_LOSS_MIN_WAVES,
-CHALLENGE_HP_MUL,
-CHALLENGE_DMG_MUL,
-CHALLENGE_COIN_MUL,
-challengeLevelFor,
-rollChallengeDrop, type GemCategory,
-type GemInstance,
-type ClothingInstance,
-type PetInstance,
-type PetQuality,
-type Difficulty,
-type LevelDef
+  ACTIVITIES,
+  DIFFICULTIES,
+  LEVELS,
+  MONSTER_TYPES,
+  NORMAL_CARDS,
+  NORMAL_RANK_MAX,
+  RANK_MAX,
+  RANK_NAMES,
+  SKILL_CARDS,
+  TOWER_BASE_HP,
+  TOWER_HP_PER_LEVEL,
+  BOSS_DAMAGE_IMMUNITY,
+  BOSS_WARD_BASE,
+  TOWER_UPGRADE_COST,
+  WEAPONS,
+  anyCleared,
+  buildWaves,
+  computePower,
+  difficultyForLevel,
+  formatPower,
+  formatPowerShort,
+  fragmentReward,
+  isUnlocked, levelScaling, monsterBuffs, normalCardPower, normalRankIndex, normalRankLabel, normalRankOf, normalRankUpCost, normalStatLine, normalizeNormalRankTracks, NORMAL_STAR_MAX,
+  claimableMilestones,
+  coinReward,
+  CRYSTAL_BALL_DAILY_LIMIT,
+  CRYSTAL_BALL_PRICE,
+  crystalBallReward,
+  effectiveTowerMax,
+  fullCoinReward,
+  fullCrystalBallReward,
+  fullFragmentReward,
+  levelTimeLimit,
+  MAX_FIELD_MONSTERS,
+  waveIntervalSeconds,
+  LOTTERY_BONUSES,
+  LOTTERY_MAX_LEVEL,
+  LOTTERY_PITY_LIMIT,
+  LOTTERY_QUALITY_META,
+  LOTTERY_QUALITY_ORDER,
+  lotteryEffectText,
+  lotteryPerLevelText,
+  lotteryPower,
+  lotteryRemaining,
+  lotteryStats,
+  currentHandLimit,
+  rollLottery,
+  POWER_CAPS,
+  POWER_MAX_TOTAL,
+  POWER_MILESTONES,
+  recommendedPower,
+  skillById, skillCardPower, skillStatLine,
+  skillRankUpCost,
+  totalScoreOf,
+  totalWavesOf,
+  wavesAt,
+  weaponById,
+  weaponPower,
+  WAVES_PER_LEVEL,
+  PET_SPECIES,
+  PET_QUALITY_META,
+  PET_QUALITY_ORDER,
+  PET_REALMS,
+  PET_REALM_COLORS,
+  PET_REALM_MAX,
+  PET_POINTS_PER_REALM,
+  PET_INVENTORY_MAX,
+  FORMATION_SLOT_NAMES,
+  FORMATION_SLOT_SCALES,
+  formationPets,
+  bestPetOfSpecies,
+  fullPetCoinReward,
+  petCoinReward,
+  SPECIAL_GEAR_OPENING_CARDS,
+  SPECIAL_GEAR_PRICE,
+  SPECIAL_GEAR_STAR_WEIGHTS,
+  SWEEP_RUNS_PER_LEVEL_PER_DAY,
+  WIND_SUBSTITUTE_RATE,
+  clearRewardTotal,
+  fullClearReward,
+  highestClearedLevel,
+  idleAccruedMs,
+  idleClaimReward,
+  idleHourlyReward,
+  remainingRankFragments, petInstancePower,
+  petPower,
+  petPrice,
+  petSkillDesc,
+  petSpeciesById,
+  PET_COIN_BOSS_KILL,
+  PET_DUNGEON_REWARD,
+  PET_DUNGEON_RUNS_PER_DAY,
+  PET_DUNGEON_DROPS_PER_RUN,
+  petDungeonDropCount,
+  rollPetDungeonDrops,
+  PET_IDLE_CAP,
+  idlePetClaim,
+  idlePetCoins,
+  petDecomposeValue,
+  swallowPet,
+  GEM_CATEGORY_META,
+  GEM_DRAW_PRICE,
+  GEM_DRAW_TEN_PRICE,
+  GEM_INVENTORY_MAX,
+  GEM_KINDS,
+  GEM_PITY_LIMIT,
+  GEM_POINTS_PER_QUALITY,
+  GEM_QUALITIES,
+  GEM_QUALITY_MAX,
+  GEM_SOCKET_COUNT,
+  REACTIONS,
+  gemCategoryOfKind,
+  gemDecomposeValue,
+  gemEffectText,
+  gemInstancePower,
+  gemKindById,
+  gemPower,
+  gemSocketCategory,
+  gemStats,
+  rollGem,
+  socketedGems,
+  swallowGem, clothingPower, clothingStats,
+  equippedClothes,
+  CHALLENGE_RUNS_PER_DAY,
+  WORLD_BOSS_SECONDS,
+  WORLD_BOSS_LEVEL,
+  WORLD_BOSS_HP_MUL,
+  type GemCategory,
+  type GemInstance, type PetInstance,
+  type PetQuality,
+  type Difficulty,
+  type LevelDef
 } from "./gameData";
 import type { BattleResult } from "./Battle";
 import { CostGlyphs, NormalCardFace, RankPips, SkillCardFace, TARGET_LABEL } from "./cards";
@@ -255,11 +258,18 @@ interface ResultInfo extends BattleResult {
   dungeonDrops?: PetInstance[];
   dungeonOverflowCoins?: number;
   dungeonRunsLeft?: number;
-  // 世界挑战 result: the dropped clothing piece (null = no drop,
-  // or the wardrobe was full and it decomposed into coins).
+  // 世界挑战 world-boss result: this run's boss damage, what the
+  // server counted (after the per-run clamp; 0 for admin), the
+  // player's cycle total/rank and the shared bar after deduction.
   challenge?: boolean;
-  challengeDrop?: ClothingInstance | null;
-  challengeOverflowCoins?: number;
+  challengeDamage?: number;
+  challengeCounted?: number;
+  challengeMyTotal?: number;
+  challengeRank?: number | null;
+  challengeHpRemaining?: number;
+  challengeMaxHp?: number;
+  challengeKilled?: boolean;
+  challengeReportError?: string;
   challengeRunsLeft?: number;
 }
 
@@ -410,8 +420,18 @@ export function App() {
     if (serverSave.deck != null) {
       deckRef.current = serverSave.deck;
       setDeck(serverSave.deck);
-    } else {
-      persistRef.current?.({ ...stripSave(serverSave), deck: [...deckRef.current] });
+    }
+    // One-time migrations on first adopt: legacy local deck up to
+    // the cloud, and the idle-reward timer starts NOW for legacy /
+    // new saves (idleRewardAt 0) — never a giant back-pay for time
+    // before this feature existed.
+    if (serverSave.deck == null || serverSave.idleRewardAt === 0) {
+      persistRef.current?.({
+        ...stripSave(serverSave),
+        deck: serverSave.deck ?? [...deckRef.current],
+        idleRewardAt:
+          serverSave.idleRewardAt === 0 ? Date.now() : serverSave.idleRewardAt,
+      });
     }
   };
 
@@ -751,64 +771,38 @@ export function App() {
     if (settingsRef.current.music) audio.startMusic("menu");
   };
 
-  // 世界挑战 (user-fixed 2026-12-18): a daily challenge battle
-  // rewarding clothing — 3 runs a day, strength scaled off progress
-  // (highest cleared + 15, clamped 10..100, monsters HP x1.5 /
-  // damage x1.3 on top of the level scaling). A clear drops one
-  // piece (random slot, level weighted 35/30/20/10/5); a loss
-  // holding 20+ waves drops a Lv1-2 piece. Counted on finish like
-  // the pet dungeon, so backing out mid-fight costs nothing.
-  const [challengeLevel, setChallengeLevel] = useState(10);
+  // 世界挑战 · 世界Boss (2026-12-24 redesign): one very strong
+  // boss, one shared server HP bar. A run is a 90-second timed
+  // output battle against the single boss at fixed level-200
+  // strength (tower cannot fall); the run's boss damage is
+  // reported to the server, deducted from the shared bar and
+  // accumulated for the cycle damage leaderboard. 3 runs a day,
+  // counted on finish (server enforces the same cap). Backing out
+  // mid-fight costs nothing and reports nothing.
   const startChallenge = () => {
     if (!save || challengeRunsUsedToday(save) >= CHALLENGE_RUNS_PER_DAY) return;
-    const highestCleared = save.progress.reduce(
-      (max, entry) => (entry.waves >= WAVES_PER_LEVEL && entry.level > max ? entry.level : max),
-      0,
-    );
-    const lv = challengeLevelFor(highestCleared);
-    setChallengeLevel(lv);
-    setBattleWaves(buildWaves(lv));
+    setBattleWaves([["boss"]]);
     audio.unlock();
     setScreen("challenge");
   };
   const handleChallengeFinish = (r: BattleResult) => {
-    const lv = LEVELS[challengeLevel - 1]!;
-    if (save) {
-      const rolled = rollChallengeDrop(r.won, r.wavesCleared);
-      let clothes = save.clothes.map((piece) => ({ ...piece }));
-      const equipped = Array.from({ length: 6 }, (_, i) => save.equippedClothes[i] ?? null);
-      let challengeDrop: ClothingInstance | null = null;
-      let challengeOverflowCoins = 0;
-      if (rolled) {
-        const piece: ClothingInstance = {
-          uid: `cloth-${Date.now().toString(36)}-${Math.floor(Math.random() * 1e9).toString(36)}`,
-          slot: rolled.slot,
-          level: rolled.level,
-        };
-        if (clothes.length >= CLOTHING_INVENTORY_MAX) {
-          challengeOverflowCoins = clothingDecomposeValue(piece);
-        } else {
-          challengeDrop = piece;
-          clothes = [...clothes, piece];
-          // Auto-wear into an empty slot, or replace a weaker piece.
-          const wornUid = equipped[piece.slot - 1];
-          const worn = wornUid ? clothes.find((c) => c.uid === wornUid) : undefined;
-          if (!worn || piece.level > worn.level) equipped[piece.slot - 1] = piece.uid;
-        }
+    const lv = LEVELS[WORLD_BOSS_LEVEL - 1]!;
+    const runsUsed = save
+      ? Math.min(CHALLENGE_RUNS_PER_DAY, challengeRunsUsedToday(save) + 1)
+      : CHALLENGE_RUNS_PER_DAY;
+    const finishWith = (
+      base: SaveData | null,
+      extra: Partial<ResultInfo>,
+    ) => {
+      if (base) {
+        persist({
+          ...stripSave(base),
+          coins: base.coins + r.coinsEarned,
+          challengeDate: todayKey(),
+          challengeCount: runsUsed,
+          seenMonsters: Array.from(new Set([...base.seenMonsters, ...r.seenTypes])),
+        });
       }
-      const runsUsed = Math.min(
-        CHALLENGE_RUNS_PER_DAY,
-        challengeRunsUsedToday(save) + 1,
-      );
-      persist({
-        ...stripSave(save),
-        coins: save.coins + r.coinsEarned + challengeOverflowCoins,
-        clothes,
-        equippedClothes: equipped,
-        challengeDate: todayKey(),
-        challengeCount: runsUsed,
-        seenMonsters: Array.from(new Set([...save.seenMonsters, ...r.seenTypes])),
-      });
       setResult({
         ...r,
         level: lv,
@@ -819,13 +813,38 @@ export function App() {
         ballsGained: 0,
         petCoinsGained: 0,
         challenge: true,
-        challengeDrop,
-        challengeOverflowCoins,
+        challengeDamage: r.bossDamage,
         challengeRunsLeft: CHALLENGE_RUNS_PER_DAY - runsUsed,
+        ...extra,
       });
+      setScreen("result");
+      if (settingsRef.current.music) audio.startMusic("menu");
+    };
+    if (!save || !session) {
+      finishWith(save, {});
+      return;
     }
-    setScreen("result");
-    if (settingsRef.current.music) audio.startMusic("menu");
+    // Report first: the server deducts the shared bar and may
+    // settle the cycle (boss killed) paying rewards into the save
+    // it returns; local run bookkeeping then persists on top of
+    // that freshest save, so nothing overwrites the rewards.
+    void api
+      .worldBossReport({ token: session.token, damage: r.bossDamage })
+      .then((res) => {
+        adoptServerSave(res.save);
+        void queryClient.invalidateQueries({ queryKey: ["worldBoss"] });
+        finishWith(res.save, {
+          challengeCounted: res.countedDamage,
+          challengeMyTotal: res.state.myDamage,
+          challengeRank: res.state.myRank,
+          challengeHpRemaining: res.state.hpRemaining,
+          challengeMaxHp: res.state.maxHp,
+          challengeKilled: res.bossKilled,
+        });
+      })
+      .catch((error: Error) => {
+        finishWith(save, { challengeReportError: error.message });
+      });
   };
 
   const handleFinish = (r: BattleResult) => {
@@ -852,6 +871,14 @@ export function App() {
         crystalBalls: save.crystalBalls + ballsGained,
         petCoins: save.petCoins + petCoinsGained,
         seenMonsters: Array.from(new Set([...save.seenMonsters, ...r.seenTypes])),
+        // Idle rewards start when the first level is cleared: time
+        // spent before any clear never converts into a lump sum.
+        // Later clears keep the existing anchor.
+        idleRewardAt:
+          save.idleRewardAt === 0 ||
+          (r.won && highestClearedLevel(save.progress) === 0)
+            ? Date.now()
+            : save.idleRewardAt,
       };
       // Progress is best-waves based now (no stars): any run — win or
       // lose — that holds more waves than the stored best raises the
@@ -907,6 +934,7 @@ export function App() {
             lotteryLevels={save?.lotteryLevels}
             gemStats={save ? gemStats(save.gems, save.gemSockets) : undefined}
             clothingStats={save ? clothingStats(save.clothes, save.equippedClothes) : undefined}
+            specialGearOn={save ? save.specialGearOwned && save.specialGearOn : false}
             formation={save ? formationPets(save.pets, save.formationPetUids).map((e) => ({ pet: e.pet, scale: e.scale })) : []}
             onFinish={handleFinish}
             onExit={() => {
@@ -944,6 +972,7 @@ export function App() {
             lotteryLevels={save?.lotteryLevels}
             gemStats={save ? gemStats(save.gems, save.gemSockets) : undefined}
             clothingStats={save ? clothingStats(save.clothes, save.equippedClothes) : undefined}
+            specialGearOn={save ? save.specialGearOwned && save.specialGearOn : false}
             formation={save ? formationPets(save.pets, save.formationPetUids).map((e) => ({ pet: e.pet, scale: e.scale })) : []}
             onFinish={handleDungeonFinish}
             onExit={() => {
@@ -958,30 +987,32 @@ export function App() {
   }
 
   if (screen === "challenge") {
-    const scaling = levelScaling(challengeLevel);
+    const scaling = levelScaling(WORLD_BOSS_LEVEL);
     return (
       <LandscapeStage>
         <div className="h-full w-full">
           <Suspense fallback={<BattleLoading />}>
           <BattleScreen
-            level={LEVELS[challengeLevel - 1]!}
+            level={LEVELS[WORLD_BOSS_LEVEL - 1]!}
             difficultyLabel="世界挑战"
             waves={battleWaves}
             mods={{
-              hpMul: scaling.hpMul * CHALLENGE_HP_MUL,
-              dmgMul: scaling.dmgMul * CHALLENGE_DMG_MUL,
-              coinMul: scaling.coinMul * CHALLENGE_COIN_MUL,
+              hpMul: scaling.hpMul * WORLD_BOSS_HP_MUL,
+              dmgMul: scaling.dmgMul,
+              coinMul: 0,
               spawnInterval: scaling.spawnInterval,
             }}
             deck={deck}
             weaponId={save?.equippedWeapon ?? 0}
-            towerMax={towerMax}
+            towerMax={9999999}
             skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
             normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
             lotteryLevels={save?.lotteryLevels}
             gemStats={save ? gemStats(save.gems, save.gemSockets) : undefined}
             clothingStats={save ? clothingStats(save.clothes, save.equippedClothes) : undefined}
+            specialGearOn={save ? save.specialGearOwned && save.specialGearOn : false}
             formation={save ? formationPets(save.pets, save.formationPetUids).map((e) => ({ pet: e.pet, scale: e.scale })) : []}
+            worldBossSeconds={WORLD_BOSS_SECONDS}
             onFinish={handleChallengeFinish}
             onExit={() => {
               setScreen("hall");
@@ -1061,6 +1092,8 @@ export function App() {
           fragments={save?.fragments ?? 0}
           lotteryLevels={save?.lotteryLevels}
           myPower={save ? computePower(save).total : 0}
+          save={save}
+          onPersist={persist}
           onRankUp={(id) => rankUp("skill", id)}
           onBack={() => setScreen("hall")}
           onStart={startBattle}
@@ -1491,7 +1524,7 @@ function HomeScreen(props: {
         </div>
         <div className="slim-scroll mx-auto min-h-0 w-full max-w-5xl flex-1 overflow-y-auto px-3 pb-5">
           {view === "levels" && save && (
-            <LevelsPanel save={save} rangeIdx={props.rangeIdx} setRangeIdx={props.setRangeIdx} onOpenLevel={props.onOpenLevel} />
+            <LevelsPanel save={save} rangeIdx={props.rangeIdx} setRangeIdx={props.setRangeIdx} onOpenLevel={props.onOpenLevel} onPersist={props.onPersist} />
           )}
           {view === "shop" && save && <ShopPanel save={save} onChange={props.onPersist} />}
           {view === "codex" && save && <CodexPanel save={save} />}
@@ -1749,7 +1782,7 @@ function HomeScreen(props: {
 
         {/* 衣服入口 — right column under 武器核心 (2026-12-18):
             6 部位（王冠/上衣/裤子/鞋子/斗篷/饰品）不按套装、不分
-            品质只分 1-5 级，金币购买 + 世界挑战掉落 + 拍卖行交易，
+            品质只分 1-5 级，金币购买 + 世界挑战排行榜前三得特殊衣服 + 拍卖行交易，
             计入战力衣服分项（上限 150 万）。 */}
         <button
           type="button"
@@ -1758,7 +1791,7 @@ function HomeScreen(props: {
               ? `打开衣服：王冠上衣裤子鞋子斗篷饰品6个部位，已穿 ${equippedClothes(save.clothes, save.equippedClothes).length} 件，衣服战力 ${formatPower(clothingPower(save.clothes, save.equippedClothes))}，上限 ${formatPower(POWER_CAPS.clothing)}，金币 ${save.coins}，世界挑战今日还剩 ${CHALLENGE_RUNS_PER_DAY - challengeRunsUsedToday(save)} 次`
               : "打开衣服"
           }
-          title="衣服：6 部位 1-5 级，金币买、世界挑战掉、拍卖行拍，穿上战斗全生效"
+          title="衣服：6 部位 1-5 级，金币买、世界挑战前三得特殊衣服、拍卖行拍，穿上战斗全生效"
           onClick={() => setView("clothes")}
           className="gothic-panel flex h-12 shrink-0 items-center gap-2 px-2 py-1 text-left transition hover:border-[var(--accent)]"
         >
@@ -4557,18 +4590,197 @@ function LotteryPanel(props: { save: SaveData; onChange: (next: SavePayload) => 
 
 // ---------- Levels panel ----------
 
+function formatIdleDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) return `${hours} 小时 ${minutes} 分 ${seconds} 秒`;
+  if (minutes > 0) return `${minutes} 分 ${seconds} 秒`;
+  return `${seconds} 秒`;
+}
+
 function LevelsPanel(props: {
   save: SaveData;
   rangeIdx: number;
   setRangeIdx: (i: number) => void;
   onOpenLevel: (lv: LevelDef) => void;
+  onPersist: (next: SavePayload) => void;
 }) {
   const { save } = props;
   const range = LEVEL_RANGES[props.rangeIdx]!;
   const visibleLevels = LEVELS.filter((lv) => lv.id >= range.from && lv.id <= range.to);
   const myPower = computePower(save).total;
+  const [now, setNow] = useState(() => Date.now());
+  const [notice, setNotice] = useState("");
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const highestCleared = highestClearedLevel(save.progress);
+  const lot = lotteryStats(save.lotteryLevels);
+  const hourly = idleHourlyReward(highestCleared, lot.coinGain, lot.fragmentGain);
+  const accruedMs = idleAccruedMs(save.idleRewardAt, now);
+  const idleFull = accruedMs >= 24 * 60 * 60 * 1000;
+  const claimable = idleClaimReward(
+    highestCleared,
+    save.idleRewardAt,
+    now,
+    lot.coinGain,
+    lot.fragmentGain,
+  );
+  const claimableTotal = clearRewardTotal(claimable);
+  const remainingFragments = remainingRankFragments(save.normalRanks, save.skillRanks);
+  const highestSweepFragments =
+    highestCleared > 0
+      ? fullClearReward(highestCleared, lot.coinGain, lot.fragmentGain).fragments
+      : 0;
+  const dailyFragments =
+    hourly.fragments * 24 +
+    highestSweepFragments * SWEEP_RUNS_PER_LEVEL_PER_DAY;
+  const estimatedDays =
+    remainingFragments <= 0
+      ? 0
+      : dailyFragments > 0
+        ? Math.ceil(remainingFragments / dailyFragments)
+        : null;
+
+  const claimIdle = () => {
+    const claimNow = Date.now();
+    const reward = idleClaimReward(
+      highestCleared,
+      save.idleRewardAt,
+      claimNow,
+      lot.coinGain,
+      lot.fragmentGain,
+    );
+    if (clearRewardTotal(reward) <= 0) return;
+    props.onPersist({
+      ...stripSave(save),
+      coins: save.coins + reward.coins,
+      fragments: save.fragments + reward.fragments,
+      crystalBalls: save.crystalBalls + reward.crystalBalls,
+      petCoins: save.petCoins + reward.petCoins,
+      idleRewardAt: claimNow,
+    });
+    setNow(claimNow);
+    setNotice(
+      `挂机奖励已领取：🪙 +${reward.coins} · 🧩 +${reward.fragments} · 🔮 +${reward.crystalBalls} · 🐾 +${reward.petCoins}，已清零重新累计。`,
+    );
+  };
+
+  const sweep = (lv: LevelDef) => {
+    if (!anyCleared(save.progress, lv.id)) return;
+    const used = sweepRunsUsedToday(save, lv.id);
+    if (used >= SWEEP_RUNS_PER_LEVEL_PER_DAY) return;
+    const reward = fullClearReward(lv.id, lot.coinGain, lot.fragmentGain);
+    const counts = Array.from({ length: 200 }, (_, i) =>
+      save.sweepDate === todayKey() ? (save.sweepCounts[i] ?? 0) : 0,
+    );
+    counts[lv.id - 1] = used + 1;
+    props.onPersist({
+      ...stripSave(save),
+      coins: save.coins + reward.coins,
+      fragments: save.fragments + reward.fragments,
+      crystalBalls: save.crystalBalls + reward.crystalBalls,
+      petCoins: save.petCoins + reward.petCoins,
+      sweepDate: todayKey(),
+      sweepCounts: counts,
+    });
+    setNotice(
+      `扫荡第 ${lv.id} 关完成：🪙 +${reward.coins} · 🧩 +${reward.fragments} · 🔮 +${reward.crystalBalls} · 🐾 +${reward.petCoins}。今日该关还剩 ${SWEEP_RUNS_PER_LEVEL_PER_DAY - used - 1} 次；通关进度和活动奖励不变。`,
+    );
+  };
+
   return (
     <section aria-label="关卡选择" className="mt-3">
+      {/* 挂机奖励： highest cleared level keeps paying online and
+          offline, capped at 24 hours. Rates are shown, not hidden. */}
+      <div
+        className="gothic-panel mb-3 p-3"
+        aria-label={`挂机奖励，最高已通关 ${highestCleared || "无"} 关，已累计 ${formatIdleDuration(accruedMs)}${idleFull ? "，已满 24 小时" : ""}，可领金币 ${claimable.coins}、碎片 ${claimable.fragments}、水晶球 ${claimable.crystalBalls}、宠物币 ${claimable.petCoins}`}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="font-display text-base font-bold">⏳ 挂机奖励</h3>
+          <span className="rounded bg-black/30 px-2 py-1 text-[11px]">
+            最高已通关：
+            <b className="text-[var(--accent-2)]">
+              {highestCleared > 0 ? `第 ${highestCleared} 关` : "尚未通关"}
+            </b>
+          </span>
+          <span
+            className={`rounded px-2 py-1 text-[11px] font-bold ${
+              idleFull ? "bg-red-500 text-white" : "bg-black/30"
+            }`}
+          >
+            已累计 {formatIdleDuration(accruedMs)} / 24 小时
+            {idleFull ? " · 已满，不再增长" : ""}
+          </span>
+          <button
+            type="button"
+            onClick={claimIdle}
+            disabled={claimableTotal <= 0}
+            aria-label={`一键领取挂机奖励，金币 ${claimable.coins}，碎片 ${claimable.fragments}，水晶球 ${claimable.crystalBalls}，宠物币 ${claimable.petCoins}`}
+            className="ml-auto rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+          >
+            一键领取
+          </button>
+        </div>
+        {highestCleared > 0 ? (
+          <>
+            <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs @min-[640px]:grid-cols-4">
+              <span className="rounded-lg bg-black/25 px-2 py-1.5">
+                🪙 每小时 <b className="text-[var(--accent-2)]">{hourly.coins}</b>
+                <span className="block text-[10px] text-[var(--dim)]">
+                  可领 {claimable.coins} · 通关金币的 50%
+                </span>
+              </span>
+              <span className="rounded-lg bg-black/25 px-2 py-1.5">
+                🧩 每小时 <b className="text-[var(--accent-2)]">{hourly.fragments}</b>
+                <span className="block text-[10px] text-[var(--dim)]">
+                  可领 {claimable.fragments} · 通关碎片的 200%
+                </span>
+              </span>
+              <span className="rounded-lg bg-black/25 px-2 py-1.5">
+                🔮 每小时 <b className="text-[var(--accent-2)]">{hourly.crystalBalls}</b>
+                <span className="block text-[10px] text-[var(--dim)]">
+                  可领 {claimable.crystalBalls} · 通关水晶球的 25%（至少 1）
+                </span>
+              </span>
+              <span className="rounded-lg bg-black/25 px-2 py-1.5">
+                🐾 每小时 <b className="text-[var(--accent-2)]">{hourly.petCoins}</b>
+                <span className="block text-[10px] text-[var(--dim)]">
+                  可领 {claimable.petCoins} · 通关宠物币基础值的 20%
+                </span>
+              </span>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-snug text-[var(--dim)]">
+              在线、离线都累计，上限 24 小时，满了不再涨；领取后清零重新累计。
+              金币与碎片含抽奖加成；不含击杀金币和活动首通奖励。全部卡牌还差{" "}
+              <b className="text-white">{remainingFragments.toLocaleString("zh-CN")} 碎片</b>
+              满阶；按每天领满 24 小时挂机、并扫荡最高已通关关 {SWEEP_RUNS_PER_LEVEL_PER_DAY}{" "}
+              次估算，每天约 {dailyFragments} 碎片，
+              {estimatedDays === 0
+                ? "已经满阶。"
+                : estimatedDays !== null
+                  ? `预计约 ${estimatedDays} 天满阶（不含扫荡其他关和真打）。`
+                  : "暂无法估算。"}
+            </p>
+          </>
+        ) : (
+          <p className="mt-1.5 text-xs leading-snug text-[var(--dim)]">
+            先通关任意一关，挂机奖励就会按最高已通关关卡开始累计；通关前的等待时间不会一次性补发。
+            已通关关卡还可以一键扫荡，每关每天 {SWEEP_RUNS_PER_LEVEL_PER_DAY} 次。
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="mt-2 rounded-lg bg-black/30 px-3 py-2 text-sm text-[var(--accent-2)]">
+            {notice}
+          </p>
+        )}
+      </div>
+
       <div className="mb-2 flex flex-wrap items-center gap-1.5">
         {LEVEL_RANGES.map((r, i) => (
           <button
@@ -4589,7 +4801,8 @@ function LevelsPanel(props: {
         <span className="ml-1 text-xs text-[var(--dim)]">
           每关只有一个固定难度：1–30 关普通、31–65 关困难、66–200 关噩梦，强度逐关递增。我的总战力{" "}
           <b className="text-[var(--accent-2)]">{formatPower(myPower)}</b>
-          ，关卡下方是该关推荐战力，橙色表示战力不足（只是提示，不拦你打）
+          ，关卡下方是该关推荐战力，橙色表示战力不足（只是提示，不拦你打）。已通关关卡可一键扫荡，
+          每关每天 {SWEEP_RUNS_PER_LEVEL_PER_DAY} 次，立即拿通关全额奖励。
         </span>
       </div>
       <div className="grid grid-cols-5 gap-2 @min-[640px]:grid-cols-8 @min-[1024px]:grid-cols-10">
@@ -4600,35 +4813,86 @@ function LevelsPanel(props: {
           const diffLabel = DIFFICULTIES[difficultyForLevel(lv.id)].label;
           const rec = recommendedPower(lv.id);
           const underPower = unlocked && !cleared && myPower < rec;
+          const sweepUsed = sweepRunsUsedToday(save, lv.id);
+          const sweepLeft = SWEEP_RUNS_PER_LEVEL_PER_DAY - sweepUsed;
+          const sweepReward = cleared
+            ? fullClearReward(lv.id, lot.coinGain, lot.fragmentGain)
+            : null;
           return (
-            <button
+            <div
               key={lv.id}
-              type="button"
-              disabled={!unlocked}
-              title={`推荐战力 ${formatPower(rec)}${underPower ? "（战力不足）" : ""}`}
-              aria-label={`第 ${lv.id} 关 ${lv.chapter}，${diffLabel}难度，共 ${WAVES_PER_LEVEL} 波，推荐战力 ${formatPower(rec)}${underPower ? "，你的战力不足" : ""}${!unlocked ? "，未解锁" : ""}${cleared ? "，已通关" : waves > 0 ? `，最佳守住 ${waves} 波` : ""}`}
-              onClick={() => props.onOpenLevel(lv)}
-              className={`gothic-panel px-1 py-2 text-center transition ${
-                !unlocked ? "opacity-40" : "hover:border-[var(--accent)]"
+              className={`gothic-panel flex flex-col px-1 py-1.5 text-center ${
+                !unlocked ? "opacity-40" : ""
               } ${cleared ? "border-emerald-600" : waves > 0 ? "border-sky-800" : ""}`}
             >
-              <div className="font-display text-base font-bold leading-tight">{lv.id}</div>
-              <div className="truncate text-[9px] text-[var(--dim)]">{lv.chapter.replace("噩梦·", "")}</div>
-              <div className={`text-[10px] leading-tight ${cleared ? "text-emerald-300" : "text-sky-300"}`}>
-                {cleared ? "✔ 通关" : !unlocked ? "🔒" : waves > 0 ? `${waves}/${WAVES_PER_LEVEL} 波` : `${WAVES_PER_LEVEL} 波`}
-              </div>
-              <div
-                className={`text-[8px] font-bold leading-tight ${
-                  diffLabel === "噩梦" ? "text-red-300" : diffLabel === "困难" ? "text-orange-300" : "text-emerald-300"
-                }`}
+              <button
+                type="button"
+                disabled={!unlocked}
+                title={`推荐战力 ${formatPower(rec)}${underPower ? "（战力不足）" : ""}`}
+                aria-label={`进入第 ${lv.id} 关 ${lv.chapter}，${diffLabel}难度，共 ${WAVES_PER_LEVEL} 波，推荐战力 ${formatPower(rec)}${underPower ? "，你的战力不足" : ""}${!unlocked ? "，未解锁" : ""}${cleared ? "，已通关" : waves > 0 ? `，最佳守住 ${waves} 波` : ""}`}
+                onClick={() => props.onOpenLevel(lv)}
+                className="min-h-0 w-full flex-1 rounded-md px-0.5 py-0.5 transition hover:bg-white/10 disabled:cursor-not-allowed"
               >
-                {diffLabel}
-              </div>
-              <div className={`text-[8px] leading-tight ${underPower ? "font-bold text-orange-300" : "text-[var(--dim)]"}`}>
-                ⚔{formatPowerShort(rec)}
-                {underPower ? " 不足" : ""}
-              </div>
-            </button>
+                <span className="block font-display text-base font-bold leading-tight">{lv.id}</span>
+                <span className="block truncate text-[9px] text-[var(--dim)]">
+                  {lv.chapter.replace("噩梦·", "")}
+                </span>
+                <span
+                  className={`block text-[10px] leading-tight ${
+                    cleared ? "text-emerald-300" : "text-sky-300"
+                  }`}
+                >
+                  {cleared ? "✔ 通关" : !unlocked ? "🔒" : waves > 0 ? `${waves}/${WAVES_PER_LEVEL} 波` : `${WAVES_PER_LEVEL} 波`}
+                </span>
+                <span
+                  className={`block text-[8px] font-bold leading-tight ${
+                    diffLabel === "噩梦"
+                      ? "text-red-300"
+                      : diffLabel === "困难"
+                        ? "text-orange-300"
+                        : "text-emerald-300"
+                  }`}
+                >
+                  {diffLabel}
+                </span>
+                <span
+                  className={`block text-[8px] leading-tight ${
+                    underPower ? "font-bold text-orange-300" : "text-[var(--dim)]"
+                  }`}
+                >
+                  ⚔{formatPowerShort(rec)}
+                  {underPower ? " 不足" : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={!cleared || sweepLeft <= 0}
+                onClick={() => sweep(lv)}
+                aria-label={
+                  !cleared
+                    ? `第 ${lv.id} 关未通关，不能扫荡`
+                    : sweepLeft <= 0
+                      ? `第 ${lv.id} 关今日扫荡次数已用完`
+                      : `一键扫荡第 ${lv.id} 关，今日还剩 ${sweepLeft} 次，立即获得金币 ${sweepReward?.coins}、碎片 ${sweepReward?.fragments}、水晶球 ${sweepReward?.crystalBalls}、宠物币 ${sweepReward?.petCoins}`
+                }
+                title={
+                  sweepReward
+                    ? `扫荡奖励：🪙${sweepReward.coins} 🧩${sweepReward.fragments} 🔮${sweepReward.crystalBalls} 🐾${sweepReward.petCoins}`
+                    : "通关后可扫荡"
+                }
+                className={`mt-1 min-h-0 w-full rounded-md px-0.5 py-1 text-[10px] font-bold leading-tight transition ${
+                  cleared && sweepLeft > 0
+                    ? "bg-[var(--accent)] text-white hover:brightness-110"
+                    : "bg-black/30 text-[var(--dim)]"
+                } disabled:cursor-not-allowed disabled:opacity-60`}
+              >
+                {cleared
+                  ? sweepLeft > 0
+                    ? `扫荡 · 剩${sweepLeft}次`
+                    : "扫荡 · 已用完"
+                  : "扫荡 · 未通关"}
+              </button>
+            </div>
           );
         })}
       </div>
@@ -4637,7 +4901,9 @@ function LevelsPanel(props: {
         关噩梦；难度标签只是分段，怪物的生命、伤害、数量和出怪速度都随关卡编号逐关平滑递增，通关奖励也随之递增。每关固定
         30 波：前 10 波只有小怪和普通怪，中段开始少量精英，后段精英增多；每关只有一只骨龙 Boss，只在最后一波（第 30
         波）出现。每波都有倒计时，倒计时结束下一波直接出发，不管上一波清没清完；失败时记录的波数以最早没打死的那波为准。
-        通关不分星：通关全给奖励（金币、卡牌碎片、魔法水晶球），失败按守住波数比例给。75–125 关每关限时 3500
+        通关不分星：通关全给奖励（金币、卡牌碎片、魔法水晶球、宠物币），失败按守住波数比例给。
+        已通关关卡可一键扫荡（每关每天 {SWEEP_RUNS_PER_LEVEL_PER_DAY} 次，立即结算通关全额奖励，不改变通关进度，
+        不重复发活动首通奖励）。75–125 关每关限时 3500
         秒、波间隔约 110 秒，125 关后限时 1500 秒、波间隔约 41 秒（Boss 波都剩约 300 秒），超时失败；场上怪物达到{" "}
         {MAX_FIELD_MONSTERS} 只时暂停出怪和波次倒计时，总限时照常走，怪减少后继续。排行榜分数 = 每关最佳守住波数 ×
         该关难度权重（普通 1、困难 2、噩梦 5）。
@@ -5010,6 +5276,119 @@ function AuthScreen(props: {
   );
 }
 
+// ---------- 特殊装备 · 开局抽卡匣 ----------
+// One-time 600-coin purchase (price fitted to the existing shop:
+// 寒霜法杖 450 / 雷霆法杖 650). Carried into formal levels, the
+// daily dungeon and world challenge — never the training camp,
+// which already deals every normal card at every star.
+function SpecialGearPanel(props: {
+  save: SaveData;
+  onChange: (next: SavePayload) => void;
+}) {
+  const { save } = props;
+  const [notice, setNotice] = useState("");
+  const owned = save.specialGearOwned;
+  const on = owned && save.specialGearOn;
+  const buy = () => {
+    if (owned) return;
+    if (save.coins < SPECIAL_GEAR_PRICE) {
+      setNotice(
+        `金币不足：特殊装备需要 ${SPECIAL_GEAR_PRICE} 金币，你有 ${save.coins}。先闯关或扫荡已通关关卡赚金币。`,
+      );
+      return;
+    }
+    props.onChange({
+      ...stripSave(save),
+      coins: save.coins - SPECIAL_GEAR_PRICE,
+      specialGearOwned: true,
+      specialGearOn: true,
+    });
+    setNotice("已买下特殊装备 · 开局抽卡匣，并自动携带进下一场战斗。");
+  };
+  const toggle = () => {
+    if (!owned) return;
+    props.onChange({ ...stripSave(save), specialGearOn: !on });
+    setNotice(
+      on
+        ? "已设为不携带：开局恢复原来的 3 张普通卡。"
+        : "已携带：开局额外随机抽 6 张普通卡。",
+    );
+  };
+  return (
+    <div
+      className="mt-2 rounded-xl border-[3px] border-[#241133] bg-[#4a3aa8] px-3 py-2.5 shadow-[0_3px_0_#241133]"
+      aria-label={`特殊装备开局抽卡匣，${owned ? (on ? "已携带" : "已拥有，未携带") : `未购买，价格 ${SPECIAL_GEAR_PRICE} 金币`}`}
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <span aria-hidden className="text-xl">🎴</span>
+        <span className="font-display text-sm font-bold">特殊装备 · 开局抽卡匣</span>
+        <span
+          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+            on
+              ? "bg-emerald-500 text-emerald-950"
+              : owned
+                ? "bg-slate-300 text-slate-900"
+                : "bg-[var(--accent-2)] text-amber-950"
+          }`}
+        >
+          {on ? "已携带" : owned ? "未携带" : `${SPECIAL_GEAR_PRICE} 金币`}
+        </span>
+      </div>
+      <p className="mt-1 text-[11px] leading-snug text-[var(--dim)]">
+        携带进正式关卡、每日副本、世界挑战时，开局在原有 3 张之外
+        <b className="text-white">额外随机抽 {SPECIAL_GEAR_OPENING_CARDS} 张普通卡</b>
+        （共 9 张）：元素随机，星级 1 星 {SPECIAL_GEAR_STAR_WEIGHTS[0]}% / 2 星{" "}
+        {SPECIAL_GEAR_STAR_WEIGHTS[1]}% / 3 星 {SPECIAL_GEAR_STAR_WEIGHTS[2]}%，
+        <b className="text-white">永不抽到 4 星</b>。抽到的卡正常进手牌、每张给对应元素
+        5 颗粒、三张同名同星立刻合成；手牌超过上限时牌堆新抽到的牌按满手规则直接丢弃。
+        训练营不叠加。一次性购买、永久拥有，可随时切换带或不带。
+      </p>
+      <p className="mt-1 text-[11px] leading-snug text-teal-200">
+        🌪️ 风元素出口：释放技能卡时先扣卡面元素，缺口可用风元素自动抵扣，
+        {WIND_SUBSTITUTE_RATE} 风抵 1 个缺口元素；对应元素足够时不扣风，顶部 CD 自动重放仍免费。
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {owned ? (
+          <button
+            type="button"
+            onClick={toggle}
+            aria-pressed={on}
+            aria-label={on ? "特殊装备设为不携带" : "携带特殊装备开局抽卡匣"}
+            className={`rounded-lg px-3.5 py-2 text-sm font-bold transition ${
+              on
+                ? "bg-emerald-600 text-white hover:brightness-110"
+                : "bg-[var(--surface-2)] hover:text-[var(--accent-2)]"
+            }`}
+          >
+            {on ? "✔ 已携带（点此不带）" : "携带特殊装备"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={buy}
+            disabled={save.coins < SPECIAL_GEAR_PRICE}
+            aria-label={`购买特殊装备开局抽卡匣，需要 ${SPECIAL_GEAR_PRICE} 金币，你有 ${save.coins} 金币`}
+            className="rounded-lg bg-[var(--accent)] px-3.5 py-2 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+          >
+            购买并携带（{SPECIAL_GEAR_PRICE} 金币）
+          </button>
+        )}
+        <span className="text-[11px] text-[var(--dim)]">
+          🪙 金币 <b className="text-[var(--accent-2)]">{save.coins}</b>
+          {!owned && save.coins < SPECIAL_GEAR_PRICE
+            ? `，还差 ${SPECIAL_GEAR_PRICE - save.coins}`
+            : ""}
+        </span>
+      </div>
+      {notice && (
+        <p role="status" className="mt-2 rounded-lg bg-black/30 px-2.5 py-1.5 text-xs text-[var(--accent-2)]">
+          {notice}
+        </p>
+      )}
+    </div>
+  );
+}
+
 // ---------- Deck / pre-battle ----------
 
 function DeckScreen(props: {
@@ -5023,6 +5402,8 @@ function DeckScreen(props: {
   fragments: number;
   lotteryLevels?: number[];
   myPower: number;
+  save: SaveData | null;
+  onPersist: (next: SavePayload) => void;
   onRankUp: (id: number) => boolean;
   onBack: () => void;
   onStart: () => void;
@@ -5144,6 +5525,9 @@ function DeckScreen(props: {
           后叠的循环强度逐道递减（第二道 78%、第三道 61%……）。
           卡牌碎片 🧩 {props.fragments}，可在卡面下方直接升阶。
         </p>
+        {props.save && (
+          <SpecialGearPanel save={props.save} onChange={props.onPersist} />
+        )}
         {notice && (
           <p role="status" className="mt-2 rounded-lg bg-[var(--surface)] px-3 py-2 text-sm text-[var(--accent-2)]">
             {notice}
@@ -5270,6 +5654,7 @@ function ShopPanel(props: { save: SaveData; onChange: (next: SavePayload) => voi
           {notice}
         </p>
       )}
+      <SpecialGearPanel save={save} onChange={props.onChange} />
       <div className="mt-2 grid grid-cols-1 gap-2 @min-[640px]:grid-cols-2 @min-[1024px]:grid-cols-3">
         {WEAPONS.map((w) => {
           const owned = save.weapons.includes(w.id);
@@ -5539,9 +5924,7 @@ function ResultScreen(props: {
         <div className="text-5xl">{r.won ? "🏆" : r.timedOut ? "⏰" : "💀"}</div>
         <h2 className="font-display mt-3 text-3xl font-bold">
           {r.challenge
-            ? r.won
-              ? "世界挑战 · 通关"
-              : "世界挑战 · 结算"
+            ? "世界挑战 · 输出结算"
             : r.dungeon
               ? r.won
                 ? "每日副本 · 通关"
@@ -5554,15 +5937,24 @@ function ResultScreen(props: {
         </h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
           {r.challenge
-            ? `世界挑战（按${r.level.name}强度，怪物更硬）· ${r.challengeRunsLeft && r.challengeRunsLeft > 0 ? `今天还剩 ${r.challengeRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
+            ? `全服共打一只世界 Boss · ${r.challengeRunsLeft && r.challengeRunsLeft > 0 ? `今天还剩 ${r.challengeRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
             : r.dungeon
               ? `每日副本（按${r.level.name}强度）· ${r.dungeonRunsLeft && r.dungeonRunsLeft > 0 ? `今天还剩 ${r.dungeonRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
               : `${r.level.name} · ${r.level.chapter} · ${diff.label}难度`}
         </p>
-        <div className="mt-3 text-xl font-bold text-sky-200" aria-label={`守住 ${r.wavesCleared} / ${r.totalWaves} 波`}>
-          🌊 守住 {r.wavesCleared} / {r.totalWaves} 波
-          {r.won ? " · 全波守住！" : ""}
-        </div>
+        {r.challenge ? (
+          <div
+            className="mt-3 text-xl font-bold text-rose-200"
+            aria-label={`本场对世界 Boss 造成 ${(r.challengeDamage ?? 0).toLocaleString("en-US")} 点伤害`}
+          >
+            🌍 本场伤害 {(r.challengeDamage ?? 0).toLocaleString("en-US")}
+          </div>
+        ) : (
+          <div className="mt-3 text-xl font-bold text-sky-200" aria-label={`守住 ${r.wavesCleared} / ${r.totalWaves} 波`}>
+            🌊 守住 {r.wavesCleared} / {r.totalWaves} 波
+            {r.won ? " · 全波守住！" : ""}
+          </div>
+        )}
         <div className="gothic-panel mt-5 w-full p-4 text-left text-sm leading-7">
           <div>
             击杀金币：<b className="text-[var(--accent-2)]">🪙 +{r.coinsEarned}</b>
@@ -5606,30 +5998,47 @@ function ResultScreen(props: {
           )}
           {r.challenge && (
             <div>
-              <div>
-                挑战奖励衣服：
-                {r.challengeDrop ? (
-                  <b style={{ color: CLOTHING_LEVEL_COLORS[r.challengeDrop.level - 1] }}>
-                    {" "}
-                    {clothingSlotById(r.challengeDrop.slot).icon}{" "}
-                    {clothingPieceName(r.challengeDrop)}（{clothingSlotById(r.challengeDrop.slot).name} ·{" "}
-                    {r.challengeDrop.level} 级 · {clothingEffectText(r.challengeDrop)}）
-                  </b>
-                ) : (
-                  <b className="text-[var(--accent-2)]"> 本次没掉</b>
-                )}
-              </div>
-              <div className="text-[var(--dim)]">
-                通关必掉 1 件（等级概率 1级 {CHALLENGE_DROP_WEIGHTS[0]}% / 2级 {CHALLENGE_DROP_WEIGHTS[1]}% /
-                3级 {CHALLENGE_DROP_WEIGHTS[2]}% / 4级 {CHALLENGE_DROP_WEIGHTS[3]}% / 5级{" "}
-                {CHALLENGE_DROP_WEIGHTS[4]}%），失败守满 {CHALLENGE_LOSS_MIN_WAVES} 波掉 1 件 1-2
-                级。掉的衣服已进衣柜，空位或更强会自动穿上。
-              </div>
-              {(r.challengeOverflowCoins ?? 0) > 0 && (
-                <div className="text-[var(--dim)]">
-                  衣柜已满（上限 {CLOTHING_INVENTORY_MAX} 件），掉落已自动分解为 🪙 +
-                  {r.challengeOverflowCoins} 金币。
+              {r.challengeReportError ? (
+                <div className="text-rose-300">
+                  ⚠️ 本场伤害上报失败（{r.challengeReportError}），没有计入全服血条和排行榜。
                 </div>
+              ) : (
+                <>
+                  <div>
+                    计入全服血条：
+                    <b className="text-[var(--accent-2)]">
+                      {" "}
+                      -{(r.challengeCounted ?? 0).toLocaleString("en-US")} 点
+                    </b>
+                    {(r.challengeCounted ?? 0) === 0 && (
+                      <span className="text-[var(--dim)]">
+                        （管理员测验号伤害不计入血条和排行榜）
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    本周期我的总伤害：
+                    <b className="text-[var(--accent-2)]">
+                      {" "}
+                      {(r.challengeMyTotal ?? 0).toLocaleString("en-US")}
+                    </b>
+                    {r.challengeRank ? ` · 当前第 ${r.challengeRank} 名` : ""}
+                  </div>
+                  {r.challengeKilled ? (
+                    <div className="font-bold text-rose-200">
+                      🎉 世界 Boss 已被全服击杀！本周期已结算发奖，新一轮 Boss 已刷新，去衣服页世界挑战看奖励。
+                    </div>
+                  ) : (
+                    <div className="text-[var(--dim)]">
+                      世界 Boss 剩余血量 {(r.challengeHpRemaining ?? 0).toLocaleString("en-US")} /{" "}
+                      {(r.challengeMaxHp ?? 0).toLocaleString("en-US")}（
+                      {r.challengeMaxHp
+                        ? (((r.challengeHpRemaining ?? 0) / r.challengeMaxHp) * 100).toFixed(2)
+                        : "0"}
+                      %）。结算时前三名得✨特殊衣服，其余名次奖励依次递减。
+                    </div>
+                  )}
+                </>
               )}
             </div>
           )}

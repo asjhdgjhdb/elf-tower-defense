@@ -11,6 +11,7 @@ CLOTHING_INVENTORY_MAX,
 GEM_INVENTORY_MAX,
 GEM_SOCKET_COUNT,
 PET_DUNGEON_RUNS_PER_DAY,
+SWEEP_RUNS_PER_LEVEL_PER_DAY,
 normalizeNormalRankTracks,
 } from "./gameData";
 
@@ -54,11 +55,19 @@ export function stripSave(save: SaveData): SavePayload {
     // server knows the pet/gem grants already landed.
     adminPetGrantV1: save.adminPetGrantV1,
     adminGemGrantV1: save.adminGemGrantV1,
-    clothes: save.clothes.map((piece) => ({ ...piece })),
+    clothes: save.clothes.map((piece) => ({ ...piece, special: piece.special === true })),
     equippedClothes: Array.from({ length: 6 }, (_, i) => save.equippedClothes[i] ?? null),
     challengeDate: save.challengeDate,
     challengeCount: save.challengeCount,
     adminClothingGrantV1: save.adminClothingGrantV1,
+    // 挂机奖励 / 一键扫荡 / 特殊装备 (2026-12-24). Legacy saves parse
+    // with idleRewardAt 0 (timer starts on first open, no back-pay),
+    // empty sweep counts, and no special gear.
+    idleRewardAt: save.idleRewardAt,
+    sweepDate: save.sweepDate,
+    sweepCounts: Array.from({ length: 200 }, (_, i) => save.sweepCounts[i] ?? 0),
+    specialGearOwned: save.specialGearOwned,
+    specialGearOn: save.specialGearOn,
     // 卡组云端： null = legacy save, deck not migrated yet.
     deck: save.deck ? [...save.deck] : save.deck,
   };
@@ -105,9 +114,16 @@ export function clampSave(next: SavePayload): SavePayload {
     gemSockets: next.gemSockets.slice(0, 15),
     gemPity: clampInt(next.gemPity, 0, 59),
     gemDraws: clampInt(next.gemDraws, 0, 1000000),
-    clothes: next.clothes.slice(0, CLOTHING_INVENTORY_MAX),
+    clothes: next.clothes
+      .slice(0, CLOTHING_INVENTORY_MAX)
+      .map((piece) => ({ ...piece, special: piece.special === true })),
     equippedClothes: next.equippedClothes.slice(0, 6),
     challengeCount: clampInt(next.challengeCount, 0, 99),
+    idleRewardAt: clampInt(next.idleRewardAt, 0, 9999999999999),
+    sweepCounts: Array.from({ length: 200 }, (_, i) =>
+      clampInt(next.sweepCounts[i] ?? 0, 0, SWEEP_RUNS_PER_LEVEL_PER_DAY),
+    ),
+    specialGearOn: next.specialGearOwned === true && next.specialGearOn === true,
     deck:
       next.deck == null
         ? null
@@ -138,5 +154,13 @@ export function dungeonRunsUsedToday(save: SaveData): number {
 export function challengeRunsUsedToday(save: SaveData): number {
   if (save.challengeDate !== todayKey()) return 0;
   return Math.min(CHALLENGE_RUNS_PER_DAY, Math.max(0, save.challengeCount));
+}
+
+// Sweeps already used today on one level (3 per cleared level per
+// day). A stale sweepDate means every count has rolled over.
+export function sweepRunsUsedToday(save: SaveData, level: number): number {
+  if (save.sweepDate !== todayKey()) return 0;
+  const used = save.sweepCounts[level - 1] ?? 0;
+  return Math.max(0, Math.min(SWEEP_RUNS_PER_LEVEL_PER_DAY, Math.floor(used) || 0));
 }
 

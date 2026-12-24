@@ -3,7 +3,7 @@
 // leaderboard derived from those saves.
 
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
-import { and, desc, eq, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, sql } from "drizzle-orm";
 import * as schema from "./schema";
 
 // ---------- shared shapes ----------
@@ -205,6 +205,9 @@ const saveDataSchema = z.object({
       uid: clampedIdString(64),
       slot: clampedInt(1, 6),
       level: clampedInt(1, 5),
+      // 世界挑战特殊衣服 (2026-12-24): true only for challenge drops;
+      // legacy/shop pieces parse false and stay ordinary clothes.
+      special: z.boolean().default(false),
     }),
     CLOTHING_INVENTORY_MAX,
   ).default([]),
@@ -212,6 +215,14 @@ const saveDataSchema = z.object({
   challengeDate: clampedString(10).default(""),
   challengeCount: clampedInt(0, 99).default(0),
   adminClothingGrantV1: z.boolean().default(false),
+  // 挂机奖励 / 一键扫荡 / 特殊装备 (2026-12-24). Legacy saves parse
+  // with the idle timer unstarted (0 — first open starts it, no
+  // back-pay), no sweeps used, and no special gear owned/carried.
+  idleRewardAt: clampedInt(0, 9999999999999).default(0),
+  sweepDate: clampedString(10).default(""),
+  sweepCounts: clampedArray(clampedInt(0, 3), 200).default([]),
+  specialGearOwned: z.boolean().default(false),
+  specialGearOn: z.boolean().default(false),
   // 卡组云端 (2026-12-18): the 8 skill-card ids brought into battle,
   // stored in the cloud save instead of only localStorage. null =
   // a legacy save that predates the field (client migrates its
@@ -284,12 +295,22 @@ const saveResponse = z.object({
   adminPetGrantV1: z.boolean(),
   adminGemGrantV1: z.boolean(),
   clothes: z.array(
-    z.object({ uid: z.string(), slot: z.number(), level: z.number() }),
+    z.object({
+      uid: z.string(),
+      slot: z.number(),
+      level: z.number(),
+      special: z.boolean(),
+    }),
   ),
   equippedClothes: z.array(z.string().nullable()),
   challengeDate: z.string(),
   challengeCount: z.number(),
   adminClothingGrantV1: z.boolean(),
+  idleRewardAt: z.number(),
+  sweepDate: z.string(),
+  sweepCounts: z.array(z.number()),
+  specialGearOwned: z.boolean(),
+  specialGearOn: z.boolean(),
   deck: z.array(z.number()).nullable(),
   // 存档版本号： bumped on every server write; the client sends it
   // back as baseVersion on saveProgress (see schema.ts).
@@ -341,6 +362,11 @@ function defaultSave(): SaveData {
     challengeDate: "",
     challengeCount: 0,
     adminClothingGrantV1: false,
+    idleRewardAt: 0,
+    sweepDate: "",
+    sweepCounts: Array.from({ length: 200 }, () => 0),
+    specialGearOwned: false,
+    specialGearOn: false,
     deck: [1, 5, 6, 8, 9, 13, 14, 16],
   };
 }
@@ -350,6 +376,14 @@ function defaultSave(): SaveData {
 function normalizeDeck(deck: number[] | null | undefined): number[] | null {
   if (deck == null) return null;
   return [...new Set(deck.filter((id) => Number.isInteger(id) && id >= 1 && id <= 16))].slice(0, 8);
+}
+
+// Sweep counts: exactly 200 entries (index = level - 1), each
+// clamped 0-3. Legacy saves carry [] and read as all-zero.
+function normalizeSweepCounts(data: SaveData): number[] {
+  return Array.from({ length: 200 }, (_, i) =>
+    Math.max(0, Math.min(3, Math.floor(data.sweepCounts?.[i] ?? 0) || 0)),
+  );
 }
 
 // Clothing cleanup: unique uids (first wins). Mirrors
@@ -423,7 +457,7 @@ function scoreWeightForLevel(level: number): number {
 
 // Total 战力 (combat power) derived from a save, mirroring
 // computePower in client/src/gameData.ts — keep the two in sync.
-// Full build = 11,920,000 (gems +500,000, normal cards to 100阶
+// Full build = 11,620,000 (gems +500,000, normal cards to 100阶
 // +720,000 and clothing raised to 1,500,000 on top of the
 // original 10,000,000).
 // All 22 cards count by permanent rank (skill ids 1-8 高级， 9-16
@@ -444,7 +478,7 @@ const WEAPON_POWER: Record<number, number> = {
   4: 750000,
   5: 720000,
   6: 975000,
-  7: 1500000,
+  7: 450000, // 古龙法杖 (cut from 1500000, 2026-12-24)
   8: 1200000,
 };
 
@@ -722,6 +756,7 @@ function grantAdminClothes(data: SaveData): SaveData {
     uid: `admin-cloth-${slot}`,
     slot,
     level: 5,
+    special: false,
   }));
   return {
     ...data,
@@ -786,6 +821,8 @@ async function loadSave(
     return {
       ...fresh,
       progress: normalizeProgress(fresh.progress),
+      sweepCounts: normalizeSweepCounts(fresh),
+      specialGearOn: fresh.specialGearOwned && fresh.specialGearOn,
       deck: normalizeDeck(fresh.deck),
       version: 0,
       updatedAt: now.toISOString(),
@@ -828,6 +865,8 @@ async function loadSave(
     formationPetUids: normalizeFormation(data),
     normalRanks: normalizeNormalRanks(data.normalRanks),
     progress: normalizeProgress(data.progress),
+    sweepCounts: normalizeSweepCounts(data),
+    specialGearOn: data.specialGearOwned && data.specialGearOn,
     deck: normalizeDeck(data.deck),
     version,
     updatedAt: row.updatedAt.toISOString(),
@@ -872,6 +911,8 @@ function cleanSaveData(account: { id: number; username: string }, data: SaveData
     equippedPetUid: normalizeFormation(data)[0] ?? null,
     normalRanks: normalizeNormalRanks(data.normalRanks),
     progress: normalizeProgress(data.progress),
+    sweepCounts: normalizeSweepCounts(data),
+    specialGearOn: data.specialGearOwned && data.specialGearOn,
     deck: normalizeDeck(data.deck),
     coins: Math.max(0, Math.min(COIN_CAP, Math.floor(data.coins) || 0)),
   };
@@ -959,7 +1000,7 @@ async function adjustCoins(ctx: Ctx, accountId: number, delta: number): Promise<
 async function givePiece(
   ctx: Ctx,
   accountId: number,
-  piece: { uid: string; slot: number; level: number },
+  piece: { uid: string; slot: number; level: number; special: boolean },
 ): Promise<void> {
   const account = await accountById(ctx, accountId);
   if (!account) return;
@@ -1007,7 +1048,12 @@ async function settleListing(
 ): Promise<boolean> {
   const claimed = await claimListing(ctx, listing.id, requireNoBids);
   if (!claimed) return false;
-  const piece = { uid: claimed.itemUid, slot: claimed.slot, level: claimed.level };
+  const piece = {
+    uid: claimed.itemUid,
+    slot: claimed.slot,
+    level: claimed.level,
+    special: claimed.special === 1,
+  };
   if (claimed.bidderId && claimed.currentBid > 0) {
     await givePiece(ctx, claimed.bidderId, piece);
     await adjustCoins(ctx, claimed.sellerId, claimed.currentBid);
@@ -1062,6 +1108,7 @@ async function buyoutListing(
     uid: claimed.itemUid,
     slot: claimed.slot,
     level: claimed.level,
+    special: claimed.special === 1,
   });
   await adjustCoins(ctx, claimed.sellerId, price);
   ctx.invalidateQueries();
@@ -1073,6 +1120,7 @@ const auctionListingOut = z.object({
   sellerName: z.string(),
   slot: z.number(),
   level: z.number(),
+  special: z.boolean(),
   startPrice: z.number(),
   buyoutPrice: z.number().nullable(),
   currentBid: z.number(),
@@ -1088,6 +1136,7 @@ function listingOut(listing: AuctionListingRow, myId: number) {
     sellerName: listing.sellerName,
     slot: listing.slot,
     level: listing.level,
+    special: listing.special === 1,
     startPrice: listing.startPrice,
     buyoutPrice: listing.buyoutPrice,
     currentBid: listing.currentBid,
@@ -1095,6 +1144,248 @@ function listingOut(listing: AuctionListingRow, myId: number) {
     endsAt: listing.endsAt.toISOString(),
     isMine: listing.sellerId === myId,
     iAmBidder: listing.bidderId === myId,
+  };
+}
+
+
+// ---------- 世界挑战 · 世界Boss (2026-12-24 redesign) ----------
+// User-fixed form: ONE very strong boss for the whole server, ONE
+// shared HP bar (world_boss_cycles.hp_remaining). Each player runs
+// a 90-second timed output battle against the boss (client), the
+// run's boss damage is reported here, deducted from the shared bar
+// and accumulated per account for the cycle damage leaderboard.
+// The cycle settles when the boss dies or the 7-day window ends
+// (lazy, on the next world-boss read/report): ranks 1-3 receive
+// 特殊衣服 (the independent special pieces, never sold in the
+// shop), lower ranks receive descending rewards （拟定表 below,
+// shown in-game), then a fresh boss spawns with HP scaled from
+// the last cycle's total output / kill speed. Daily runs stay 3,
+// enforced here per Asia/Shanghai date. Admin 玩家001 may fight
+// for testing but its damage is NOT counted: no shared-bar
+// deduction, no leaderboard row, no rank reward （明示 in-game).
+// Per-run damage is clamped server-side as an anti-cheat bound.
+const WORLD_BOSS_CYCLE_MS = 7 * 24 * 60 * 60 * 1000;
+const WORLD_BOSS_INITIAL_HP = 200_000_000; // 拟定：首轮血量
+const WORLD_BOSS_RUN_DAMAGE_CAP = 30_000_000; // 拟定：单场上报钳制
+const WORLD_BOSS_RUNS_PER_DAY = 3;
+
+// 拟定奖励表 (shown verbatim in the 世界挑战 panel): special
+// clothing only for the top 3, then descending currency tiers.
+function worldBossRewardForRank(rank: number): {
+  specialLevel: number; // 0 = no special piece
+  coins: number;
+  crystalBalls: number;
+  fragments: number;
+  text: string;
+} {
+  if (rank === 1) return { specialLevel: 5, coins: 20000, crystalBalls: 50, fragments: 500, text: "✨特殊衣服 5 级 1 件 + 🪙20000 + 🔮50 + 🧩500" };
+  if (rank === 2) return { specialLevel: 4, coins: 15000, crystalBalls: 30, fragments: 400, text: "✨特殊衣服 4 级 1 件 + 🪙15000 + 🔮30 + 🧩400" };
+  if (rank === 3) return { specialLevel: 4, coins: 12000, crystalBalls: 25, fragments: 300, text: "✨特殊衣服 4 级 1 件 + 🪙12000 + 🔮25 + 🧩300" };
+  if (rank <= 10) return { specialLevel: 0, coins: 8000, crystalBalls: 20, fragments: 300, text: "🪙8000 + 🔮20 + 🧩300" };
+  if (rank <= 50) return { specialLevel: 0, coins: 4000, crystalBalls: 10, fragments: 150, text: "🪙4000 + 🔮10 + 🧩150" };
+  if (rank <= 100) return { specialLevel: 0, coins: 2000, crystalBalls: 5, fragments: 80, text: "🪙2000 + 🔮5 + 🧩80" };
+  return { specialLevel: 0, coins: 1000, crystalBalls: 2, fragments: 30, text: "参与奖 🪙1000 + 🔮2 + 🧩30" };
+}
+
+function shanghaiDateKey(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+type WorldBossCycleRow = typeof schema.worldBossCycles.$inferSelect;
+
+async function spawnWorldBossCycle(ctx: Ctx, maxHp: number): Promise<WorldBossCycleRow> {
+  const db = ctx.db<typeof schema>();
+  const now = new Date();
+  const [row] = await db
+    .insert(schema.worldBossCycles)
+    .values({
+      maxHp,
+      hpRemaining: maxHp,
+      startedAt: now,
+      endsAt: new Date(now.getTime() + WORLD_BOSS_CYCLE_MS),
+      settled: 0,
+    })
+    .returning();
+  return row!;
+}
+
+// Settles a finished cycle exactly once (the settled 0->1 flip is
+// the claim), pays rank rewards into saves, records reward rows
+// for the in-game notice, and spawns the next boss. Next HP （拟定
+// 缩放）: killed early -> project the kill pace over a full week
+// (+10%); survived the week -> 1.2x the damage actually dealt, so
+// the bar stays reachable; kill-pace projection capped at 3x
+// the damage dealt, HP clamped to [20M, 5B]. No participants
+// keeps the same HP.
+async function settleWorldBossCycle(ctx: Ctx, cycle: WorldBossCycleRow): Promise<void> {
+  const db = ctx.db<typeof schema>();
+  const claimed = await db
+    .update(schema.worldBossCycles)
+    .set({ settled: 1 })
+    .where(and(eq(schema.worldBossCycles.id, cycle.id), eq(schema.worldBossCycles.settled, 0)))
+    .returning({ id: schema.worldBossCycles.id });
+  if (claimed.length === 0) return; // another settler won
+  const rows = await db
+    .select()
+    .from(schema.worldBossDamage)
+    .where(eq(schema.worldBossDamage.cycleId, cycle.id))
+    .orderBy(desc(schema.worldBossDamage.damage));
+  const ranked = rows.filter((r) => r.damage > 0 && !isAdmin(r.username));
+  const totalDamage = ranked.reduce((sum, r) => sum + r.damage, 0);
+  for (let i = 0; i < ranked.length; i++) {
+    const entry = ranked[i]!;
+    const rank = i + 1;
+    const reward = worldBossRewardForRank(rank);
+    const account = await accountById(ctx, entry.accountId);
+    if (account) {
+      await mutateSaveData(ctx, account, (data) => ({
+        ...data,
+        coins: data.coins + reward.coins,
+        crystalBalls: data.crystalBalls + reward.crystalBalls,
+        fragments: data.fragments + reward.fragments,
+      }));
+      if (reward.specialLevel > 0) {
+        // Deterministic slot/uid per cycle+account: a retried
+        // settlement can never duplicate the piece (givePiece is
+        // uid-idempotent and converts to coins when the wardrobe
+        // is full).
+        await givePiece(ctx, entry.accountId, {
+          uid: `wb-${cycle.id}-${entry.accountId}`,
+          slot: ((cycle.id * 7 + rank * 3) % 6) + 1,
+          level: reward.specialLevel,
+          special: true,
+        });
+      }
+    }
+    await db
+      .insert(schema.worldBossRewards)
+      .values({
+        cycleId: cycle.id,
+        accountId: entry.accountId,
+        rank,
+        damage: entry.damage,
+        rewardText: reward.text,
+        seen: 0,
+      })
+      .onConflictDoNothing();
+  }
+  const elapsedMs = Math.max(60_000, Date.now() - cycle.startedAt.getTime());
+  let nextHp = cycle.maxHp;
+  if (totalDamage > 0) {
+    nextHp =
+      cycle.hpRemaining <= 0
+        ? Math.round(totalDamage * Math.min(3, WORLD_BOSS_CYCLE_MS / elapsedMs) * 1.1)
+        : Math.round(totalDamage * 1.2);
+    nextHp = Math.max(20_000_000, Math.min(5_000_000_000, nextHp));
+  }
+  await spawnWorldBossCycle(ctx, nextHp);
+  ctx.invalidateQueries();
+}
+
+// Returns the live cycle, settling + respawning first when the
+// boss is dead or the week is over, and spawning the very first
+// boss on a fresh server.
+async function ensureWorldBoss(ctx: Ctx): Promise<WorldBossCycleRow> {
+  const db = ctx.db<typeof schema>();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const [live] = await db
+      .select()
+      .from(schema.worldBossCycles)
+      .where(eq(schema.worldBossCycles.settled, 0))
+      .orderBy(desc(schema.worldBossCycles.id));
+    if (!live) return spawnWorldBossCycle(ctx, WORLD_BOSS_INITIAL_HP);
+    if (live.hpRemaining > 0 && live.endsAt.getTime() > Date.now()) return live;
+    await settleWorldBossCycle(ctx, live);
+  }
+  const [live] = await db
+    .select()
+    .from(schema.worldBossCycles)
+    .where(eq(schema.worldBossCycles.settled, 0))
+    .orderBy(desc(schema.worldBossCycles.id));
+  return live ?? spawnWorldBossCycle(ctx, WORLD_BOSS_INITIAL_HP);
+}
+
+const worldBossStateOut = z.object({
+  cycleId: z.number(),
+  maxHp: z.number(),
+  hpRemaining: z.number(),
+  endsAt: z.string(),
+  participants: z.number(),
+  myDamage: z.number(),
+  myRank: z.number().nullable(),
+  runsLeftToday: z.number(),
+  isAdmin: z.boolean(),
+  entries: z.array(
+    z.object({
+      rank: z.number(),
+      username: z.string(),
+      damage: z.number(),
+      isMe: z.boolean(),
+    }),
+  ),
+  unseenRewards: z.array(
+    z.object({
+      cycleId: z.number(),
+      rank: z.number(),
+      damage: z.number(),
+      rewardText: z.string(),
+    }),
+  ),
+});
+
+async function worldBossStateFor(
+  ctx: Ctx,
+  account: { id: number; username: string },
+): Promise<z.infer<typeof worldBossStateOut>> {
+  const db = ctx.db<typeof schema>();
+  const cycle = await ensureWorldBoss(ctx);
+  const rows = await db
+    .select()
+    .from(schema.worldBossDamage)
+    .where(eq(schema.worldBossDamage.cycleId, cycle.id))
+    .orderBy(desc(schema.worldBossDamage.damage));
+  const ranked = rows.filter((r) => r.damage > 0 && !isAdmin(r.username));
+  const mine = rows.find((r) => r.accountId === account.id);
+  const myIndex = ranked.findIndex((r) => r.accountId === account.id);
+  const today = shanghaiDateKey();
+  const runsUsed = mine && mine.runDate === today ? mine.runsToday : 0;
+  const unseen = await db
+    .select()
+    .from(schema.worldBossRewards)
+    .where(
+      and(
+        eq(schema.worldBossRewards.accountId, account.id),
+        eq(schema.worldBossRewards.seen, 0),
+      ),
+    )
+    .orderBy(desc(schema.worldBossRewards.id));
+  return {
+    cycleId: cycle.id,
+    maxHp: cycle.maxHp,
+    hpRemaining: cycle.hpRemaining,
+    endsAt: cycle.endsAt.toISOString(),
+    participants: ranked.length,
+    myDamage: mine?.damage ?? 0,
+    myRank: myIndex >= 0 ? myIndex + 1 : null,
+    runsLeftToday: Math.max(0, WORLD_BOSS_RUNS_PER_DAY - runsUsed),
+    isAdmin: isAdmin(account.username),
+    entries: ranked.slice(0, 50).map((r, i) => ({
+      rank: i + 1,
+      username: r.username,
+      damage: r.damage,
+      isMe: r.accountId === account.id,
+    })),
+    unseenRewards: unseen.map((r) => ({
+      cycleId: r.cycleId,
+      rank: r.rank,
+      damage: r.damage,
+      rewardText: r.rewardText,
+    })),
   };
 }
 
@@ -1444,6 +1735,7 @@ export const Actions = {
             itemUid: piece.uid,
             slot: piece.slot,
             level: piece.level,
+            special: piece.special ? 1 : 0,
             startPrice: args.startPrice,
             buyoutPrice: args.buyoutPrice ?? null,
             currentBid: 0,
@@ -1577,6 +1869,121 @@ export const Actions = {
       // makes the claim fail instead of cancelling under the bidder.
       const settled = await settleListing(ctx, listing, true);
       if (!settled) throw new Error("已经有人出价了，不能下架");
+      ctx.invalidateQueries();
+      return { ok: true, save: await loadSave(ctx, account) };
+    },
+  }),
+
+
+  worldBossState: defineAction({
+    description: "Returns the 世界挑战 world boss: the one shared HP bar (remaining/max, cycle end), the cycle damage leaderboard (top 50), the caller's accumulated damage, rank and runs left today, and any unseen settlement rewards; settles an expired/dead cycle and spawns the next boss first.",
+    request: z.object({ token: z.string().min(1).max(128) }),
+    response: worldBossStateOut,
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      return worldBossStateFor(ctx, account);
+    },
+  }),
+
+  worldBossReport: defineAction({
+    description: "Reports one finished 世界挑战 run's boss damage: clamps it to the per-run cap, deducts it from the shared world-boss HP bar, accumulates it into the caller's cycle damage for the leaderboard, and enforces 3 runs per day server-side; admin 玩家001 damage is not counted. Returns the fresh world-boss state plus the counted damage.",
+    request: z.object({
+      token: z.string().min(1).max(128),
+      damage: z.number().min(0).max(1_000_000_000),
+    }),
+    response: z.object({
+      countedDamage: z.number(),
+      clamped: z.boolean(),
+      bossKilled: z.boolean(),
+      state: worldBossStateOut,
+      save: saveResponse,
+    }),
+    async handler(ctx, args) {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      const cycle = await ensureWorldBoss(ctx);
+      if (isAdmin(account.username)) {
+        return {
+          countedDamage: 0,
+          clamped: false,
+          bossKilled: false,
+          state: await worldBossStateFor(ctx, account),
+          save: await loadSave(ctx, account),
+        };
+      }
+      const today = shanghaiDateKey();
+      const [mine] = await db
+        .select()
+        .from(schema.worldBossDamage)
+        .where(
+          and(
+            eq(schema.worldBossDamage.cycleId, cycle.id),
+            eq(schema.worldBossDamage.accountId, account.id),
+          ),
+        );
+      const runsUsed = mine && mine.runDate === today ? mine.runsToday : 0;
+      if (runsUsed >= WORLD_BOSS_RUNS_PER_DAY) {
+        throw new Error("世界挑战今天 3 次已打完，明天再来");
+      }
+      const raw = Math.floor(args.damage);
+      const counted = Math.min(raw, WORLD_BOSS_RUN_DAMAGE_CAP);
+      await db
+        .insert(schema.worldBossDamage)
+        .values({
+          cycleId: cycle.id,
+          accountId: account.id,
+          username: account.username,
+          damage: counted,
+          runDate: today,
+          runsToday: 1,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: [schema.worldBossDamage.cycleId, schema.worldBossDamage.accountId],
+          set: {
+            damage: sql`${schema.worldBossDamage.damage} + ${counted}`,
+            username: account.username,
+            runsToday: sql`CASE WHEN ${schema.worldBossDamage.runDate} = ${today} THEN ${schema.worldBossDamage.runsToday} + 1 ELSE 1 END`,
+            runDate: today,
+            updatedAt: new Date(),
+          },
+        });
+      const [after] = await db
+        .update(schema.worldBossCycles)
+        .set({
+          hpRemaining: sql`MAX(0, ${schema.worldBossCycles.hpRemaining} - ${counted})`,
+        })
+        .where(
+          and(
+            eq(schema.worldBossCycles.id, cycle.id),
+            eq(schema.worldBossCycles.settled, 0),
+          ),
+        )
+        .returning();
+      const bossKilled = !!after && after.hpRemaining <= 0;
+      if (bossKilled) await settleWorldBossCycle(ctx, after);
+      ctx.invalidateQueries();
+      return {
+        countedDamage: counted,
+        clamped: raw > counted,
+        bossKilled,
+        state: await worldBossStateFor(ctx, account),
+        save: await loadSave(ctx, account),
+      };
+    },
+  }),
+
+  worldBossAckRewards: defineAction({
+    description: "Marks the caller's 世界挑战 settlement reward notices as seen and returns the fresh cloud save (rewards themselves were already paid into the save at settlement).",
+    request: z.object({ token: z.string().min(1).max(128) }),
+    response: z.object({ ok: z.literal(true), save: saveResponse }),
+    async handler(ctx, args): Promise<{ ok: true; save: z.infer<typeof saveResponse> }> {
+      const account = await requireAccount(ctx, args.token);
+      const db = ctx.db<typeof schema>();
+      await db
+        .update(schema.worldBossRewards)
+        .set({ seen: 1 })
+        .where(eq(schema.worldBossRewards.accountId, account.id));
       ctx.invalidateQueries();
       return { ok: true, save: await loadSave(ctx, account) };
     },

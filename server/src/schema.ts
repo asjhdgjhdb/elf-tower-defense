@@ -3,7 +3,7 @@
 // itself is a JSON document (game progress); total_stars /
 // highest_level are denormalized for the leaderboard query.
 
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 export const accounts = sqliteTable("accounts", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -66,6 +66,9 @@ export const auctionListings = sqliteTable("auction_listings", {
   itemUid: text("item_uid").notNull(),
   slot: integer("slot").notNull(),
   level: integer("level").notNull(),
+  // 世界挑战特殊衣服 flag (2026-12-24): 1 = special piece, so the
+  // marker survives listing/settlement. Legacy listings default 0.
+  special: integer("special").notNull().default(0),
   startPrice: integer("start_price").notNull(),
   buyoutPrice: integer("buyout_price"),
   currentBid: integer("current_bid").notNull().default(0),
@@ -76,3 +79,59 @@ export const auctionListings = sqliteTable("auction_listings", {
     .$defaultFn(() => new Date()),
   endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+// 世界挑战 · 世界Boss (2026-12-24 redesign): ONE very strong boss
+// for the whole server, ONE shared HP bar stored here. Every
+// player's timed run reports its damage, which is deducted from
+// hp_remaining and accumulated per account for the cycle's damage
+// leaderboard. A cycle settles when the boss dies or ends_at
+// passes (lazy, on the next world-boss read/report): top 3 get
+// 特殊衣服， lower ranks get descending rewards, then a fresh
+// cycle spawns with HP scaled from the last cycle's output.
+export const worldBossCycles = sqliteTable("world_boss_cycles", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  maxHp: integer("max_hp").notNull(),
+  hpRemaining: integer("hp_remaining").notNull(),
+  startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
+  // 0 = live, 1 = settled (rewards paid, next cycle spawned).
+  // Settlement claims the cycle by flipping this exactly once.
+  settled: integer("settled").notNull().default(0),
+});
+
+export const worldBossDamage = sqliteTable(
+  "world_boss_damage",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    cycleId: integer("cycle_id").notNull(),
+    accountId: integer("account_id").notNull(),
+    username: text("username").notNull(),
+    damage: integer("damage").notNull().default(0),
+    // Server-side daily run cap (3/day, Asia/Shanghai date key).
+    runDate: text("run_date").notNull().default(""),
+    runsToday: integer("runs_today").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [uniqueIndex("world_boss_damage_cycle_account").on(t.cycleId, t.accountId)],
+);
+
+// One row per settled reward, so the player sees what they won
+// (and at what rank) next time they open 世界挑战； seen flips on ack.
+export const worldBossRewards = sqliteTable(
+  "world_boss_rewards",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    cycleId: integer("cycle_id").notNull(),
+    accountId: integer("account_id").notNull(),
+    rank: integer("rank").notNull(),
+    damage: integer("damage").notNull(),
+    rewardText: text("reward_text").notNull(),
+    seen: integer("seen").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [uniqueIndex("world_boss_rewards_cycle_account").on(t.cycleId, t.accountId)],
+);

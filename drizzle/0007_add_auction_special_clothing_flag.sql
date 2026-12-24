@@ -1,0 +1,1 @@
+ALTER TABLE auction_listings ADD COLUMN special INTEGER NOT NULL DEFAULT 0;

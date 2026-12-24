@@ -19,6 +19,7 @@ NORMAL_FIRE_R,
 currentHandLimit,
 NORMAL_WIND_R,
 PARTICLES_PER_ELEMENT,
+WIND_SUBSTITUTE_RATE,
 REACTION_ELEMENT_META,
 coinReward,
 crystalBallReward,
@@ -81,6 +82,8 @@ export interface BattleResult {
   totalWaves: number;
   coinsEarned: number;
   bossKills: number;
+  // Actual damage dealt to Boss-tier monsters (世界挑战上报用）.
+  bossDamage: number;
   // 元素反应本局触发次数 + 五种分项（结算页显示）。
   reactionCount: number;
   reactionCounts: Record<string, number>;
@@ -112,6 +115,7 @@ interface Hud {
   aliveCount: number;
   controlledCount: number;
   coins: number;
+  bossDamage: number;
   normalTimer: number;
   nextNormalId: number;
   hand: HandCard[];
@@ -155,6 +159,7 @@ function snapshot(s: BattleState): Hud {
     aliveCount: s.monsters.reduce((n, m) => n + (m.dead ? 0 : 1), 0),
     controlledCount: s.monsters.filter((m) => !m.dead && (m.freeze > 0 || m.root > 0 || m.stun > 0)).length,
     coins: s.coinsEarned,
+    bossDamage: Math.round(s.bossDamageDealt),
     // Raw seconds remaining until the next normal card is dealt; the
     // bottom-right gauge turns this into a bottom-up fill fraction.
     // Quantised so hudEqual can skip no-op HUD renders (gauge
@@ -196,7 +201,7 @@ function hudEqual(a: Hud | null, b: Hud): boolean {
   const scalarKeys = [
     "towerHp", "towerMax", "remaining", "total", "wave", "totalWaves",
     "wavesCleared", "nextWaveIn", "timeLeft", "bossIncoming", "bossAlive",
-    "spawnPaused", "aliveCount", "controlledCount", "coins", "normalTimer",
+    "spawnPaused", "aliveCount", "controlledCount", "coins", "bossDamage", "normalTimer",
     "nextNormalId", "castingSkill", "castingNormalUid", "paused", "speed",
     "petCharges", "petChargeFrac", "reactionCount", "lastReactionName",
     "lastReactionColor", "towerShield", "phoenixRevivePct",
@@ -335,6 +340,13 @@ export function BattleScreen(props: {
   gemStats?: GemStats;
   // 衣服 aggregated stats from the six worn pieces.
   clothingStats?: ClothingStats;
+  // 特殊装备 · 开局抽卡匣 carried into this battle (formal level /
+  // dungeon / challenge only; training never stacks it).
+  specialGearOn?: boolean;
+  // 世界挑战 world-boss run: timed pure-output battle against the
+  // single boss; the HUD shows 本场伤害 + countdown, and the result
+  // carries bossDamage for the server report.
+  worldBossSeconds?: number;
   // Formation pets in slot order (100%/70%/40%). Battle shows only
   // the first beside the elf; the pet button casts all three
   // skills together at their slot scales.
@@ -382,7 +394,10 @@ export function BattleScreen(props: {
       : createBattle(props.level.id, props.waves, props.deck, props.weaponId, props.towerMax, props.mods, {
           skill: props.skillRanks,
           normal: props.normalRanks,
-        }, props.lotteryLevels, props.formation ?? [], props.gemStats, props.clothingStats);
+        }, props.lotteryLevels, props.formation ?? [], props.gemStats, props.clothingStats, {
+          specialGear: props.specialGearOn === true,
+          timeLimitSec: props.worldBossSeconds,
+        });
     stateRef.current = s;
     // Battle core first (2026-12-15 loading fix): background, tower,
     // elf and only this fight's monster types load at core priority,
@@ -495,6 +510,7 @@ export function BattleScreen(props: {
           totalWaves: s.totalWaves,
           coinsEarned: s.coinsEarned,
           bossKills: s.bossKills,
+          bossDamage: Math.round(s.bossDamageDealt),
           reactionCount: s.reactionCount,
           reactionCounts: { ...s.reactionCounts },
           seenTypes: Array.from(s.seenTypes),
@@ -964,9 +980,20 @@ export function BattleScreen(props: {
             {hud.message}
           </div>
         )}
+        {/* 世界挑战 world-boss run: live 本场伤害 counter — this is
+            what gets deducted from the one shared server HP bar. */}
+        {props.worldBossSeconds && hud && (
+          <div
+            aria-label={`世界挑战本场已对世界 Boss 造成 ${hud.bossDamage.toLocaleString("en-US")} 点伤害，剩余 ${hud.timeLeft ?? 0} 秒`}
+            className="crystal-panel absolute left-1/2 top-[110px] -translate-x-1/2 whitespace-nowrap rounded-md px-3 py-1.5 text-center text-sm font-bold leading-none text-rose-100"
+          >
+            🌍 世界Boss 本场伤害 {(hud.bossDamage).toLocaleString("en-US")}
+            <span className="ml-2 text-sky-100/90">⏱ {hud.timeLeft ?? 0} 秒</span>
+          </div>
+        )}
         {/* Boss warning: final wave (the level's only Boss) is next
             on the countdown, or the Boss is already on the field. */}
-        {!props.training && hud && hud.phase === "fighting" && (hud.bossAlive || (hud.bossIncoming && hud.nextWaveIn !== null && hud.nextWaveIn <= 10)) && (
+        {!props.training && !props.worldBossSeconds && hud && hud.phase === "fighting" && (hud.bossAlive || (hud.bossIncoming && hud.nextWaveIn !== null && hud.nextWaveIn <= 10)) && (
           <div
             role="alert"
             aria-label={
@@ -1582,7 +1609,16 @@ export function BattleScreen(props: {
                   <span
                     key={key}
                     className="flex items-center gap-1 text-[10px] text-sky-50"
-                    title={`${meta.label}元素 ${count} 个，颗粒 ${Math.floor(pts)}/${PARTICLES_PER_ELEMENT}`}
+                    title={
+                      key === "wind"
+                        ? `风元素 ${count} 个，颗粒 ${Math.floor(pts)}/${PARTICLES_PER_ELEMENT}；释放技能卡时 ${WIND_SUBSTITUTE_RATE} 风可自动抵 1 个缺口元素`
+                        : `${meta.label}元素 ${count} 个，颗粒 ${Math.floor(pts)}/${PARTICLES_PER_ELEMENT}`
+                    }
+                    aria-label={
+                      key === "wind"
+                        ? `风元素 ${count} 个，${WIND_SUBSTITUTE_RATE} 风可抵 1 个缺口元素`
+                        : `${meta.label}元素 ${count} 个`
+                    }
                   >
                     <span
                       aria-hidden

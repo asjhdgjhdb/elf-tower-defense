@@ -22,6 +22,9 @@ PARTICLES_PER_CARD_GAIN,
 PARTICLES_PER_ELEMENT,
 SKILL_CARDS,
 SKILL_COSTS,
+SPECIAL_GEAR_OPENING_CARDS,
+SPECIAL_GEAR_STAR_WEIGHTS,
+WIND_SUBSTITUTE_RATE,
 SKILL_NUMBERS,
 NORMAL_NUMBERS,
 NORMAL_FIRE_R,
@@ -1292,6 +1295,11 @@ export interface BattleState {
   kills: number;
   // Bosses killed this battle — settlement pays 宠物币 per Boss.
   bossKills: number;
+  // Actual damage dealt to Boss-tier monsters this battle (shield
+  // absorbed + HP removed, overkill excluded). 世界挑战 reports
+  // this to the server, where it is deducted from the one shared
+  // world-boss HP bar and accumulated for the damage leaderboard.
+  bossDamageDealt: number;
   // 小怪 killed by the weapon core's 术法灭小 instant-kill this
   // battle (balance telemetry; not shown in the HUD).
   smallExecuteKills: number;
@@ -1340,6 +1348,76 @@ export interface FormationPet {
 let uidCounter = 1;
 const nextUid = () => uidCounter++;
 
+// 特殊装备 star roll: 1★ 70% / 2★ 25% / 3★ 5%, never 4★.
+export function rollSpecialGearStar(rng: () => number = Math.random): number {
+  const total = SPECIAL_GEAR_STAR_WEIGHTS.reduce((a, b) => a + b, 0);
+  let roll = rng() * total;
+  for (let i = 0; i < SPECIAL_GEAR_STAR_WEIGHTS.length; i++) {
+    roll -= SPECIAL_GEAR_STAR_WEIGHTS[i]!;
+    if (roll < 0) return i + 1;
+  }
+  return SPECIAL_GEAR_STAR_WEIGHTS.length;
+}
+
+export interface ElementPaymentPlan {
+  ok: boolean;
+  deductions: Record<ElementKey, number>;
+  missing: Array<{ key: ElementKey; short: number }>;
+  missingTotal: number;
+  windUsed: number;
+  windShort: number;
+}
+
+// Wind substitute payment (2026-12-24): printed elements are paid
+// first; every missing printed element (other than wind itself)
+// can be covered by WIND_SUBSTITUTE_RATE wind elements. The cast
+// check and the actual deduction both use this one plan, so a
+// failed cast deducts nothing and a successful cast deducts
+// exactly what was checked. CD-loop re-casts and training never
+// call this (they are free).
+export function elementPaymentPlan(
+  cost: Partial<Record<ElementKey, number>>,
+  elements: Record<ElementKey, number>,
+): ElementPaymentPlan {
+  const deductions: Record<ElementKey, number> = {
+    metal: 0,
+    wood: 0,
+    water: 0,
+    fire: 0,
+    earth: 0,
+    wind: 0,
+  };
+  const missing: Array<{ key: ElementKey; short: number }> = [];
+  let missingTotal = 0;
+  for (const key of ELEMENT_ORDER) {
+    const need = Math.max(0, Math.floor(cost[key] ?? 0));
+    if (need === 0) continue;
+    const have = Math.max(0, Math.floor(elements[key] ?? 0));
+    deductions[key] = Math.min(have, need);
+    if (have < need) {
+      missing.push({ key, short: need - have });
+      if (key !== "wind") missingTotal += need - have;
+    }
+  }
+  const windNeed = missingTotal * WIND_SUBSTITUTE_RATE;
+  const windAvailable = Math.max(
+    0,
+    Math.floor(elements.wind ?? 0) - deductions.wind,
+  );
+  const windShortage = missing.find((m) => m.key === "wind")?.short ?? 0;
+  const windShort = Math.max(0, windNeed - windAvailable);
+  const ok = windShortage === 0 && windShort === 0;
+  if (ok) deductions.wind += windNeed;
+  return {
+    ok,
+    deductions,
+    missing,
+    missingTotal,
+    windUsed: ok ? windNeed : 0,
+    windShort,
+  };
+}
+
 export function createBattle(
   levelId: number,
   waves: string[][],
@@ -1352,15 +1430,33 @@ export function createBattle(
   formation?: FormationPet[],
   gems?: GemStats,
   clothing?: ClothingStats,
+  options?: { specialGear?: boolean; rng?: () => number; timeLimitSec?: number },
 ): BattleState {
   const lottery = lotteryStats(lotteryLevels);
   const clothes = clothing ?? clothingStats(undefined, undefined);
-  const randomNormalId = () => NORMAL_CARDS[Math.floor(Math.random() * NORMAL_CARDS.length)]!.id;
+  const rng = options?.rng ?? Math.random;
+  const randomNormalId = () =>
+    NORMAL_CARDS[Math.floor(rng() * NORMAL_CARDS.length)]!.id;
   const hand: HandCard[] = [
     { uid: nextUid(), id: randomNormalId(), star: 1 },
     { uid: nextUid(), id: randomNormalId(), star: 1 },
     { uid: nextUid(), id: randomNormalId(), star: 1 },
   ];
+  // 特殊装备 · 开局抽卡匣： 6 EXTRA normal cards on top of the
+  // usual opening 3 (9 total before merges). Random element,
+  // 1-3 stars only; each grants the usual 5 element particles
+  // below and the whole hand merges immediately. The opening hand
+  // may exceed the draw hand cap — those cards stay, and timer
+  // draws are discarded until the hand drops below the cap.
+  if (options?.specialGear) {
+    for (let i = 0; i < SPECIAL_GEAR_OPENING_CARDS; i++) {
+      hand.push({
+        uid: nextUid(),
+        id: randomNormalId(),
+        star: rollSpecialGearStar(rng),
+      });
+    }
+  }
   // The opening hand already counts as "gained" cards: each grants its
   // element's particles (applied to the fresh state just below).
   const elements: Record<ElementKey, number> = { metal: 0, wood: 0, water: 0, fire: 0, earth: 0, wind: 0 };
@@ -1470,6 +1566,7 @@ export function createBattle(
     reactionPool: [],
     kills: 0,
     bossKills: 0,
+    bossDamageDealt: 0,
     smallExecuteKills: 0,
     phase: "fighting",
     paused: false,
@@ -1479,12 +1576,16 @@ export function createBattle(
     fx: [],
     seenTypes: new Set(),
     elapsed: 0,
-    timeLimit: levelTimeLimit(levelId),
+    timeLimit: options?.timeLimitSec ?? levelTimeLimit(levelId),
     timedOut: false,
   };
-  // 三张立刻合成 (2026-12-21, restored): if the 3 opening cards
-  // happen to be the same card, they fuse into one 2-star at once.
+  // 三张立刻合成 (2026-12-21, restored): if the opening cards
+  // happen to be the same card+star, they fuse at once (chains too).
   mergeHand(state);
+  if (options?.specialGear) {
+    state.message = `特殊装备开局抽卡：额外抽到 ${SPECIAL_GEAR_OPENING_CARDS} 张普通卡（1-3 星），已给元素颗粒并自动合成；手牌超过上限时新抽到的牌会直接丢弃`;
+    state.messageT = 5;
+  }
   return state;
 }
 
@@ -2626,6 +2727,7 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
       m.hp = m.maxHp;
       m.shield = m.maxShield;
       addFloat(s, m.x, m.y - m.r - 30, "木桩已重置", "#a7f3ea");
+      if (m.tier === "Boss") s.bossDamageDealt += shieldDamage + actualRest;
       return shieldDamage + actualRest;
     }
     m.dead = true;
@@ -2640,6 +2742,7 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
     s.fx.push(m.tier === "Boss" ? "explosion" : "hit");
     addEffect(s, "burst", m.x, m.y, 0, 0, 0.35, m.color);
   }
+  if (m.tier === "Boss") s.bossDamageDealt += shieldDamage + actualRest;
   return shieldDamage + actualRest;
 }
 
@@ -2863,8 +2966,10 @@ function applyWeaponHit(s: BattleState, p: Projectile) {
       break;
     }
     case "dragon": {
+      // Mechanism unchanged (ignite + 50% splash); burn cut
+      // 480 -> 320/s with the panel/power cut (2026-12-24).
       damageMonster(s, m, p.dmg, "#e0a05c", { source: "aa" });
-      m.burnDps = Math.max(m.burnDps, 480);
+      m.burnDps = Math.max(m.burnDps, 320);
       m.burnTime = Math.max(m.burnTime, 2.5);
       for (const other of monstersIn(s, m.x, m.y, 70 * (1 + s.lottery.splashRadius))) {
         if (other !== m) damageMonster(s, other, p.dmg * 0.5, "#fde68a", { source: "aa" });
@@ -2965,17 +3070,16 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
   // Automatic re-casts from a CD instance are always free.
   const paysCost = !s.training && !auto;
   const cost = SKILL_COSTS[id] ?? {};
-  if (paysCost) {
-    const missing: string[] = [];
-    for (const key of Object.keys(cost) as ElementKey[]) {
-      const need = cost[key] ?? 0;
-      const have = s.elements[key];
-      if (have < need) missing.push(`${ELEMENT_META[key].label}×${need - have}`);
-    }
-    if (missing.length) {
-      say(s, `元素不足，还缺 ${missing.join("、")}（攒普通卡得颗粒，10 颗粒 = 1 元素）`);
-      return false;
-    }
+  const payment = paysCost ? elementPaymentPlan(cost, s.elements) : null;
+  if (payment && !payment.ok) {
+    const missing = payment.missing.map(
+      (m) => `${ELEMENT_META[m.key].label}×${m.short}`,
+    );
+    say(
+      s,
+      `元素不足，还缺 ${missing.join("、")}；你有风元素 ${s.elements.wind} 个，${WIND_SUBSTITUTE_RATE} 风可抵 1 个缺口元素${payment.windShort > 0 ? `，还差 ${payment.windShort} 风` : ""}（攒普通卡得颗粒，10 颗粒 = 1 元素）`,
+    );
+    return false;
   }
   // Ground-only rule: area cards (target "position") always land on
   // the road surface — the drop Y is snapped to GROUND_Y whatever
@@ -3399,9 +3503,18 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       s.fx.push("advancedCast");
     }
   }
-  if (paysCost) {
-    for (const key of Object.keys(cost) as ElementKey[]) {
-      s.elements[key] -= cost[key] ?? 0;
+  if (payment) {
+    for (const key of ELEMENT_ORDER) {
+      s.elements[key] -= payment.deductions[key];
+    }
+    if (payment.windUsed > 0) {
+      addFloat(
+        s,
+        W / 2,
+        92,
+        `风元素抵扣 ${payment.windUsed} 个（${WIND_SUBSTITUTE_RATE} 风抵 1 缺口）`,
+        ELEMENT_META.wind.color,
+      );
     }
   }
   // A manual cast ALWAYS leaves a top-of-screen CD instance — in a

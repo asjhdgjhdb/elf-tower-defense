@@ -43,6 +43,20 @@
       "when": 1797608316851,
       "tag": "0006_add_save_version",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1798114391197,
+      "tag": "0007_add_auction_special_clothing_flag",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1798116770868,
+      "tag": "0008_world_boss_shared_hp",
+      "breakpoints": true
     }
   ]
 }

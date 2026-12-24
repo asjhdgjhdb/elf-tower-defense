@@ -1,7 +1,7 @@
 // 衣服 panel (2026-12-18): six slots （王冠/上衣/裤子/鞋子/斗篷/
 // 饰品）, no sets, no quality tiers, levels 1-5 only. Three ways
 // to get pieces, all user-fixed: buy with 游戏币 in the shop tab,
-// drop from 世界挑战 (daily challenge battle), or trade with other
+// from 世界挑战 (world-boss damage leaderboard top 3), or trade with other
 // players in the 拍卖行 (server-escrowed auction, actions.ts).
 // Worn pieces are always on in battle and fill the 1,500,000
 // clothing power slot at six Lv5 pieces.
@@ -13,17 +13,17 @@ import { GameTextField } from "./gameKeyboard";
 import {
 AUCTION_MAX_PRICE,
 AUCTION_MIN_PRICE,
-CHALLENGE_DROP_WEIGHTS,
-CHALLENGE_LOSS_MIN_WAVES,
 CHALLENGE_RUNS_PER_DAY,
+WORLD_BOSS_SECONDS,
+WORLD_BOSS_CYCLE_DAYS,
+WORLD_BOSS_REWARD_TABLE,
 CLOTHING_INVENTORY_MAX,
 CLOTHING_LEVEL_BG,
 CLOTHING_LEVEL_COLORS,
 CLOTHING_LEVEL_MAX,
 CLOTHING_SLOTS,
 POWER_CAPS,
-WAVES_PER_LEVEL,
-challengeLevelFor,
+clothingCompareValue,
 clothingDecomposeValue,
 clothingEffectText,
 clothingPieceName,
@@ -34,6 +34,8 @@ clothingSlotById,
 clothingStats,
 equippedClothes,
 formatPower,
+isSpecialClothing,
+SPECIAL_CLOTHING_EFFECT_MULT,
 type ClothingInstance,
 } from "./gameData";
 import {
@@ -56,9 +58,22 @@ function newUid(): string {
   return `cloth-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function pieceLabel(piece: { slot: number; level: number }): string {
+function pieceLabel(piece: { slot: number; level: number; special?: boolean }): string {
   const slot = clothingSlotById(piece.slot);
-  return `${slot.icon} ${clothingPieceName(piece)}（${slot.name} · ${piece.level} 级）`;
+  return `${slot.icon} ${isSpecialClothing(piece) ? "✨特殊·" : ""}${clothingPieceName(piece)}（${slot.name} · ${piece.level} 级）`;
+}
+
+// 世界挑战特殊衣服外观：棱彩描边 + 深紫底 + 外发光，与商店普通
+// 衣服按等级着色明确区分。
+function specialPieceStyle(piece: { special?: boolean }) {
+  return isSpecialClothing(piece)
+    ? {
+        borderColor: "#f0abfc",
+        background:
+          "linear-gradient(135deg, rgba(88,28,135,0.95), rgba(30,27,75,0.95) 55%, rgba(12,74,110,0.95))",
+        boxShadow: "0 0 0 2px #241133, 0 0 12px rgba(240,171,252,0.65)",
+      }
+    : null;
 }
 
 function timeLeftText(endsAtIso: string): string {
@@ -92,11 +107,6 @@ export function ClothingPanel(props: {
   const power = clothingPower(save.clothes, save.equippedClothes);
   const stats = clothingStats(save.clothes, save.equippedClothes);
   const runsLeft = CHALLENGE_RUNS_PER_DAY - challengeRunsUsedToday(save);
-  const highestCleared = save.progress.reduce(
-    (max, entry) => (entry.waves >= WAVES_PER_LEVEL && entry.level > max ? entry.level : max),
-    0,
-  );
-  const challengeLevel = challengeLevelFor(highestCleared);
 
   const statChips: { label: string; value: string }[] = [
     { label: "💥 暴击伤害（王冠）", value: `+${Math.round(stats.critDmg * 100)}%` },
@@ -126,14 +136,14 @@ export function ClothingPanel(props: {
       const best = save.clothes
         .filter((c) => c.slot === slot.id)
         .reduce<ClothingInstance | null>(
-          (a, b) => (!a || b.level > a.level ? b : a),
+          (a, b) => (!a || clothingCompareValue(b) > clothingCompareValue(a) ? b : a),
           null,
         );
       return best?.uid ?? null;
     });
     props.onChange({ ...stripSave(save), equippedClothes: equipped });
     setNotice(
-      `已一键穿上每个部位等级最高的一件（共 ${equipped.filter(Boolean).length} 件），衣服战力 ${formatPower(
+      `已一键穿上每个部位效果最强的一件（特殊衣服按 ×${SPECIAL_CLOTHING_EFFECT_MULT} 比较，共 ${equipped.filter(Boolean).length} 件），衣服战力 ${formatPower(
         clothingPower(save.clothes, equipped),
       )} / ${formatPower(POWER_CAPS.clothing)}。`,
     );
@@ -158,7 +168,7 @@ export function ClothingPanel(props: {
     const slot = clothingSlotById(slotId);
     if (save.coins < price) {
       setNotice(
-        `金币不足：${slot.icon} ${slot.pieceNames[level - 1]}（${slot.name} ${level} 级）要 ${price} 金币，你有 ${save.coins}。先去闯关赚金币，或打世界挑战掉衣服。`,
+        `金币不足：${slot.icon} ${slot.pieceNames[level - 1]}（${slot.name} ${level} 级）要 ${price} 金币，你有 ${save.coins}。先去闯关赚金币，或打世界挑战冲排行榜拿奖励。`,
       );
       return;
     }
@@ -166,11 +176,11 @@ export function ClothingPanel(props: {
       setNotice(`衣柜满了（上限 ${CLOTHING_INVENTORY_MAX} 件），先分解一些低等级衣服再买。`);
       return;
     }
-    const piece: ClothingInstance = { uid: newUid(), slot: slotId, level };
+    const piece: ClothingInstance & { special: boolean } = { uid: newUid(), slot: slotId, level, special: false };
     const clothes = [...save.clothes, piece];
     const equipped = equippedArray();
     const wornPiece = wornBySlot.get(slotId);
-    const autoWorn = !wornPiece || level > wornPiece.level;
+    const autoWorn = !wornPiece || clothingCompareValue(piece) > clothingCompareValue(wornPiece);
     if (autoWorn) equipped[slotId - 1] = piece.uid;
     props.onChange({
       ...stripSave(save),
@@ -191,6 +201,25 @@ export function ClothingPanel(props: {
     queryFn: () => api.auctionList({ token: props.token }),
     enabled: tab === "auction",
     refetchInterval: tab === "auction" ? 15000 : false,
+  });
+  // 世界挑战 world boss: the one shared HP bar + cycle damage
+  // leaderboard, read from the server (settles an expired/dead
+  // cycle on read). Polls while the tab is open so the bar moves
+  // as other players report damage.
+  const worldBoss = useQuery({
+    queryKey: ["worldBoss", props.token],
+    queryFn: () => api.worldBossState({ token: props.token }),
+    enabled: tab === "challenge",
+    refetchInterval: tab === "challenge" ? 15000 : false,
+  });
+  const ackRewards = useMutation({
+    mutationFn: () => api.worldBossAckRewards({ token: props.token }),
+    onSuccess: (res) => {
+      props.onReplaceSave(res.save);
+      void queryClient.invalidateQueries({ queryKey: ["worldBoss"] });
+      setNotice("世界挑战结算奖励已确认，奖励已在存档里（衣服在衣柜，货币已到账）。");
+    },
+    onError: (error) => setNotice(`确认奖励失败：${error.message}`),
   });
   // The list response carries the freshest server save (settled
   // auctions may have moved coins/pieces since our last persist).
@@ -278,24 +307,35 @@ export function ClothingPanel(props: {
   };
 
   const sortedClothes = [...save.clothes].sort(
-    (a, b) => a.slot - b.slot || b.level - a.level,
+    (a, b) => a.slot - b.slot || clothingCompareValue(b) - clothingCompareValue(a),
   );
   const listings = auction.data?.listings ?? [];
 
   const pieceCard = (piece: ClothingInstance) => {
     const slot = clothingSlotById(piece.slot);
-    const color = CLOTHING_LEVEL_COLORS[piece.level - 1]!;
+    const special = isSpecialClothing(piece);
+    const color = special ? "#f0abfc" : CLOTHING_LEVEL_COLORS[piece.level - 1]!;
     const isWorn = save.equippedClothes[piece.slot - 1] === piece.uid;
     return (
       <div
         key={piece.uid}
         className="rounded-xl border-[3px] px-2.5 py-2"
-        style={{ borderColor: color, background: CLOTHING_LEVEL_BG[piece.level - 1] }}
+        style={
+          specialPieceStyle(piece) ?? {
+            borderColor: color,
+            background: CLOTHING_LEVEL_BG[piece.level - 1],
+          }
+        }
         aria-label={`${pieceLabel(piece)}，${clothingEffectText(piece)}${isWorn ? "，已穿上" : ""}`}
       >
         <div className="flex items-baseline justify-between gap-1">
           <span className="truncate font-display text-[13px] font-bold">
             {slot.icon} {clothingPieceName(piece)}
+            {special && (
+              <span className="ml-1 rounded bg-fuchsia-300 px-1 py-px text-[9px] font-bold text-fuchsia-950">
+                ✨ 特殊
+              </span>
+            )}
           </span>
           <span className="shrink-0 text-[11px] font-bold" style={{ color }}>
             {piece.level} 级
@@ -398,7 +438,10 @@ export function ClothingPanel(props: {
               </button>
             </div>
             <p className="mt-1 text-[11px] text-[var(--dim)]">
-              上架后这件衣服离开衣柜（穿着的会自动脱下），24 小时到期最高价成交，金币直接进你的存档；没人出价到期退回衣柜。商店价 {clothingPrice(piece.level)} 金币。
+              上架后这件衣服离开衣柜（穿着的会自动脱下），24 小时到期最高价成交，金币直接进你的存档；没人出价到期退回衣柜。
+                {isSpecialClothing(piece)
+                  ? `这是世界挑战特殊衣服，商店买不到；同等级普通衣服商店价 ${clothingPrice(piece.level)} 金币仅作参考。`
+                  : `商店价 ${clothingPrice(piece.level)} 金币。`}
             </p>
           </div>
         )}
@@ -415,7 +458,10 @@ export function ClothingPanel(props: {
           高塔血量 +50% / 攻击速度 +30% / 元素获取 +60% / 暴击率 +20%）。
           王冠暴伤与饰品暴击率和抽奖、宝石叠加时走递减（暴伤合计 +20% 内全额、超出按 1/8 生效、倍率上限 200%；
           暴击率合计 30% 内全额、超出减半、上限 50%）。穿上的衣服战斗全生效，并计入总战力衣服分项（上限 {formatPower(POWER_CAPS.clothing)}，
-          6 件 5 级正好满）。获取：<b>金币商店买</b>、<b>世界挑战掉</b>、<b>拍卖行跟其他玩家拍</b>。
+          6 件 5 级正好满）。获取：<b>金币商店买普通衣服</b>、<b>世界挑战排行榜前三得特殊衣服</b>、<b>拍卖行跟其他玩家拍</b>。
+          世界挑战前三名得的是<b>✨特殊衣服</b>（世界星冕/星袍/星裤/星靴/星斗篷/星坠），名称、外观都和商店不同，
+          主属性是同部位同等级普通衣服的 <b>{SPECIAL_CLOTHING_EFFECT_MULT} 倍</b>（如特殊 5 级王冠暴击伤害 +72%，商店 5 级 +60%），
+          <b>商店买不到</b>；战力仍按等级算，6 件特殊 5 级同样填满衣服战力上限。
         </p>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <span>
@@ -447,15 +493,23 @@ export function ClothingPanel(props: {
         <div className="mt-2.5 grid grid-cols-3 gap-1.5 @min-[640px]:grid-cols-6" aria-label="已穿衣服">
           {CLOTHING_SLOTS.map((slot) => {
             const piece = wornBySlot.get(slot.id);
-            const color = piece ? CLOTHING_LEVEL_COLORS[piece.level - 1]! : "var(--dim)";
+            const color = piece
+              ? isSpecialClothing(piece)
+                ? "#f0abfc"
+                : CLOTHING_LEVEL_COLORS[piece.level - 1]!
+              : "var(--dim)";
             return (
               <div
                 key={slot.id}
                 className="rounded-xl border-[3px] px-2 py-1.5 text-center"
-                style={{
-                  borderColor: color,
-                  background: piece ? CLOTHING_LEVEL_BG[piece.level - 1] : "rgba(0,0,0,0.25)",
-                }}
+                style={
+                  (piece && specialPieceStyle(piece)) || {
+                    borderColor: color,
+                    background: piece
+                      ? CLOTHING_LEVEL_BG[piece.level - 1]
+                      : "rgba(0,0,0,0.25)",
+                  }
+                }
                 aria-label={
                   piece
                     ? `${slot.name}已穿${pieceLabel(piece)}，${clothingEffectText(piece)}`
@@ -466,7 +520,9 @@ export function ClothingPanel(props: {
                   {slot.icon}
                 </div>
                 <div className="truncate text-[11px] font-bold" style={{ color }}>
-                  {piece ? `${clothingPieceName(piece)} ${piece.level}级` : `${slot.name} · 空`}
+                  {piece
+                    ? `${isSpecialClothing(piece) ? "✨" : ""}${clothingPieceName(piece)} ${piece.level}级`
+                    : `${slot.name} · 空`}
                 </div>
                 <div className="truncate text-[10px] text-[var(--dim)]">
                   {piece ? clothingEffectText(piece) : `${slot.statLabel} +0%`}
@@ -531,7 +587,7 @@ export function ClothingPanel(props: {
           </h3>
           {sortedClothes.length === 0 ? (
             <p className="mt-1.5 text-sm text-[var(--dim)]">
-              衣柜是空的。去金币商店买一件，或打世界挑战掉衣服，或上拍卖行拍其他玩家的。
+              衣柜是空的。去金币商店买一件，或打世界挑战冲前三得特殊衣服，或上拍卖行拍其他玩家的。
             </p>
           ) : (
             <div className="mt-2 grid grid-cols-1 gap-1.5 @min-[640px]:grid-cols-2 @min-[900px]:grid-cols-3">
@@ -539,7 +595,8 @@ export function ClothingPanel(props: {
             </div>
           )}
           <p className="mt-2 text-[11px] text-[var(--dim)]">
-            分解返还商店价的 30%。重复的低等级衣服可以分解换金币，或上架拍卖行卖给其他玩家。
+            普通衣服分解返还商店价的 30%；✨特殊衣服商店买不到，分解按同等级普通衣服商店价的 30% 参考返还。
+            重复的低等级衣服可以分解换金币，或上架拍卖行卖给其他玩家。
           </p>
         </div>
       )}
@@ -548,7 +605,8 @@ export function ClothingPanel(props: {
         <div className="gothic-panel p-3">
           <h3 className="font-display text-sm font-bold">🛒 金币商店（游戏币购买）</h3>
           <p className="mt-1 text-xs text-[var(--dim)]">
-            不同价值的衣服有不同的等级：同一部位 1-5 级明码标价，买下自动穿上（比身上穿的等级高时）。
+            这里只卖<b>普通衣服</b>：同一部位 1-5 级明码标价，买下后效果强于身上穿的时自动穿上。
+            <b>世界挑战特殊衣服不在商店出售</b>，任何部位、任何等级都买不到，只能靠世界挑战伤害排行榜前三名结算获得（或在拍卖行拍其他玩家上架的）。
           </p>
           <div className="mt-2 flex flex-col gap-2.5">
             {CLOTHING_SLOTS.map((slot) => (
@@ -557,7 +615,8 @@ export function ClothingPanel(props: {
                   {slot.icon} {slot.name} · {slot.statLabel}（每级 +{slot.perLevel}%）
                   {wornBySlot.get(slot.id) && (
                     <span className="ml-1.5">
-                      已穿 {wornBySlot.get(slot.id)!.level} 级
+                      已穿{isSpecialClothing(wornBySlot.get(slot.id)!) ? "✨特殊" : ""}{" "}
+                      {wornBySlot.get(slot.id)!.level} 级
                     </span>
                   )}
                 </div>
@@ -606,33 +665,168 @@ export function ClothingPanel(props: {
 
       {tab === "challenge" && (
         <div className="gothic-panel p-3">
-          <h3 className="font-display text-sm font-bold">🌍 世界挑战（掉衣服）</h3>
-          <p className="mt-1.5 text-sm leading-relaxed">
-            每天 <b>{CHALLENGE_RUNS_PER_DAY} 次</b>的挑战战斗，按你的进度定强度（当前按第 {challengeLevel}{" "}
-            关强度，怪物血量 ×1.5、伤害 ×1.3）。<b>通关必掉 1 件衣服</b>（部位随机，等级概率：
-            1级 {CHALLENGE_DROP_WEIGHTS[0]}% / 2级 {CHALLENGE_DROP_WEIGHTS[1]}% / 3级{" "}
-            {CHALLENGE_DROP_WEIGHTS[2]}% / 4级 {CHALLENGE_DROP_WEIGHTS[3]}% / 5级{" "}
-            {CHALLENGE_DROP_WEIGHTS[4]}%）；失败守满 {CHALLENGE_LOSS_MIN_WAVES} 波也掉 1 件 1-2
-            级。打到一半退出不扣次数，打完结算才扣。
-          </p>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-display text-sm font-bold">🌍 世界挑战 · 世界 Boss（全服共打一条血）</h3>
             <button
               type="button"
-              disabled={runsLeft <= 0}
-              onClick={props.onStartChallenge}
-              aria-label={
-                runsLeft > 0
-                  ? `进入世界挑战，今天还剩 ${runsLeft} 次，按第 ${challengeLevel} 关强度`
-                  : "世界挑战今天 3 次已打完"
-              }
-              className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+              onClick={() => void worldBoss.refetch()}
+              aria-label="刷新世界 Boss 血量和伤害排行榜"
+              className="rounded-lg bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold transition hover:text-[var(--accent-2)]"
             >
-              {runsLeft > 0 ? `⚔️ 进入世界挑战（今日剩 ${runsLeft} 次）` : "今天 3 次已打完，明天再来"}
+              🔄 刷新
             </button>
-            <span className="text-xs text-[var(--dim)]">
-              当前挑战强度：第 {challengeLevel} 关（最高通关 {highestCleared} 关 + 15，上限 100 关）
-            </span>
           </div>
+          <p className="mt-1.5 text-sm leading-relaxed">
+            全服只有<b>一只非常强的世界 Boss、一条共享血条</b>。每天 <b>{CHALLENGE_RUNS_PER_DAY} 次</b>，
+            每次进去打 <b>{WORLD_BOSS_SECONDS} 秒</b>纯输出（固定第 200 关强度、高塔不会倒），
+            本场伤害直接扣全服同一条血，并累计进你的本周期总伤害。一轮 {WORLD_BOSS_CYCLE_DAYS} 天，
+            <b>Boss 被打死或周期结束就结算</b>：前三名得✨特殊衣服（世界星冕/星袍/星裤/星靴/星斗篷/星坠，
+            主属性同等级普通衣服 ×{SPECIAL_CLOTHING_EFFECT_MULT}，商店买不到），其余名次奖励品质依次递减（见下表）。
+            结算后新一轮 Boss 刷新，血量按上一轮全服输出缩放。打到一半退出不扣次数、不计伤害。
+            管理员测验号可以打，但伤害不计入血条和排行榜。
+          </p>
+          {worldBoss.isPending ? (
+            <p className="mt-2 text-sm text-[var(--dim)]">正在读取世界 Boss 血量…</p>
+          ) : worldBoss.isError ? (
+            <p role="alert" className="mt-2 text-sm text-red-300">
+              世界 Boss 读取失败，点刷新重试。
+            </p>
+          ) : worldBoss.data ? (
+            <>
+              {worldBoss.data.unseenRewards.length > 0 && (
+                <div className="mt-2.5 rounded-xl border-[3px] border-[#f0abfc] bg-black/30 p-2.5 text-sm">
+                  <div className="font-bold text-[#f0abfc]">🎁 上一周期结算奖励已到账</div>
+                  <ul className="mt-1 space-y-0.5">
+                    {worldBoss.data.unseenRewards.map((r) => (
+                      <li key={r.cycleId}>
+                        第 {r.cycleId} 周期第 {r.rank} 名（总伤害 {r.damage.toLocaleString("en-US")}）：{r.rewardText}
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    type="button"
+                    disabled={ackRewards.isPending}
+                    onClick={() => ackRewards.mutate()}
+                    aria-label="确认世界挑战结算奖励"
+                    className="mt-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+                  >
+                    知道了，同步存档
+                  </button>
+                </div>
+              )}
+              <div
+                className="mt-2.5"
+                aria-label={`世界 Boss 剩余血量 ${worldBoss.data.hpRemaining.toLocaleString("en-US")} / ${worldBoss.data.maxHp.toLocaleString("en-US")}，剩余 ${((worldBoss.data.hpRemaining / worldBoss.data.maxHp) * 100).toFixed(2)}%`}
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm font-bold">
+                  <span>
+                    🐉 世界 Boss（第 {worldBoss.data.cycleId} 周期）剩余{" "}
+                    {((worldBoss.data.hpRemaining / worldBoss.data.maxHp) * 100).toFixed(2)}%
+                  </span>
+                  <span className="text-xs text-[var(--dim)]">
+                    {worldBoss.data.hpRemaining.toLocaleString("en-US")} /{" "}
+                    {worldBoss.data.maxHp.toLocaleString("en-US")} · 结算{" "}
+                    {new Date(worldBoss.data.endsAt).toLocaleString("zh-CN", {
+                      month: "numeric",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}{" "}
+                    · 已有 {worldBoss.data.participants} 人参战
+                  </span>
+                </div>
+                <div className="mt-1 h-4 overflow-hidden rounded-full border-[3px] border-[#241133] bg-black/50">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-rose-600 via-red-500 to-amber-400 transition-all"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (worldBoss.data.hpRemaining / worldBoss.data.maxHp) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <div className="mt-1.5 text-sm">
+                  我的本周期总伤害：
+                  <b className="text-[var(--accent-2)]">
+                    {worldBoss.data.myDamage.toLocaleString("en-US")}
+                  </b>
+                  {worldBoss.data.myRank
+                    ? ` · 当前第 ${worldBoss.data.myRank} 名`
+                    : worldBoss.data.isAdmin
+                      ? " · 管理员测验号不进排行榜"
+                      : " · 还没上榜，打一场就上榜"}
+                  {" · "}今日还剩 {Math.min(runsLeft, worldBoss.data.runsLeftToday)} 次
+                </div>
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={runsLeft <= 0 || worldBoss.data.runsLeftToday <= 0}
+                  onClick={props.onStartChallenge}
+                  aria-label={
+                    runsLeft > 0
+                      ? `进入世界挑战打世界 Boss，今天还剩 ${runsLeft} 次，每次 ${WORLD_BOSS_SECONDS} 秒输出`
+                      : "世界挑战今天 3 次已打完"
+                  }
+                  className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+                >
+                  {runsLeft > 0 && worldBoss.data.runsLeftToday > 0
+                    ? `⚔️ 打世界 Boss（今日剩 ${Math.min(runsLeft, worldBoss.data.runsLeftToday)} 次）`
+                    : "今天 3 次已打完，明天再来"}
+                </button>
+                <span className="text-xs text-[var(--dim)]">
+                  {WORLD_BOSS_SECONDS} 秒纯输出，伤害扣全服血条并进排行榜
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-3 @min-[640px]:grid-cols-2">
+                <div>
+                  <h4 className="text-sm font-bold">🏆 本周期伤害排行榜</h4>
+                  {worldBoss.data.entries.length === 0 ? (
+                    <p className="mt-1 text-sm text-[var(--dim)]">
+                      还没有人打过这一轮的 Boss，你来打第一场。
+                    </p>
+                  ) : (
+                    <ol className="mt-1 space-y-1 text-sm">
+                      {worldBoss.data.entries.map((e) => (
+                        <li
+                          key={e.rank}
+                          className={`flex items-baseline justify-between gap-2 rounded-lg px-2 py-1 ${
+                            e.isMe ? "bg-[var(--accent)]/25 font-bold" : "bg-black/25"
+                          }`}
+                        >
+                          <span className="min-w-0 truncate">
+                            {e.rank === 1 ? "🥇" : e.rank === 2 ? "🥈" : e.rank === 3 ? "🥉" : `第 ${e.rank} 名`}{" "}
+                            {e.username}
+                            {e.isMe ? "（我）" : ""}
+                            {e.rank <= 3 && <span className="text-[#f0abfc]"> ✨特殊衣服区</span>}
+                          </span>
+                          <span className="shrink-0 font-bold text-[var(--accent-2)]">
+                            {e.damage.toLocaleString("en-US")}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  )}
+                </div>
+                <div>
+                  <h4 className="text-sm font-bold">🎁 结算奖励表（名次越靠后品质越低）</h4>
+                  <ul className="mt-1 space-y-1 text-sm">
+                    {WORLD_BOSS_REWARD_TABLE.map((row) => (
+                      <li
+                        key={row.rank}
+                        className="flex items-baseline justify-between gap-2 rounded-lg bg-black/25 px-2 py-1"
+                      >
+                        <span className="shrink-0 font-bold">{row.rank}</span>
+                        <span className="text-right">{row.reward}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                    特殊衣服部位随机、结算直接进衣柜（衣柜满则按同等级普通衣服参考价分解成金币）；
+                    金币/水晶球/碎片结算直接到账。单场伤害有服务端上限，防刷。
+                  </p>
+                </div>
+              </div>
+            </>
+          ) : null}
         </div>
       )}
 
@@ -649,7 +843,7 @@ export function ClothingPanel(props: {
               🔄 刷新
             </button>
             <span className="text-xs text-[var(--dim)]">
-              出价金币先托管，被超过自动退回；到期最高价成交，刷新列表即可同步到账金币/衣服。衣柜上限 {CLOTHING_INVENTORY_MAX} 件，满柜时返还的衣服自动分解为金币到账，不会消失。想卖衣服去衣柜点「上架拍卖」。
+              出价金币先托管，被超过自动退回；到期最高价成交，刷新列表即可同步到账金币/衣服。衣柜上限 {CLOTHING_INVENTORY_MAX} 件，满柜时返还的衣服自动分解为金币到账，不会消失。想卖衣服去衣柜点「上架拍卖」。✨特殊衣服也可以上架拍卖，成交、取消或到期退回后特殊标记都保留。
             </span>
           </div>
           {auction.isPending ? (
@@ -665,9 +859,11 @@ export function ClothingPanel(props: {
           ) : (
             <div className="mt-2 grid grid-cols-1 gap-1.5 @min-[640px]:grid-cols-2">
               {listings.map((listing) => {
-                const piece = { slot: listing.slot, level: listing.level };
+                const piece = { slot: listing.slot, level: listing.level, special: listing.special };
                 const slot = clothingSlotById(listing.slot);
-                const color = CLOTHING_LEVEL_COLORS[listing.level - 1]!;
+                const color = listing.special
+                  ? "#f0abfc"
+                  : CLOTHING_LEVEL_COLORS[listing.level - 1]!;
                 const minNext =
                   listing.currentBid > 0 ? listing.currentBid + 1 : listing.startPrice;
                 const bidText = bidTexts[listing.id] ?? String(minNext);
@@ -675,12 +871,22 @@ export function ClothingPanel(props: {
                   <div
                     key={listing.id}
                     className="rounded-xl border-[3px] px-2.5 py-2"
-                    style={{ borderColor: color, background: CLOTHING_LEVEL_BG[listing.level - 1] }}
+                    style={
+                      specialPieceStyle(piece) ?? {
+                        borderColor: color,
+                        background: CLOTHING_LEVEL_BG[listing.level - 1],
+                      }
+                    }
                     aria-label={`拍卖${pieceLabel(piece)}，卖家 ${listing.sellerName}，当前价 ${listing.currentBid || listing.startPrice} 金币`}
                   >
                     <div className="flex items-baseline justify-between gap-1">
                       <span className="truncate font-display text-[13px] font-bold">
                         {slot.icon} {clothingPieceName(piece)}
+                        {listing.special && (
+                          <span className="ml-1 rounded bg-fuchsia-300 px-1 py-px text-[9px] font-bold text-fuchsia-950">
+                            ✨ 特殊
+                          </span>
+                        )}
                         {listing.isMine && (
                           <span className="ml-1 rounded bg-[var(--accent)] px-1 py-px text-[9px] font-bold text-white">
                             我上架的
