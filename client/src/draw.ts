@@ -40,6 +40,7 @@ import {
   type Monster,
 } from "./engine";
 import { drawNormalEffect, drawNormalTornadoes, drawNormalZone } from "./normalFx";
+import { formatCombatNumber } from "./gameData";
 import { SKILL_ART } from "./cardArt";
 import {
   drawCartoonBackground,
@@ -640,7 +641,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     const sc = f.scale ?? 1;
     g.font = `900 ${Math.round(15 * sc)}px system-ui, sans-serif`;
     g.globalAlpha = Math.min(1, f.t * 2);
-    const label = f.text.replace(/\d{4,}/g, (m) => Number(m).toLocaleString("en-US"));
+    const label = f.text.replace(/\d{4,}/g, (m) => formatCombatNumber(Number(m)));
     if (sc > 1) {
       g.lineWidth = 4;
       g.strokeStyle = "rgba(36,17,51,0.9)";
@@ -798,7 +799,7 @@ export function drawScene(g: CanvasRenderingContext2D, s: BattleState, assets: D
     g.globalAlpha = Math.max(0, Math.min(1, fade));
     g.font = `900 ${fontPx}px system-ui, sans-serif`;
     g.textAlign = "center";
-    const label = f.text.replace(/\d{4,}/g, (mm) => Number(mm).toLocaleString("en-US"));
+    const label = f.text.replace(/\d{4,}/g, (mm) => formatCombatNumber(Number(mm)));
     const w = textWidth(g, label) + (f.kind === "reaction" ? 30 : 20);
     const h = fontPx + (f.kind === "reaction" ? 16 : 11);
     g.shadowColor = f.color;
@@ -970,6 +971,7 @@ const BODY_ASPECT: Record<string, number> = {
   knight: 420 / 513,
   banshee: 411 / 560,
   boss: 558 / 539,
+  worldboss: 1.08,
   spider: 560 / 398,
   cultist: 327 / 560,
 };
@@ -989,6 +991,7 @@ const SPRITE_H: Record<string, number> = {
   knight: 3.5,
   banshee: 3.5,
   boss: 3.3,
+  worldboss: 3.6,
 };
 
 // Draws the monster body only and returns the sprite's top offset;
@@ -1236,7 +1239,13 @@ function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number
     g.fillStyle = "#fff";
     g.font = "11px system-ui, sans-serif";
     g.textAlign = "center";
-    g.fillText(m.name, m.x, by - 12);
+    g.fillText(
+      m.stationary
+        ? `${m.name} · ${formatCombatNumber(Math.max(0, m.hp))}/${formatCombatNumber(m.maxHp)}`
+        : m.name,
+      m.x,
+      by - 12,
+    );
   }
   // Buff badges above the HP bar (late-game monster buffs): +% HP in
   // red, control resistance in violet, full immunity as its own tag,
@@ -1250,6 +1259,7 @@ function drawMonsterBars(g: CanvasRenderingContext2D, m: Monster, topOff: number
   // elites never eat instant-kill).
   if (m.tier === "Boss" && !m.dummy)
     badges.push({ text: `免伤${m.bossWardPct}%`, color: "#fca5a5" });
+  if (m.stationary) badges.push({ text: "王座站桩·远程", color: "#c4b5fd" });
   if (m.coreWardPct >= 20) badges.push({ text: `术法护体${m.coreWardPct}%`, color: "#f0abfc" });
   if (m.eliteWardPct >= 20) badges.push({ text: `精英韧性${m.eliteWardPct}%`, color: "#fda4af" });
   if (m.ctrlImmune) badges.push({ text: "控制免疫", color: "#c4b5fd" });

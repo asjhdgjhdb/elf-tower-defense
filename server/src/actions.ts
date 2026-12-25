@@ -1148,12 +1148,15 @@ function listingOut(listing: AuctionListingRow, myId: number) {
 }
 
 
-// ---------- 世界挑战 · 世界Boss (2026-12-24 redesign) ----------
+// ---------- 世界挑战 · 世界Boss (2026-12-24 redesign;
+// 2026-12-25 星渊魔君 rework) ----------
 // User-fixed form: ONE very strong boss for the whole server, ONE
-// shared HP bar (world_boss_cycles.hp_remaining). Each player runs
-// a 90-second timed output battle against the boss (client), the
-// run's boss damage is reported here, deducted from the shared bar
-// and accumulated per account for the cycle damage leaderboard.
+// shared HP bar (world_boss_cycles.hp_remaining). The boss is its
+// own stationary ranged monster （星渊魔君） fighting the player's
+// real tower HP (client); each player runs 90 seconds (or until
+// the tower falls), the run's boss damage is reported here,
+// deducted from the shared bar and accumulated per account for
+// the cycle damage leaderboard.
 // The cycle settles when the boss dies or the 7-day window ends
 // (lazy, on the next world-boss read/report): ranks 1-3 receive
 // 特殊衣服 (the independent special pieces, never sold in the
@@ -1165,8 +1168,19 @@ function listingOut(listing: AuctionListingRow, myId: number) {
 // deduction, no leaderboard row, no rank reward （明示 in-game).
 // Per-run damage is clamped server-side as an anti-cheat bound.
 const WORLD_BOSS_CYCLE_MS = 7 * 24 * 60 * 60 * 1000;
-const WORLD_BOSS_INITIAL_HP = 200_000_000; // 拟定：首轮血量
-const WORLD_BOSS_RUN_DAMAGE_CAP = 30_000_000; // 拟定：单场上报钳制
+// 2026-12-25 magnitude recalibration: whole game x10000 and the
+// world boss ward 90% -> 50%, so a full-build run lands in the
+// 2000亿 magnitude (user anchor: ~200万/run before; autoplay sim
+// full-build median 2019亿 control deck / 2818亿 damage deck,
+// mid ~289亿, new ~10亿). Shared HP 6兆 = a few players' week of
+// runs (3/day) — one full player alone does not finish it,
+// ordinary players still move the bar visibly. SQLite
+// INTEGER is 64-bit and JS numbers stay exact far past these
+// values, so no column change is needed.
+const WORLD_BOSS_INITIAL_HP = 6_000_000_000_000; // 首轮血量 6兆
+const WORLD_BOSS_RUN_DAMAGE_CAP = 1_000_000_000_000; // 单场上报钳制 1兆（防刷）
+const WORLD_BOSS_NEXT_HP_MIN = 100_000_000_000; // 下一轮血量下限 1000亿
+const WORLD_BOSS_NEXT_HP_MAX = 100_000_000_000_000; // 下一轮血量上限 100兆
 const WORLD_BOSS_RUNS_PER_DAY = 3;
 
 // 拟定奖励表 (shown verbatim in the 世界挑战 panel): special
@@ -1220,8 +1234,8 @@ async function spawnWorldBossCycle(ctx: Ctx, maxHp: number): Promise<WorldBossCy
 // 缩放）: killed early -> project the kill pace over a full week
 // (+10%); survived the week -> 1.2x the damage actually dealt, so
 // the bar stays reachable; kill-pace projection capped at 3x
-// the damage dealt, HP clamped to [20M, 5B]. No participants
-// keeps the same HP.
+// the damage dealt, HP clamped to [1000亿, 100兆] at the
+// 2026-12-25 magnitude. No participants keeps the same HP.
 async function settleWorldBossCycle(ctx: Ctx, cycle: WorldBossCycleRow): Promise<void> {
   const db = ctx.db<typeof schema>();
   const claimed = await db
@@ -1281,7 +1295,7 @@ async function settleWorldBossCycle(ctx: Ctx, cycle: WorldBossCycleRow): Promise
       cycle.hpRemaining <= 0
         ? Math.round(totalDamage * Math.min(3, WORLD_BOSS_CYCLE_MS / elapsedMs) * 1.1)
         : Math.round(totalDamage * 1.2);
-    nextHp = Math.max(20_000_000, Math.min(5_000_000_000, nextHp));
+    nextHp = Math.max(WORLD_BOSS_NEXT_HP_MIN, Math.min(WORLD_BOSS_NEXT_HP_MAX, nextHp));
   }
   await spawnWorldBossCycle(ctx, nextHp);
   ctx.invalidateQueries();
@@ -1889,7 +1903,7 @@ export const Actions = {
     description: "Reports one finished 世界挑战 run's boss damage: clamps it to the per-run cap, deducts it from the shared world-boss HP bar, accumulates it into the caller's cycle damage for the leaderboard, and enforces 3 runs per day server-side; admin 玩家001 damage is not counted. Returns the fresh world-boss state plus the counted damage.",
     request: z.object({
       token: z.string().min(1).max(128),
-      damage: z.number().min(0).max(1_000_000_000),
+      damage: z.number().min(0).max(10_000_000_000_000),
     }),
     response: z.object({
       countedDamage: z.number(),

@@ -35,6 +35,7 @@ normalRankOf,
 normalRankRangeMult,
 normalZoneRadius,
 skillRankMults,
+formatCombatNumber,
 type ElementKey,
 type GemStats,
 type ClothingStats,
@@ -139,6 +140,7 @@ interface Hud {
   phoenixRevivePct: number;
   message: string;
   phase: BattlePhase;
+  timedOut: boolean;
 }
 
 function snapshot(s: BattleState): Hud {
@@ -190,6 +192,7 @@ function snapshot(s: BattleState): Hud {
     phoenixRevivePct: s.phoenixRevivePct,
     message: s.messageT > 0 ? s.message : "",
     phase: s.phase,
+    timedOut: s.timedOut,
   };
 }
 
@@ -205,7 +208,7 @@ function hudEqual(a: Hud | null, b: Hud): boolean {
     "nextNormalId", "castingSkill", "castingNormalUid", "paused", "speed",
     "petCharges", "petChargeFrac", "reactionCount", "lastReactionName",
     "lastReactionColor", "towerShield", "phoenixRevivePct",
-    "message", "phase",
+    "message", "phase", "timedOut",
   ] as const;
   for (const k of scalarKeys) if (!Object.is(a[k], b[k])) return false;
   if (a.hand.length !== b.hand.length) return false;
@@ -984,10 +987,10 @@ export function BattleScreen(props: {
             what gets deducted from the one shared server HP bar. */}
         {props.worldBossSeconds && hud && (
           <div
-            aria-label={`世界挑战本场已对世界 Boss 造成 ${hud.bossDamage.toLocaleString("en-US")} 点伤害，剩余 ${hud.timeLeft ?? 0} 秒`}
+            aria-label={`世界挑战本场已对星渊魔君造成 ${formatCombatNumber(hud.bossDamage)} 点伤害，剩余 ${hud.timeLeft ?? 0} 秒`}
             className="crystal-panel absolute left-1/2 top-[110px] -translate-x-1/2 whitespace-nowrap rounded-md px-3 py-1.5 text-center text-sm font-bold leading-none text-rose-100"
           >
-            🌍 世界Boss 本场伤害 {(hud.bossDamage).toLocaleString("en-US")}
+            🌍 星渊魔君 本场伤害 {formatCombatNumber(hud.bossDamage)}
             <span className="ml-2 text-sky-100/90">⏱ {hud.timeLeft ?? 0} 秒</span>
           </div>
         )}
@@ -1076,7 +1079,7 @@ export function BattleScreen(props: {
                   ? "hp-low-pulse border border-rose-300/60 bg-[#2a0d18]/70 shadow-[inset_0_1px_0_rgba(254,205,211,0.28),0_2px_8px_rgba(0,0,0,0.45)] backdrop-blur-[2px]"
                   : "crystal-panel"
               }`}
-              aria-label={`高塔生命 ${hud?.towerHp ?? props.towerMax} / ${hud?.towerMax ?? props.towerMax}`}
+              aria-label={`高塔生命 ${formatCombatNumber(hud?.towerHp ?? props.towerMax)} / ${formatCombatNumber(hud?.towerMax ?? props.towerMax)}`}
             >
               <span aria-hidden className="absolute -left-[3px] top-1/2 h-[5px] w-[5px] -translate-y-1/2 rotate-45 border border-sky-100/50 bg-[#7ea6d8] shadow-[0_0_4px_rgba(125,211,252,0.6)]" />
               <span aria-hidden className="absolute -right-[3px] top-1/2 h-[5px] w-[5px] -translate-y-1/2 rotate-45 border border-sky-100/50 bg-[#7ea6d8] shadow-[0_0_4px_rgba(125,211,252,0.6)]" />
@@ -1109,10 +1112,10 @@ export function BattleScreen(props: {
                 >
                   HP{" "}
                   <span className={`text-[13px] tracking-normal ${hpLow ? "text-rose-100" : "text-white"}`}>
-                    {(hud?.towerHp ?? props.towerMax).toLocaleString("en-US")}
+                    {formatCombatNumber(hud?.towerHp ?? props.towerMax)}
                   </span>
                   <span className="tracking-normal text-sky-200/75">
-                    {" "}/ {(hud?.towerMax ?? props.towerMax).toLocaleString("en-US")}
+                    {" "}/ {formatCombatNumber(hud?.towerMax ?? props.towerMax)}
                   </span>
                 </span>
                 <span className="relative h-[7px] w-[118px] overflow-hidden rounded-full border border-sky-100/25 bg-[#04101f]/90 shadow-[inset_0_2px_3px_rgba(0,0,0,0.75)]">
@@ -1372,7 +1375,15 @@ export function BattleScreen(props: {
               hud.phase === "won" ? "bg-amber-400/85 text-amber-950" : "bg-red-900/85 text-red-100"
             }`}
           >
-            {hud.phase === "won" ? "守塔成功" : "高塔陷落"}
+            {props.worldBossSeconds
+              ? hud.phase === "won"
+                ? "星渊魔君倒下！"
+                : hud.timedOut
+                  ? "90 秒到 · 结算伤害"
+                  : "高塔陷落 · 伤害照常计入"
+              : hud.phase === "won"
+                ? "守塔成功"
+                : "高塔陷落"}
           </span>
         </div>
       )}

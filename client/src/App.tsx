@@ -151,6 +151,9 @@ import {
   WORLD_BOSS_SECONDS,
   WORLD_BOSS_LEVEL,
   WORLD_BOSS_HP_MUL,
+  WORLD_BOSS_DMG_FACTOR,
+  COMBAT_SCALE,
+  formatCombatNumber,
   type GemCategory,
   type GemInstance, type PetInstance,
   type PetQuality,
@@ -772,16 +775,20 @@ export function App() {
   };
 
   // 世界挑战 · 世界Boss (2026-12-24 redesign): one very strong
-  // boss, one shared server HP bar. A run is a 90-second timed
-  // output battle against the single boss at fixed level-200
-  // strength (tower cannot fall); the run's boss damage is
-  // reported to the server, deducted from the shared bar and
-  // accumulated for the cycle damage leaderboard. 3 runs a day,
-  // counted on finish (server enforces the same cap). Backing out
-  // mid-fight costs nothing and reports nothing.
+  // boss, one shared server HP bar. The boss is its own monster
+  // （星渊魔君）: stationary on its throne at the right side,
+  // bombarding the tower from range. A run is 90 seconds at fixed
+  // level-200 growth scaling with the player's REAL tower HP
+  // (same formula as a normal level — no training-camp invincible
+  // tower); if the tower falls the run ends early and the damage
+  // dealt still counts. The run's boss damage is reported to the
+  // server, deducted from the shared bar and accumulated for the
+  // cycle damage leaderboard. 3 runs a day, counted on finish
+  // (server enforces the same cap). Backing out mid-fight costs
+  // nothing and reports nothing.
   const startChallenge = () => {
     if (!save || challengeRunsUsedToday(save) >= CHALLENGE_RUNS_PER_DAY) return;
-    setBattleWaves([["boss"]]);
+    setBattleWaves([["worldboss"]]);
     audio.unlock();
     setScreen("challenge");
   };
@@ -998,13 +1005,16 @@ export function App() {
             waves={battleWaves}
             mods={{
               hpMul: scaling.hpMul * WORLD_BOSS_HP_MUL,
-              dmgMul: scaling.dmgMul,
+              // 星渊魔君远程伤害单独校准（不套 200 关骨龙伤害）:
+              // full tower survives 90s under pressure, new tower
+              // falls partway with damage still counted.
+              dmgMul: scaling.dmgMul * WORLD_BOSS_DMG_FACTOR,
               coinMul: 0,
               spawnInterval: scaling.spawnInterval,
             }}
             deck={deck}
             weaponId={save?.equippedWeapon ?? 0}
-            towerMax={9999999}
+            towerMax={towerMax}
             skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
             normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
             lotteryLevels={save?.lotteryLevels}
@@ -1041,7 +1051,7 @@ export function App() {
             mods={{ hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }}
             deck={SKILL_CARDS.map((c) => c.id)}
             weaponId={save?.equippedWeapon ?? 0}
-            towerMax={9999999}
+            towerMax={9999999 * COMBAT_SCALE}
             skillRanks={save?.skillRanks ?? Array.from({ length: 16 }, () => 1)}
             normalRanks={save?.normalRanks ?? Array.from({ length: 24 }, () => 1)}
             lotteryLevels={save?.lotteryLevels}
@@ -1975,7 +1985,7 @@ function ProfilePanel(props: {
             )}
           </div>
           <div className="text-xs text-[var(--dim)]">
-            月光精灵法师 · 当前武器 {weapon.icon} {weapon.name}（伤害 {weapon.dmg.toLocaleString("en-US")}）
+            月光精灵法师 · 当前武器 {weapon.icon} {weapon.name}（伤害 {formatCombatNumber(weapon.dmg * COMBAT_SCALE)}）
           </div>
           <div className="mt-0.5 text-xs">
             金币 <b className="text-[var(--accent-2)]">{save.coins}</b>
@@ -5441,7 +5451,7 @@ function DeckScreen(props: {
           本关怪物：{level.monsterNames.join("、")}
           {bossCount > 0 && `，以及 ${bossCount} 只骨龙 Boss（只在第 ${WAVES_PER_LEVEL} 波）`}。共 {WAVES_PER_LEVEL} 波 · {flatQueue.length} 只怪物
           （前 10 波无精英，中段少量精英，后段精英增多）。
-          当前武器：{props.weapon.icon} {props.weapon.name}（伤害 {props.weapon.dmg.toLocaleString("en-US")}）· 高塔生命 {props.towerMax.toLocaleString("en-US")}
+          当前武器：{props.weapon.icon} {props.weapon.name}（伤害 {formatCombatNumber(props.weapon.dmg * COMBAT_SCALE)}）· 高塔生命 {formatCombatNumber(props.towerMax)}
         </p>
         <h3 className="font-display mt-4 text-base font-bold">本关难度</h3>
         <div
@@ -5622,7 +5632,7 @@ function ShopPanel(props: { save: SaveData; onChange: (next: SavePayload) => voi
       coins: save.coins - upgradeCost,
       towerLevel: save.towerLevel + 1,
     });
-    setNotice(`高塔已升到 ${save.towerLevel + 1} 级，生命提升到 ${nextHp.toLocaleString("en-US")}`);
+    setNotice(`高塔已升到 ${save.towerLevel + 1} 级，生命提升到 ${formatCombatNumber(nextHp)}`);
   };
 
   return (
@@ -5632,8 +5642,8 @@ function ShopPanel(props: { save: SaveData; onChange: (next: SavePayload) => voi
           <div className="font-display font-bold">🏰 高塔升级（当前 {save.towerLevel} 级）</div>
           <div className="text-xs text-[var(--dim)]">
             {upgradeCost !== null
-              ? `升级后高塔生命 ${(TOWER_BASE_HP + (save.towerLevel - 1) * TOWER_HP_PER_LEVEL).toLocaleString("en-US")} → ${nextHp.toLocaleString("en-US")}，需要 ${upgradeCost} 金币（另吃抽奖/宝石/衣服的百分比加成）`
-              : `高塔已满级，基础生命 ${(TOWER_BASE_HP + 9 * TOWER_HP_PER_LEVEL).toLocaleString("en-US")}（另吃抽奖/宝石/衣服的百分比加成，满配 159,740）`}
+              ? `升级后高塔生命 ${formatCombatNumber(TOWER_BASE_HP + (save.towerLevel - 1) * TOWER_HP_PER_LEVEL)} → ${formatCombatNumber(nextHp)}，需要 ${upgradeCost} 金币（另吃抽奖/宝石/衣服的百分比加成）`
+              : `高塔已满级，基础生命 ${formatCombatNumber(TOWER_BASE_HP + 9 * TOWER_HP_PER_LEVEL)}（另吃抽奖/宝石/衣服的百分比加成，满配 15.97亿）`}
           </div>
         </div>
         <div className="text-sm">
@@ -5671,7 +5681,7 @@ function ShopPanel(props: { save: SaveData; onChange: (next: SavePayload) => voi
                     )}
                   </div>
                   <div className="text-xs text-[var(--dim)]">
-                    伤害 {w.dmg.toLocaleString("en-US")} · 攻速间隔 {w.rate} 秒 · 战力{" "}
+                    伤害 {formatCombatNumber(w.dmg * COMBAT_SCALE)} · 攻速间隔 {w.rate} 秒 · 战力{" "}
                     <b className="text-[var(--accent-2)]">{formatPower(weaponPower(w.id))}</b>
                   </div>
                 </div>
@@ -5753,9 +5763,9 @@ function CodexPanel(props: { save: SaveData }) {
             // Raw base stats before per-level growth and the
             // strength curve (level 1 sits at these values; the
             // late x5 split and Boss tier multiply on top).
-            const baseHp = m.hp;
-            const baseDmg = m.dmg;
-            const baseShield = m.shield ?? 0;
+            const baseHp = m.hp * COMBAT_SCALE;
+            const baseDmg = m.dmg * COMBAT_SCALE;
+            const baseShield = (m.shield ?? 0) * COMBAT_SCALE;
             return (
               <div key={m.key} className={`gothic-panel p-3 ${seen ? "" : "opacity-55"}`}>
                 <div className="flex items-center gap-2">
@@ -5763,10 +5773,15 @@ function CodexPanel(props: { save: SaveData }) {
                   <div>
                     <div className="font-bold">{seen ? m.name : "？？？"}</div>
                     <div className="text-[11px] text-[var(--dim)]">
-                      {seen ? `建模：${m.model} · ` : ""}{m.tier} · {m.kind} · 基础生命 {baseHp.toLocaleString("en-US")} · 基础伤害 {baseDmg.toLocaleString("en-US")}
-                      {baseShield ? ` · 基础护盾 ${baseShield.toLocaleString("en-US")}` : ""}
+                      {seen ? `建模：${m.model} · ` : ""}{m.tier} · {m.kind} · 基础生命 {formatCombatNumber(baseHp)} · 基础伤害 {formatCombatNumber(baseDmg)}
+                      {baseShield ? ` · 基础护盾 ${formatCombatNumber(baseShield)}` : ""}
                     </div>
-                    {seen && (
+                    {seen && m.key === "worldboss" ? (
+                      <div className="text-[11px] text-violet-300">
+                        世界挑战专属：王座站桩不移动 · 远程星核弹打真实高塔 · 常驻免伤 50%（不套 200 关 Boss 的 90%）·
+                        抗控 85% · 击退/龙卷/放逐挪不动它 · 不吃秒杀
+                      </div>
+                    ) : seen ? (
                       <div className="text-[11px] text-violet-300">
                         后期 Buff（200 关末波）：生命 +{late.hpPct}% · 平A减伤 {late.aaResist}%
                         {late.coreWardPct > 0 && ` · 术法护体 ${late.coreWardPct}%（靠术法灭小秒杀）`}
@@ -5776,7 +5791,7 @@ function CodexPanel(props: { save: SaveData }) {
                         {late.ctrlImmune && " · 硬控免疫"}
                         {m.tier === "Boss" && ` · 常驻免伤 ${late.bossWardPct}%（1 关 ${Math.round(BOSS_WARD_BASE * 100)}% 起，随关卡爬坡）· 额外伤害 +${Math.round((late.damageMul - 1) * 100)}% · 移速 +${Math.round((late.speedMul - 1) * 100)}% · 不吃秒杀`}
                       </div>
-                    )}
+                    ) : null}
                   </div>
                 </div>
                 <p className="mt-1 text-xs leading-snug text-[var(--dim)]">
@@ -5937,7 +5952,7 @@ function ResultScreen(props: {
         </h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
           {r.challenge
-            ? `全服共打一只世界 Boss · ${r.challengeRunsLeft && r.challengeRunsLeft > 0 ? `今天还剩 ${r.challengeRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
+            ? `全服共打星渊魔君（站桩远程，高塔血量清空本场结束、伤害照常计入）· ${r.challengeRunsLeft && r.challengeRunsLeft > 0 ? `今天还剩 ${r.challengeRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
             : r.dungeon
               ? `每日副本（按${r.level.name}强度）· ${r.dungeonRunsLeft && r.dungeonRunsLeft > 0 ? `今天还剩 ${r.dungeonRunsLeft} 次` : "今天 3 次已打完，明天再来"}`
               : `${r.level.name} · ${r.level.chapter} · ${diff.label}难度`}
@@ -5945,9 +5960,9 @@ function ResultScreen(props: {
         {r.challenge ? (
           <div
             className="mt-3 text-xl font-bold text-rose-200"
-            aria-label={`本场对世界 Boss 造成 ${(r.challengeDamage ?? 0).toLocaleString("en-US")} 点伤害`}
+            aria-label={`本场对星渊魔君造成 ${formatCombatNumber(r.challengeDamage ?? 0)} 点伤害`}
           >
-            🌍 本场伤害 {(r.challengeDamage ?? 0).toLocaleString("en-US")}
+            🌍 本场伤害 {formatCombatNumber(r.challengeDamage ?? 0)}
           </div>
         ) : (
           <div className="mt-3 text-xl font-bold text-sky-200" aria-label={`守住 ${r.wavesCleared} / ${r.totalWaves} 波`}>
@@ -6008,7 +6023,7 @@ function ResultScreen(props: {
                     计入全服血条：
                     <b className="text-[var(--accent-2)]">
                       {" "}
-                      -{(r.challengeCounted ?? 0).toLocaleString("en-US")} 点
+                      -{formatCombatNumber(r.challengeCounted ?? 0)} 点
                     </b>
                     {(r.challengeCounted ?? 0) === 0 && (
                       <span className="text-[var(--dim)]">
@@ -6020,18 +6035,18 @@ function ResultScreen(props: {
                     本周期我的总伤害：
                     <b className="text-[var(--accent-2)]">
                       {" "}
-                      {(r.challengeMyTotal ?? 0).toLocaleString("en-US")}
+                      {formatCombatNumber(r.challengeMyTotal ?? 0)}
                     </b>
                     {r.challengeRank ? ` · 当前第 ${r.challengeRank} 名` : ""}
                   </div>
                   {r.challengeKilled ? (
                     <div className="font-bold text-rose-200">
-                      🎉 世界 Boss 已被全服击杀！本周期已结算发奖，新一轮 Boss 已刷新，去衣服页世界挑战看奖励。
+                      🎉 星渊魔君已被全服击杀！本周期已结算发奖，新一轮世界 Boss 已刷新，去衣服页世界挑战看奖励。
                     </div>
                   ) : (
                     <div className="text-[var(--dim)]">
-                      世界 Boss 剩余血量 {(r.challengeHpRemaining ?? 0).toLocaleString("en-US")} /{" "}
-                      {(r.challengeMaxHp ?? 0).toLocaleString("en-US")}（
+                      星渊魔君剩余血量 {formatCombatNumber(r.challengeHpRemaining ?? 0)} /{" "}
+                      {formatCombatNumber(r.challengeMaxHp ?? 0)}（
                       {r.challengeMaxHp
                         ? (((r.challengeHpRemaining ?? 0) / r.challengeMaxHp) * 100).toFixed(2)
                         : "0"}

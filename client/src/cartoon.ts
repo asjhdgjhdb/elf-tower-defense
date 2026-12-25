@@ -1223,7 +1223,10 @@ export function drawCartoonMonster(
     : -Math.abs(Math.sin(ph)) * 2.4;
   const atk = opts.attackPulse;
   g.save();
-  g.translate(atk * -7 * u, (bob + atk * -2) * u);
+  // 世界 Boss 站桩：攻击时本体一寸不移（只有法球/手臂动作），
+  // 也不套行走起伏——王座锚定感来自静止。
+  if (type === "worldboss") g.translate(0, 0);
+  else g.translate(atk * -7 * u, (bob + atk * -2) * u);
   g.scale(u, u);
   // 脚底原点：y=0 为脚线，向上为负
   g.translate(0, feet / u);
@@ -1776,6 +1779,133 @@ export function drawCartoonMonster(
         paint(g, poly([[-16 + i * 17, -86], [-9 + i * 17, -106], [-1 + i * 17, -84]]), C("#ffd23f"), OW_S * 0.8);
       break;
     }
+    case "worldboss": {
+      // 星渊魔君（世界挑战独立 Boss，朝左）：端坐在星骸王座上——
+      // 黑紫魔铠 + 星冕 + 巨翼 + 胸口星核，左手托星核法球远程轰塔。
+      // 全程站桩：没有行走腿部动作，王座两侧锁链锚定地面；
+      // 呼吸感只来自翼尖轻摆、星核脉动与环绕星屑。
+      const breathe = opts.frozen ? 0 : Math.sin(opts.now / 900);
+      const wingLift = breathe * 3;
+      // 巨翼（王座两侧展开，翼膜星紫）
+      for (const sd of [-1, 1]) {
+        paint(
+          g,
+          poly([
+            [sd * 26, -82], [sd * 80, -112 - wingLift], [sd * 74, -76],
+            [sd * 58, -84], [sd * 54, -58], [sd * 38, -66], [sd * 28, -50],
+          ]),
+          C("#4c1d95"),
+          OW,
+        );
+        paint(
+          g,
+          poly([[sd * 30, -78], [sd * 66, -100 - wingLift], [sd * 60, -72], [sd * 42, -62]]),
+          C("#7c3aed"),
+          0,
+          0.85,
+        );
+        thickLine(g, [[sd * 28, -80], [sd * 76, -108 - wingLift]], "#2e1065", 6);
+        // 翼尖星芒
+        paint(g, star4(sd * 78, -110 - wingLift, 7, opts.now / 700 + sd), "#e9d5ff", OW_S * 0.6);
+      }
+      // 星骸王座靠背（黑曜石高背 + 紫晶镶边 + 顶部星核徽记）
+      paint(g, poly([[-44, -108], [44, -108], [52, -6], [-52, -6]]), C("#2a1650"), OW);
+      paint(g, poly([[-36, -100], [36, -100], [42, -14], [-42, -14]]), C("#3b1d6e"), OW_S);
+      paint(g, star4(0, -98, 10, opts.now / 1200), "#ffd23f", OW_S * 0.8);
+      for (const sd of [-1, 1]) {
+        paint(g, circ(sd * 38, -92, 4.5), C("#a855f7"), OW_S * 0.7);
+        paint(g, circ(sd * 44, -40, 4), C("#a855f7"), OW_S * 0.7);
+      }
+      // 锚定锁链：王座基座 -> 两侧地面桩（站桩视觉锚点）
+      for (const sd of [-1, 1]) {
+        thickLine(g, [[sd * 46, -18], [sd * 72, -4]], "#868e96", 5);
+        paint(g, poly([[sd * 66, -14], [sd * 80, -14], [sd * 73, 0]]), C("#495057"), OW_S);
+        paint(g, circ(sd * 58, -11, 3.4), C("#ced4da"), OW_S * 0.6);
+      }
+      // 座面与踏脚台
+      paint(g, rr(-48, -26, 96, 16, 6), C("#241133"), OW);
+      paint(g, rr(-40, -12, 80, 10, 5), C("#3b1d6e"), OW_S);
+      // 魔铠长袍下摆（坐姿，无行走腿）
+      paint(
+        g,
+        poly([[-24, -58], [24, -58], [38, -16], [14, -20], [0, -15], [-14, -20], [-38, -16]]),
+        C("#312e81"),
+        OW,
+      );
+      paint(g, poly([[4, -58], [24, -58], [38, -16], [14, -20], [4, -17]]), C("#1e1b4b"), 0, 0.9);
+      // 战靴踏在踏脚台上
+      for (const sd of [-1, 1]) {
+        paint(g, ell(sd * 17, -13, 10, 5), C("#17112e"), OW_S);
+        paint(g, poly([[sd * 17 - 4, -18], [sd * 17 + 4, -18], [sd * 17, -24]]), C("#ffd23f"), OW_S * 0.7);
+      }
+      // 躯干魔铠
+      paint(g, blob(0, -66, 27, 6.6, opts.now, 0.02, 1.05, 1.08), C("#4c1d95"), OW);
+      paint(g, poly([[-20, -84], [20, -84], [14, -52], [-14, -52]]), C("#5b21b6"), OW_S);
+      // 肩甲（带星刺）
+      for (const sd of [-1, 1]) {
+        paint(g, blob(sd * 27, -82, 13, sd * 2.4, opts.now, 0.03, 1.1, 0.9), C("#6d28d9"), OW);
+        paint(g, poly([[sd * 27 - 4, -92], [sd * 27 + 4, -92], [sd * 27, -104]]), C("#ffd23f"), OW_S * 0.8);
+      }
+      // 胸口星核（脉动；攻击时胀大）
+      const coreR = 9 + breathe * 0.8 + atk * 3.2;
+      paint(g, circ(0, -68, coreR + 4.5), "#a855f7", 0, 0.45);
+      paint(g, star4(0, -68, coreR, opts.now / 900), "#f3e8ff", OW_S);
+      paint(g, circ(0, -68, coreR * 0.42), "#ffffff", 0);
+      // 右臂扶王座扶手
+      thickLine(g, [[24, -76], [40, -52]], "#4c1d95", 10);
+      paint(g, circ(41, -48, 7), C("#d8b4fe"), OW_S);
+      paint(g, rr(34, -44, 18, 8, 4), C("#241133"), OW_S);
+      // 左臂抬起托星核法球（朝高塔方向；攻击脉冲时法球胀大前推，
+      // 本体与王座不动）
+      const orbX = -46 - atk * 7;
+      const orbY = -84 - atk * 4 + breathe * 1.6;
+      thickLine(g, [[-24, -76], [-38, -72], [orbX + 6, orbY + 8]], "#4c1d95", 10);
+      paint(g, circ(orbX + 7, orbY + 9, 6.5), C("#d8b4fe"), OW_S);
+      const orbR = 11 + atk * 5 + Math.sin(opts.now / 300) * 0.8;
+      paint(g, circ(orbX, orbY, orbR + 6), "#c084fc", 0, 0.4);
+      paint(g, blob(orbX, orbY, orbR, 3.3, opts.now, 0.12), C("#9333ea"), OW);
+      paint(g, star4(orbX, orbY, orbR * 0.72, -opts.now / 600), "#f5d0fe", OW_S * 0.7);
+      paint(g, circ(orbX - orbR * 0.32, orbY - orbR * 0.34, orbR * 0.24), "#ffffff", 0);
+      // 头：苍白魔君面 + 星冕双角 + 朝左的紫焰眼
+      paint(g, blob(-2, -96, 16, 7.7, opts.now, 0.02, 0.95, 1.05), C("#e9d5ff"), OW);
+      // 星冕
+      paint(g, poly([[-16, -106], [-20, -120], [-8, -110], [-2, -124], [4, -110], [14, -120], [12, -106]]), C("#ffd23f"), OW_S);
+      paint(g, star4(-2, -112, 5.5, opts.now / 1000), "#fff3bf", OW_S * 0.6);
+      // 弯角
+      for (const sd of [-1, 1]) {
+        paint(
+          g,
+          poly([[sd * 13 - 2, -104], [sd * 26 - 2, -116], [sd * 18 - 2, -98]]),
+          C("#312e81"),
+          OW_S,
+        );
+      }
+      // 紫焰眼（朝左盯高塔）+ 冷笑
+      for (const ex of [-11, 3]) {
+        paint(g, ell(ex, -96, 3.6, 4.6), "#241133", 0);
+        paint(g, circ(ex - 1, -96, 2), "#c084fc", 0);
+        paint(g, circ(ex - 1.6, -97.4, 0.9), "#ffffff", 0);
+      }
+      thickLine(g, [[-15, -104], [-6, -101]], "#4c1d95", 3.4);
+      thickLine(g, [[-1, -101], [8, -104]], "#4c1d95", 3.4);
+      g.save();
+      g.strokeStyle = "#4c1d95";
+      g.lineWidth = 2.6;
+      g.lineCap = "round";
+      g.beginPath();
+      g.arc(-6, -86, 6, Math.PI * 0.15, Math.PI * 0.75);
+      g.stroke();
+      g.restore();
+      paint(g, poly([[-11, -84], [-7, -84], [-9, -78]]), "#ffffff", OW_S * 0.6);
+      // 环绕星屑（缓慢公转，不位移本体）
+      for (let i = 0; i < 5; i++) {
+        const a = opts.now / 1600 + (i * Math.PI * 2) / 5;
+        const sx = Math.cos(a) * 62;
+        const sy = -70 + Math.sin(a) * 34;
+        paint(g, star4(sx, sy, 4.6, a), "#e9d5ff", OW_S * 0.5, 0.9);
+      }
+      break;
+    }
     default: {
       paint(g, blob(0, -52, 26, 1.1, opts.now, 0.08, 1, 1.1), C("#9775fa"), OW);
       for (const s of [-1, 1]) {
@@ -1786,7 +1916,8 @@ export function drawCartoonMonster(
     }
   }
   if (opts.frozen) {
-    paint(g, rr(-34, -118, 68, 120, 16), "#a5d8ff", OW_S, 0.42);
+    if (type === "worldboss") paint(g, rr(-56, -128, 112, 130, 18), "#a5d8ff", OW_S, 0.42);
+    else paint(g, rr(-34, -118, 68, 120, 16), "#a5d8ff", OW_S, 0.42);
     paint(g, star4(-14, -88, 11, 0.4), "#e7f5ff", OW_S * 0.7, 0.9);
     paint(g, star4(16, -40, 9, 1.1), "#e7f5ff", OW_S * 0.7, 0.9);
   }
@@ -3010,6 +3141,13 @@ export function drawCartoonProjectile(
     if (kind === "fire") {
       paint(g, blob(x, y, 10, x * 0.1, now, 0.16), "#ff922b", OW_S);
       paint(g, blob(x, y, 5.6, x * 0.2, now, 0.14), "#ffd23f", OW_S * 0.7);
+    } else if (kind === "starburst") {
+      // 星渊魔君的星核弹：紫焰星核 + 拖尾星芒
+      paint(g, circ(x + 12, y, 9), "#c084fc", 0, 0.4);
+      paint(g, blob(x, y, 11, x * 0.12, now, 0.14), "#9333ea", OW_S);
+      paint(g, star4(x, y, 8, -now / 240), "#f5d0fe", OW_S * 0.7);
+      paint(g, circ(x - 3, y - 3, 3), "#ffffff", 0);
+      paint(g, star4(x + 20, y + Math.sin(now / 120) * 3, 5, now / 300), "#e9d5ff", OW_S * 0.5, 0.9);
     } else if (kind === "blood") {
       paint(g, blob(x, y, 8, x * 0.1, now, 0.1, 0.85, 1.15), "#fa5252", OW_S);
       paint(g, circ(x - 2.4, y - 2.4, 2.6), "#ffc9c9", 0);

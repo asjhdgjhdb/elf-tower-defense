@@ -57,6 +57,13 @@
       "when": 1798116770868,
       "tag": "0008_world_boss_shared_hp",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798134640016,
+      "tag": "0009_world_boss_magnitude_recalibration",
+      "breakpoints": true
     }
   ]
 }

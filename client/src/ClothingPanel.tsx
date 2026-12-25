@@ -34,6 +34,7 @@ clothingSlotById,
 clothingStats,
 equippedClothes,
 formatPower,
+formatCombatNumber,
 isSpecialClothing,
 SPECIAL_CLOTHING_EFFECT_MULT,
 type ClothingInstance,
@@ -666,30 +667,31 @@ export function ClothingPanel(props: {
       {tab === "challenge" && (
         <div className="gothic-panel p-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-display text-sm font-bold">🌍 世界挑战 · 世界 Boss（全服共打一条血）</h3>
+            <h3 className="font-display text-sm font-bold">🌍 世界挑战 · 星渊魔君（全服共打一条血）</h3>
             <button
               type="button"
               onClick={() => void worldBoss.refetch()}
-              aria-label="刷新世界 Boss 血量和伤害排行榜"
+              aria-label="刷新星渊魔君血量和伤害排行榜"
               className="rounded-lg bg-[var(--surface-2)] px-3 py-1.5 text-xs font-bold transition hover:text-[var(--accent-2)]"
             >
               🔄 刷新
             </button>
           </div>
           <p className="mt-1.5 text-sm leading-relaxed">
-            全服只有<b>一只非常强的世界 Boss、一条共享血条</b>。每天 <b>{CHALLENGE_RUNS_PER_DAY} 次</b>，
-            每次进去打 <b>{WORLD_BOSS_SECONDS} 秒</b>纯输出（固定第 200 关强度、高塔不会倒），
-            本场伤害直接扣全服同一条血，并累计进你的本周期总伤害。一轮 {WORLD_BOSS_CYCLE_DAYS} 天，
-            <b>Boss 被打死或周期结束就结算</b>：前三名得✨特殊衣服（世界星冕/星袍/星裤/星靴/星斗篷/星坠，
-            主属性同等级普通衣服 ×{SPECIAL_CLOTHING_EFFECT_MULT}，商店买不到），其余名次奖励品质依次递减（见下表）。
-            结算后新一轮 Boss 刷新，血量按上一轮全服输出缩放。打到一半退出不扣次数、不计伤害。
-            管理员测验号可以打，但伤害不计入血条和排行榜。
+            全服只有<b>一只世界 Boss「星渊魔君」、一条共享血条</b>。它端坐在战场右侧的星骸王座上，
+            <b>全程不移动位置，远程发射星核弹轰击你的高塔</b>——用的是你自己的真实高塔血量，
+            塔血清空本场提前结束，<b>已打伤害照常计入</b>。每天 <b>{CHALLENGE_RUNS_PER_DAY} 次</b>，
+            每次 <b>{WORLD_BOSS_SECONDS} 秒</b>，本场伤害直接扣全服同一条血，并累计进你的本周期总伤害。
+            一轮 {WORLD_BOSS_CYCLE_DAYS} 天，<b>星渊魔君被打死或周期结束就结算</b>：前三名得✨特殊衣服
+            （世界星冕/星袍/星裤/星靴/星斗篷/星坠，主属性同等级普通衣服 ×{SPECIAL_CLOTHING_EFFECT_MULT}，
+            商店买不到），其余名次奖励品质依次递减（见下表）。结算后新一轮刷新，血量按上一轮全服输出缩放。
+            打到一半主动退出不扣次数、不计伤害。管理员测验号可以打，但伤害不计入血条和排行榜。
           </p>
           {worldBoss.isPending ? (
-            <p className="mt-2 text-sm text-[var(--dim)]">正在读取世界 Boss 血量…</p>
+            <p className="mt-2 text-sm text-[var(--dim)]">正在读取星渊魔君血量…</p>
           ) : worldBoss.isError ? (
             <p role="alert" className="mt-2 text-sm text-red-300">
-              世界 Boss 读取失败，点刷新重试。
+              星渊魔君血量读取失败，点刷新重试。
             </p>
           ) : worldBoss.data ? (
             <>
@@ -699,7 +701,7 @@ export function ClothingPanel(props: {
                   <ul className="mt-1 space-y-0.5">
                     {worldBoss.data.unseenRewards.map((r) => (
                       <li key={r.cycleId}>
-                        第 {r.cycleId} 周期第 {r.rank} 名（总伤害 {r.damage.toLocaleString("en-US")}）：{r.rewardText}
+                        第 {r.cycleId} 周期第 {r.rank} 名（总伤害 {formatCombatNumber(r.damage)}）：{r.rewardText}
                       </li>
                     ))}
                   </ul>
@@ -716,16 +718,16 @@ export function ClothingPanel(props: {
               )}
               <div
                 className="mt-2.5"
-                aria-label={`世界 Boss 剩余血量 ${worldBoss.data.hpRemaining.toLocaleString("en-US")} / ${worldBoss.data.maxHp.toLocaleString("en-US")}，剩余 ${((worldBoss.data.hpRemaining / worldBoss.data.maxHp) * 100).toFixed(2)}%`}
+                aria-label={`星渊魔君剩余血量 ${formatCombatNumber(worldBoss.data.hpRemaining)} / ${formatCombatNumber(worldBoss.data.maxHp)}，剩余 ${((worldBoss.data.hpRemaining / worldBoss.data.maxHp) * 100).toFixed(2)}%`}
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm font-bold">
                   <span>
-                    🐉 世界 Boss（第 {worldBoss.data.cycleId} 周期）剩余{" "}
+                    👑 星渊魔君（第 {worldBoss.data.cycleId} 周期）剩余{" "}
                     {((worldBoss.data.hpRemaining / worldBoss.data.maxHp) * 100).toFixed(2)}%
                   </span>
                   <span className="text-xs text-[var(--dim)]">
-                    {worldBoss.data.hpRemaining.toLocaleString("en-US")} /{" "}
-                    {worldBoss.data.maxHp.toLocaleString("en-US")} · 结算{" "}
+                    {formatCombatNumber(worldBoss.data.hpRemaining)} /{" "}
+                    {formatCombatNumber(worldBoss.data.maxHp)} · 结算{" "}
                     {new Date(worldBoss.data.endsAt).toLocaleString("zh-CN", {
                       month: "numeric",
                       day: "numeric",
@@ -746,7 +748,7 @@ export function ClothingPanel(props: {
                 <div className="mt-1.5 text-sm">
                   我的本周期总伤害：
                   <b className="text-[var(--accent-2)]">
-                    {worldBoss.data.myDamage.toLocaleString("en-US")}
+                    {formatCombatNumber(worldBoss.data.myDamage)}
                   </b>
                   {worldBoss.data.myRank
                     ? ` · 当前第 ${worldBoss.data.myRank} 名`
@@ -763,17 +765,17 @@ export function ClothingPanel(props: {
                   onClick={props.onStartChallenge}
                   aria-label={
                     runsLeft > 0
-                      ? `进入世界挑战打世界 Boss，今天还剩 ${runsLeft} 次，每次 ${WORLD_BOSS_SECONDS} 秒输出`
+                      ? `进入世界挑战打星渊魔君，今天还剩 ${runsLeft} 次，每次 ${WORLD_BOSS_SECONDS} 秒，真实高塔血量`
                       : "世界挑战今天 3 次已打完"
                   }
                   className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-bold text-white transition hover:brightness-110 disabled:opacity-50"
                 >
                   {runsLeft > 0 && worldBoss.data.runsLeftToday > 0
-                    ? `⚔️ 打世界 Boss（今日剩 ${Math.min(runsLeft, worldBoss.data.runsLeftToday)} 次）`
+                    ? `⚔️ 打星渊魔君（今日剩 ${Math.min(runsLeft, worldBoss.data.runsLeftToday)} 次）`
                     : "今天 3 次已打完，明天再来"}
                 </button>
                 <span className="text-xs text-[var(--dim)]">
-                  {WORLD_BOSS_SECONDS} 秒纯输出，伤害扣全服血条并进排行榜
+                  {WORLD_BOSS_SECONDS} 秒 · 站桩远程 Boss 打你的真实高塔 · 伤害扣全服血条并进排行榜
                 </span>
               </div>
               <div className="mt-3 grid grid-cols-1 gap-3 @min-[640px]:grid-cols-2">
@@ -781,7 +783,7 @@ export function ClothingPanel(props: {
                   <h4 className="text-sm font-bold">🏆 本周期伤害排行榜</h4>
                   {worldBoss.data.entries.length === 0 ? (
                     <p className="mt-1 text-sm text-[var(--dim)]">
-                      还没有人打过这一轮的 Boss，你来打第一场。
+                      还没有人打过这一轮的星渊魔君，你来打第一场。
                     </p>
                   ) : (
                     <ol className="mt-1 space-y-1 text-sm">
@@ -799,7 +801,7 @@ export function ClothingPanel(props: {
                             {e.rank <= 3 && <span className="text-[#f0abfc]"> ✨特殊衣服区</span>}
                           </span>
                           <span className="shrink-0 font-bold text-[var(--accent-2)]">
-                            {e.damage.toLocaleString("en-US")}
+                            {formatCombatNumber(e.damage)}
                           </span>
                         </li>
                       ))}

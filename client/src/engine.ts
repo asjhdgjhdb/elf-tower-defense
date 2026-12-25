@@ -9,6 +9,10 @@
 //   3 purple / 4 gold).
 
 import {
+COMBAT_SCALE,
+formatCombatNumber,
+WORLD_BOSS_WARD_PCT,
+WORLD_BOSS_HP_MUL,
 ELEMENT_META,
 MONSTER_TYPES,
 NORMAL_CARDS,
@@ -472,6 +476,9 @@ export function isOnGround(y: number): boolean {
 // elf, her staff orb (elfPos) and every projectile origin follow
 // TOWER_X directly. The ancient dragon's circle is NOT part of
 // the group and stays where it was.
+// 世界 Boss throne point: right side of the visible field, clear
+// of the draw pile / card bar, in range of every card drop zone.
+export const WORLD_BOSS_X = 880;
 export const TOWER_X = -64;
 // Monster entry (user, 2026-12-20: 怪物得从屏幕最右侧走进来）:
 // monsters spawn just OUTSIDE the visible right edge
@@ -748,6 +755,15 @@ export interface Monster {
   liftBaseY: number;
   // Training-camp dummy: never moves or attacks, refills instead of dying.
   dummy: boolean;
+  // 世界 Boss （星渊魔君）: fixed at its throne point for the whole
+  // fight. Movement, knockback, tornado lift and banish haul all
+  // skip it; it attacks the tower from range where it sits.
+  stationary: boolean;
+  // %-of-max-HP damage base override （世界 Boss only): its local
+  // HP is multiplied up so a 90s run can never kill/truncate, but
+  // %-of-max-HP cards settle against the un-multiplied level-200
+  // Boss HP, so raising the local bar does not inflate damage.
+  pctHpBase?: number;
   // The wave this monster belongs to (1-based). Waves overlap now —
   // the next wave spawns on its countdown whether or not this one is
   // cleared — so every monster carries its wave for the held-waves
@@ -1316,6 +1332,10 @@ export interface BattleState {
   // result screen can say so.
   timeLimit: number | null;
   timedOut: boolean;
+  // 世界挑战 run (waves contain the stationary 星渊魔君）: timeout
+  // is the normal end of the 90-second run, tower fall ends it
+  // early — either way bossDamageDealt is reported and counted.
+  worldBoss: boolean;
 }
 
 export interface SkillLoop {
@@ -1497,6 +1517,7 @@ export function createBattle(
     waveRemaining: waves.map((w) => w.length),
     spawnPaused: false,
     training: false,
+    worldBoss: waves.some((w) => w.includes("worldboss")),
     weapon: weaponById(weaponId),
     towerHp: towerMax,
     towerMax,
@@ -1607,7 +1628,9 @@ export function createTraining(
   gems?: GemStats,
   clothing?: ClothingStats,
 ): BattleState {
-  const s = createBattle(1, [], deck, weaponId, 9999999, { hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }, ranks, lotteryLevels, formation, gems, clothing);
+  // Training tower stays invincible (dummies never attack), at
+  // the x10000 magnitude so its HUD reads on the same scale.
+  const s = createBattle(1, [], deck, weaponId, 9999999 * COMBAT_SCALE, { hpMul: 1, dmgMul: 1, coinMul: 1, spawnInterval: 1 }, ranks, lotteryLevels, formation, gems, clothing);
   s.training = true;
   s.totalWaves = 0;
   // Training camp: pet charges start full so the formation skills
@@ -1826,7 +1849,7 @@ function castOnePetSkill(s: BattleState, entry: FormationPet): string {
         // and the monster's shield absorbs first — the bite never
         // bypasses 护盾 straight into HP. Only HP actually drained
         // feeds the tower shield.
-        const bite = ((m.maxHp * n.drainPct) / 100) * conventionalDamageFactor(m);
+        const bite = (((m.pctHpBase ?? m.maxHp) * n.drainPct) / 100) * conventionalDamageFactor(m);
         if (bite <= 0) continue;
         const absorbed = Math.min(m.shield, bite);
         m.shield -= absorbed;
@@ -1835,14 +1858,14 @@ function castOnePetSkill(s: BattleState, entry: FormationPet): string {
         drained += hpDrained;
         m.hitFlash = 0.12;
         if (absorbed > 0) addFloat(s, m.x, m.y - m.r - 32, `盾-${Math.round(absorbed)}`, "#93c5fd");
-        addFloat(s, m.x, m.y - m.r - 18, `吸血 -${Math.round(hpDrained)}`, "#e599f7");
+        addFloat(s, m.x, m.y - m.r - 18, `吸血 -${formatCombatNumber(hpDrained)}`, "#e599f7");
         addEffect(s, "burst", m.x, m.y, 0, 0, 0.4, "#9775fa");
         damageMonster(s, m, 0, "#e599f7");
       }
       const cap = (s.towerMax * n.shieldCapPct) / 100;
       const before = s.towerShield;
       s.towerShield = Math.min(Math.max(cap, s.towerShield), s.towerShield + drained);
-      detail = `吸取 ${Math.round(drained)} 血量，高塔护盾 +${Math.round(s.towerShield - before)}（当前护盾 ${Math.round(s.towerShield)}）`;
+      detail = `吸取 ${formatCombatNumber(drained)} 血量，高塔护盾 +${formatCombatNumber(s.towerShield - before)}（当前护盾 ${formatCombatNumber(s.towerShield)}）`;
       s.fx.push("heal");
       break;
     }
@@ -1859,9 +1882,9 @@ function castOnePetSkill(s: BattleState, entry: FormationPet): string {
     case 3: {
       const heal = Math.min(s.towerMax - s.towerHp, (s.towerMax * n.healPct) / 100);
       s.towerHp += heal;
-      addFloat(s, TOWER_X + 30, 188, `圣光治愈 +${Math.round(heal)}`, "#8ce99a");
+      addFloat(s, TOWER_X + 30, 188, `圣光治愈 +${formatCombatNumber(heal)}`, "#8ce99a");
       addEffect(s, "burst", TOWER_X + 10, 280, 0, 0, 0.7, "#f783ac");
-      detail = `高塔回复 ${Math.round(heal)} 点生命（${Math.ceil(s.towerHp)}/${s.towerMax}）`;
+      detail = `高塔回复 ${formatCombatNumber(heal)} 点生命（${formatCombatNumber(s.towerHp)}/${formatCombatNumber(s.towerMax)}）`;
       s.fx.push("heal");
       break;
     }
@@ -2086,7 +2109,9 @@ export function impact(s: BattleState, kind: FeelKind, x: number, y: number, col
 // less; dummies flinch in place so training shows the same beat.
 export function flinch(m: Monster, amp: number) {
   const tierScale = m.tier === "Boss" ? 0.16 : m.tier === "精英" ? 0.42 : m.tier === "普通" ? 0.78 : 1;
-  m.hitKick = Math.min(14, Math.max(m.hitKick, amp * tierScale));
+  // Stationary world boss: flash/squash only, zero positional kick
+  // — it visibly never leaves its throne point.
+  if (!m.stationary) m.hitKick = Math.min(14, Math.max(m.hitKick, amp * tierScale));
   m.hitSquashT = 0.16;
   m.hitFlash = Math.max(m.hitFlash, 0.13);
 }
@@ -2132,9 +2157,11 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
     : monsterBuffs(lv, monsterWave, t.tier);
   const buffMul = 1 + buffs.hpPct / 100;
   // Training dummies carry late-Boss-scale HP so full-build cards
-  // can be watched without instantly refilling the dummy.
-  const hp = dummy ? 3200000 : Math.round(t.hp * hpScale * buffMul);
-  const jitter = Math.random() * (t.kind === "近战" ? 26 : 60);
+  // can be watched without instantly refilling the dummy. All
+  // monster HP / shield / damage carry COMBAT_SCALE (x10000
+  // magnitude pass, 2026-12-25): base tables stay pre-scale.
+  const hp = dummy ? 3200000 * COMBAT_SCALE : Math.round(t.hp * hpScale * buffMul * COMBAT_SCALE);
+  const jitter = t.stationary ? 0 : Math.random() * (t.kind === "近战" ? 26 : 60);
   const m: Monster = {
     uid: nextUid(),
     type: typeKey,
@@ -2146,19 +2173,23 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
     // a small margin, so every type walks in from the screen's
     // rightmost edge. Explicit atX (training dummies, Boss
     // summons beside the Boss) is unchanged.
-    x: atX ?? BATTLE_VIEW_X + BATTLE_VIEW_W + t.r * 1.4 + 12,
+    // Stationary world boss spawns ON its throne point at the
+    // right side of the field and never moves from it.
+    x: t.stationary ? WORLD_BOSS_X : atX ?? BATTLE_VIEW_X + BATTLE_VIEW_W + t.r * 1.4 + 12,
     y: t.fly ? ROAD_Y - 100 : ROAD_Y - 28,
     hp,
     maxHp: hp,
-    shield: Math.round((t.shield ?? 0) * hpScale * buffMul),
-    maxShield: Math.round((t.shield ?? 0) * hpScale * buffMul),
+    shield: Math.round((t.shield ?? 0) * hpScale * buffMul * COMBAT_SCALE),
+    maxShield: Math.round((t.shield ?? 0) * hpScale * buffMul * COMBAT_SCALE),
     buffHpPct: buffs.hpPct,
     ctrlResist: buffs.ctrlResist,
     ctrlImmune: buffs.ctrlImmune,
     aaResist: buffs.aaResist,
     coreWardPct: buffs.coreWardPct,
     eliteWardPct: buffs.eliteWardPct,
-    bossWardPct: buffs.bossWardPct,
+    // 世界 Boss carries its OWN ward (50%), not the level-200
+    // boss ramp's 90% — formal levels are untouched.
+    bossWardPct: t.stationary ? WORLD_BOSS_WARD_PCT : buffs.bossWardPct,
     resistShred: 0,
     resistShredT: 0,
     poisonStacks: 0,
@@ -2191,9 +2222,11 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
     liftToX: 0,
     liftBaseY: 0,
     dummy,
+    stationary: !!t.stationary,
+    pctHpBase: t.stationary ? hp / WORLD_BOSS_HP_MUL : undefined,
     wave: monsterWave,
     ctrlAcc: 0,
-    speed: t.speed * buffs.speedMul,
+    speed: t.stationary ? 0 : t.speed * buffs.speedMul,
     // Monster damage: log growth x difficulty (mods.dmgMul folds
     // in the strength curve split, x1 early -> x√5 late), plus a
     // late boost (x1.9 at
@@ -2210,13 +2243,14 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
         (1 + Math.log2(lv) * 0.18) *
         s.mods.dmgMul *
         buffs.damageMul *
-        (1 + 0.9 * Math.pow(Math.min(1, Math.max(0, (lv - 1) / 199)), 2)),
+        (1 + 0.9 * Math.pow(Math.min(1, Math.max(0, (lv - 1) / 199)), 2)) *
+        COMBAT_SCALE,
     ),
     range: t.range,
     // Monster "range" values were tuned as absolute stop positions
     // against the old tower anchor (x=200); re-anchor them on the
     // current TOWER_X so the whole stop line moves with the tower.
-    stopX: TOWER_X + (t.range - 200) + jitter,
+    stopX: t.stationary ? WORLD_BOSS_X : TOWER_X + (t.range - 200) + jitter,
     coin: Math.round(t.coin * (1 + Math.log2(lv) * 0.3) * s.mods.coinMul),
     color: t.color,
     r: t.r,
@@ -2245,7 +2279,11 @@ function spawnMonster(s: BattleState, typeKey: string, atX?: number, dummy = fal
   s.seenTypes.add(typeKey);
   // Boss warning: the one Boss of the level announces itself the
   // moment it steps onto the field (final wave only).
-  if (!dummy && t.tier === "Boss") {
+  if (!dummy && t.stationary) {
+    say(s, "👑 星渊魔君降临！它坐在星骸王座上远程轰击高塔，不会移动——守住高塔，90 秒内打出最高伤害");
+    s.fx.push("explosion");
+    s.shake = Math.max(s.shake, 6);
+  } else if (!dummy && t.tier === "Boss") {
     say(s, "⚠️ 骨龙 Boss 出现！集火它，别让它召唤小怪");
     s.fx.push("explosion");
     s.shake = Math.max(s.shake, 6);
@@ -2286,7 +2324,7 @@ function towerDamage(s: BattleState, rawDmg: number) {
     const absorbed = Math.min(s.towerShield, dmg);
     s.towerShield -= absorbed;
     dmg -= absorbed;
-    addFloat(s, TOWER_X + 30, 188, `护盾-${Math.round(absorbed)}`, "#93c5fd");
+    addFloat(s, TOWER_X + 30, 188, `护盾-${formatCombatNumber(absorbed)}`, "#93c5fd");
     if (dmg <= 0) {
       s.fx.push("towerHit");
       return;
@@ -2434,7 +2472,7 @@ function noteReaction(
 }
 
 function reactionDamageText(dmg: number): string {
-  return dmg > 0 ? ` -${Math.round(dmg).toLocaleString("en-US")}` : "";
+  return dmg > 0 ? ` -${formatCombatNumber(dmg)}` : "";
 }
 
 // Judge one landed elemental card hit against the chain pool and
@@ -2493,7 +2531,7 @@ export function applyElementHit(
         if (other !== m && (other.reactionLockUntil[key] ?? 0) > s.elapsed) continue;
         other.reactionLockUntil[key] = s.elapsed + REACTION_SAME_LOCK_T;
         total += damageMonster(s, other, amount, "#e599f7", { reaction: true });
-        if (!other.dead && !other.ctrlImmune) {
+        if (!other.dead && !other.ctrlImmune && !other.stationary) {
           other.x = Math.min(
             SPAWN_X,
             other.x + 65 * (1 + s.gems.knockback) * (1 - effCtrlResist(other)),
@@ -2591,15 +2629,22 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
       rest -= absorbed;
     }
   } else {
+    // Flat damage carries COMBAT_SCALE here — the single
+    // settlement point for 平A / cards / pets / DoT / control
+    // ticks, whose tables all store pre-scale base values. The
+    // %-of-max-HP part below reads the already-scaled maxHp and
+    // is NOT scaled again; reaction clean settlement (above)
+    // already works in scaled actual damage.
     rest =
-      source === "aa"
+      (source === "aa"
         ? (rawDmg + L.flatAa) * (1 + L.aaDmg) * s.aaScale * (1 - m.aaResist / 100)
-        : rawDmg * (1 + L.cardDmg + G.cardDmg + C.cardDmg) * s.powerScale * (1 + (s.wave - 1) * 0.015) * (m.vulnT > 0 ? 1 + m.vulnPct : 1);
+        : rawDmg * (1 + L.cardDmg + G.cardDmg + C.cardDmg) * s.powerScale * (1 + (s.wave - 1) * 0.015) * (m.vulnT > 0 ? 1 + m.vulnPct : 1)) *
+      COMBAT_SCALE;
     // %-of-max-HP damage already scales with monster HP growth, so
     // it takes the card-damage bonuses but NOT powerScale again
     // (the old powerScale x0.6 double-counted late HP inflation).
     if (opts?.pctMaxHp)
-      rest += m.maxHp * opts.pctMaxHp * (source === "aa" ? 1 : 1 + L.cardDmg + G.cardDmg + C.cardDmg);
+      rest += (m.pctHpBase ?? m.maxHp) * opts.pctMaxHp * (source === "aa" ? 1 : 1 + L.cardDmg + G.cardDmg + C.cardDmg);
     if (opts?.eliteMul && (m.tier === "精英" || m.tier === "Boss")) rest *= opts.eliteMul;
     // Lottery tier bonuses: 精英增伤 / Boss增伤 stack on every source.
     if (m.tier === "精英") rest *= 1 + L.eliteDmg;
@@ -2639,7 +2684,7 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
       shieldDamage = absorbed;
       rest -= absorbed / shieldMul;
       if (!opts?.reaction)
-        addFloat(s, m.x, m.y - m.r - 16, `盾-${Math.round(absorbed)}`, "#93c5fd");
+        addFloat(s, m.x, m.y - m.r - 16, `盾-${formatCombatNumber(absorbed)}`, "#93c5fd");
     }
   }
   // Actual HP this instance removes, capped by remaining life:
@@ -2669,7 +2714,7 @@ export function damageMonster(s: BattleState, m: Monster, rawDmg: number, color 
         m.y - m.r - 4,
         executed
           ? "☠️ 术法灭小！"
-          : `${crit ? "暴击 " : ""}-${Math.round(rest).toLocaleString("en-US")}${immunityTag}`,
+          : `${crit ? "暴击 " : ""}-${formatCombatNumber(rest)}${immunityTag}`,
         executed ? "#f0abfc" : crit ? "#fb923c" : color,
         executed ? 1.35 : crit ? 1.5 : undefined,
       );
@@ -3360,6 +3405,20 @@ function castSkillAt(s: BattleState, id: number, x: number, y: number, auto = fa
       if (!target) {
         if (!auto) say(s, "放逐之门要指着一只怪物释放（优先放逐精英）");
         return false;
+      }
+      if (target.stationary) {
+        // 星渊魔君锚定在星骸王座上：放逐之门拖不动它、也吞不掉它，
+        // 锁链只能原地束缚（按 Boss 抗控结算眩晕），放逐伤害照常
+        // 结算，位置一寸不移。
+        addEffect(s, "hellgate", Math.min(W - 55, target.x + 105), GROUND_Y, target.uid, rk, 1.75, "#f87171");
+        addFloat(s, target.x, target.y - target.r - 26, "王座锚定！锁链原地束缚", "#fca5a5");
+        applyControl(s, target, "stun", 3);
+        damageMonster(s, target, (SKILL_NUMBERS[12]?.dmg ?? 4800) * M.dmg, "#fca5a5", {
+          pctMaxHp: (SKILL_NUMBERS[12]?.pct ?? 0.15) * factor,
+          element: "fire",
+        });
+        s.fx.push("explosion");
+        break;
       }
       // the gate rises on the road just BEHIND the target (away
       // from the tower), so the haul drags it backwards into the
@@ -4063,7 +4122,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
       s.phase = "lost";
       s.timedOut = true;
       s.fx.push("defeat");
-      say(s, "⏰ 超时了！本关挑战失败");
+      say(s, s.worldBoss ? "⏰ 90 秒到！本场伤害结算中" : "⏰ 超时了！本关挑战失败");
     }
   }
 
@@ -4231,7 +4290,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
         m.burnDps = Math.max(m.burnDps, q.burnDps);
         m.burnTime = Math.max(m.burnTime, q.burnTime ?? 3);
       }
-      if (q.knockback) m.x = Math.min(SPAWN_X, m.x + q.knockback * (1 + s.gems.knockback));
+      if (q.knockback && !m.stationary) m.x = Math.min(SPAWN_X, m.x + q.knockback * (1 + s.gems.knockback));
       if (q.vulnPct) {
         m.vulnPct = Math.max(m.vulnPct, q.vulnPct);
         m.vulnT = Math.max(m.vulnT, q.vulnDur ?? 6);
@@ -4600,7 +4659,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
         impact(s, "normal4", tor.x, ROAD_Y, "#5eead4");
       }
       if (m.dead) continue;
-      const catchChance = m.ctrlImmune
+      const catchChance = m.ctrlImmune || m.stationary
         ? 0
         : (m.tier === "Boss" ? 0.14 : m.tier === "精英" ? 0.32 : 0.48) * (1 - effCtrlResist(m));
       if (Math.random() < catchChance) {
@@ -4610,7 +4669,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
         m.liftToX = Math.min(SPAWN_X, m.x + 270);
         m.liftBaseY = m.fly ? ROAD_Y - 100 : ROAD_Y - 28;
         addFloat(s, m.x, m.y - m.r - 26, "卷起！", "#99f6e4");
-      } else if (!m.ctrlImmune) {
+      } else if (!m.ctrlImmune && !m.stationary) {
         m.x = Math.min(SPAWN_X, m.x + 95 * (1 + s.gems.knockback) * (1 - effCtrlResist(m)));
       }
     }
@@ -4719,7 +4778,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
       while (m.reactionBurnAcc >= 0.5) {
         m.reactionBurnAcc -= 0.5;
         const dealt = damageMonster(s, m, m.reactionBurnDps * 0.5, "#ff6b6b", { reaction: true, dot: true });
-        if (dealt > 0) addFloat(s, m.x, m.y - m.r - 20, `🔥 -${Math.round(dealt).toLocaleString("en-US")}`, "#ff8787");
+        if (dealt > 0) addFloat(s, m.x, m.y - m.r - 20, `🔥 -${formatCombatNumber(dealt)}`, "#ff8787");
         if (m.dead) break;
       }
       if (m.reactionBurnT <= 0) {
@@ -4845,6 +4904,10 @@ export function stepBattle(s: BattleState, rawDt: number) {
     }
     let speedMul = slow;
     if (m.freeze > 0 || m.root > 0 || m.stun > 0 || m.liftT > 0) speedMul = 0;
+    // 星渊魔君站桩远程：攻击时钟在硬控期间照常走（控制链只能拖住
+    // 发射、不能把它的攻击节奏整体推迟），控制一结束星核弹立刻
+    // 出膛——满配控制链下高塔也要持续承压。
+    if (m.stationary && !m.silenced) m.attackCool -= dt;
     if (s.timeStop > 0) speedMul *= m.tier === "Boss" ? 0.25 : 0;
     if (m.type === "werewolf" && m.hp < m.maxHp * 0.35) speedMul *= 1.5;
 
@@ -4864,7 +4927,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
       // neither move nor attack — that is the whole point of a
       // control chain (ranged monsters included).
       if (!m.silenced) {
-        m.attackCool -= dt;
+        if (!m.stationary) m.attackCool -= dt;
         if (m.attackCool <= 0) {
           m.attackCool = m.tier === "Boss" ? 1.3 : 1.6;
           if (m.kind === "近战" && m.tier !== "Boss") {
@@ -4890,7 +4953,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
               weaponId: -1,
               hostile: true,
               dud: m.inMist && Math.random() < 0.55,
-              kind: m.type === "boss" ? "fire" : m.type === "archer" || m.type === "thrower" ? "arrow" : "blood",
+              kind: m.type === "worldboss" ? "starburst" : m.type === "boss" ? "fire" : m.type === "archer" || m.type === "thrower" ? "arrow" : "blood",
               dead: false,
             });
             if (m.type === "vampire") {
@@ -4902,7 +4965,7 @@ export function stepBattle(s: BattleState, rawDt: number) {
               const heal = Math.min(m.maxHp - m.hp, Math.round(m.dmg * 0.55));
               if (heal > 0) {
                 m.hp += heal;
-                addFloat(s, m.x, m.y - m.r - 18, `吸血回复 +${heal.toLocaleString("en-US")}`, "#fda4af");
+                addFloat(s, m.x, m.y - m.r - 18, `吸血回复 +${formatCombatNumber(heal)}`, "#fda4af");
               }
             }
           }

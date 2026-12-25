@@ -152,9 +152,41 @@ export interface Weapon {
   icon: string;
 }
 
-// Weapon 平A damage is on the x40 balance scale (see the balance
-// note above TOWER_BASE_HP): 普通法杖 920/hit against a 3,680-HP
-// 骷髅士兵 at level 1 — the same 4 hits as before the rescale.
+// ---------- 全游戏战斗数值量级 (2026-12-25, user-fixed) ----------
+// 满配世界 Boss 单场约 200 万 -> 暂定 2000 亿：全游戏伤害与承伤
+// 数值同步放大 10000 倍，平衡比例 / 三层分工 / 难度曲线 / 倒计时
+// 一字不变，只把数字量级拉高。实现上所有基础表（武器 / 怪物 /
+// 技能卡 / 普通卡 / 宠物）仍存放大前的基准值，引擎在结算点统一
+// 乘 COMBAT_SCALE：damageMonster 的固定伤害部分、spawnMonster 的
+// 怪物生命/护盾/伤害、高塔基础生命与抽奖固定加成。百分比部分
+// （%最大生命、治疗/护盾/吸血的比例、反应倍率）本来就以已放大的
+// 生命/实际伤害为基数，自动同步、绝不二次放大。战力口径不变
+// （战力是养成进度标尺，不是伤害），货币/奖励不变，存档不存
+// 战斗数值所以不清档、无需迁移存档字段。
+export const COMBAT_SCALE = 10_000;
+
+// 大数字显示：万 / 亿 / 兆，避免战斗飘字与面板被十几位数字撑爆。
+// <1 万原样带千分位；万/亿保留至多 2 位小数（去尾零），兆同理。
+// 例：9200000 -> 920万，1597400000 -> 15.97亿，
+// 200000000000 -> 2000亿，1678000000000 -> 1.68兆。
+export function formatCombatNumber(n: number): string {
+  const v = Math.round(n);
+  const sign = v < 0 ? "-" : "";
+  const a = Math.abs(v);
+  const trim = (x: number) => {
+    const s = x.toFixed(2).replace(/\.?0+$/, "");
+    return s === "" ? "0" : s;
+  };
+  if (a >= 1_000_000_000_000) return `${sign}${trim(a / 1_000_000_000_000)}兆`;
+  if (a >= 100_000_000) return `${sign}${trim(a / 100_000_000)}亿`;
+  if (a >= 10_000) return `${sign}${trim(a / 10_000)}万`;
+  return `${sign}${a.toLocaleString("en-US")}`;
+}
+
+// Weapon 平A damage table stores pre-COMBAT_SCALE base values (see
+// the balance note above TOWER_BASE_HP): 普通法杖 base 920/hit
+// against a base 3,680-HP 骷髅士兵 at level 1 — the same 4 hits
+// at any scale; in game both read x10000 （伤害 920万 / 生命 3680万）.
 export const WEAPONS: Weapon[] = [
   { id: 0, name: "普通法杖", cost: 0, dmg: 920, rate: 0.67, mode: "single", desc: "没有任何特殊效果，只能造成伤害", icon: "🪄" },
   { id: 1, name: "贯穿法杖", cost: 120, dmg: 840, rate: 0.73, mode: "pierce", desc: "平 A 贯穿最多 3 只怪", icon: "🪄" },
@@ -172,7 +204,7 @@ export const WEAPONS: Weapon[] = [
   // it （寒霜 720,000 / 雷霆 1,200,000) keep their purchase value;
   // the dragon staff stays competitive as an area/burn sidegrade,
   // not a power upgrade over 圣光/月蚀.
-  { id: 7, name: "古龙法杖", cost: 0, dmg: 1080, rate: 0.92, mode: "dragon", desc: "活动武器：主目标点燃 320/秒持续 2.5 秒，周围怪物吃 50% 溅射", activity: true, icon: "🐉" },
+  { id: 7, name: "古龙法杖", cost: 0, dmg: 1080, rate: 0.92, mode: "dragon", desc: "活动武器：主目标点燃 320万/秒持续 2.5 秒，周围怪物吃 50% 溅射", activity: true, icon: "🐉" },
   { id: 8, name: "雷霆法杖", cost: 650, dmg: 1120, rate: 0.8, mode: "thunder", desc: "平 A 连锁并短暂麻痹", icon: "⚡" },
 ];
 
@@ -193,6 +225,10 @@ export interface MonsterType {
   fly?: boolean;
   shield?: number;
   dark?: boolean;
+  // 世界 Boss only: fixed at its spawn point for the whole fight —
+  // never walks toward the tower, never gets knocked / lifted /
+  // banished out of position; it attacks the tower from range.
+  stationary?: boolean;
   desc: string;
 }
 
@@ -300,6 +336,18 @@ export const MONSTER_TYPES: Record<string, MonsterType> = {
   knight: { key: "knight", name: "死亡骑士", model: "C 血月死亡骑士", tier: "精英", kind: "近战", hp: 17200, speed: 42, dmg: 1360, range: 276, coin: 70, color: "#7f1d1d", r: 30, shield: 7200, dark: true, desc: "黑红重甲、血月胸纹、金色眼睛与红色巨剑的死亡骑士，重甲带盾，撞塔伤害极高。" },
   banshee: { key: "banshee", name: "女妖", model: "C 幽魂女妖", tier: "精英", kind: "远程", hp: 12400, speed: 52, dmg: 1000, range: 600, coin: 65, color: "#a5f3fc", r: 26, fly: true, dark: true, desc: "半透明的幽魂女妖：白色长发、灵魂锁链缠身，飘在空中尖啸攻击，移动较快。" },
   boss: { key: "boss", name: "骨龙", model: "C 血月骨龙", tier: "Boss", kind: "混合", hp: 76000, speed: 27, dmg: 1520, range: 430, coin: 220, color: "#7c1d26", r: 58, dark: true, desc: "血月骨龙：深红黑骨、金色龙角、翼膜带血月纹路。近战与远程混合，远处喷亡灵火焰，靠近后爪击，还能召唤小怪。胸腔的血红心脏是弱点。" },
+  // 世界挑战独立 Boss (2026-12-25, user: 世界boss是单独的boss，
+  // 具有远程攻击手段，不会移动位置）: NOT the level 骨龙 — its own
+  // name/model （星渊魔君：黑紫魔铠 + 星冕 + 巨翼 + 胸口星核，坐在
+  // 右侧星骸王座上）, stationary at the right side of the field and
+  // bombarding the tower from range with 星核弹. It never walks,
+  // never summons, and displacement (knockback / tornado lift /
+  // banish haul) cannot move it; hard control and element
+  // reactions still work on it under the Boss rules, with its own
+  // ward (WORLD_BOSS_WARD_PCT, not the level-200 90%). Base hp/dmg
+  // match the 骨龙 base so %-of-max-HP damage reads the same; the
+  // world-boss run applies its own hp/dmg multipliers on top.
+  worldboss: { key: "worldboss", name: "星渊魔君", model: "独立建模 · 星渊魔君（星骸王座）", tier: "Boss", kind: "远程", hp: 76000, speed: 0, dmg: 1520, range: 1400, coin: 0, color: "#5b21b6", r: 64, dark: true, stationary: true, desc: "世界挑战专属 Boss：黑紫魔铠、星冕巨翼、胸口星核的星渊魔君，端坐在战场右侧的星骸王座上，全程不移动位置，远程发射星核弹轰击高塔。高塔血量清空本场结束，已打伤害照常计入全服共享血条。击退、龙卷、放逐都挪不动它，只能靠控制链拖住它的攻击节奏。" },
 };
 
 export interface LevelDef {
@@ -734,7 +782,9 @@ export const NORMAL_NUMBERS: Record<number, NormalNumbers> = {
 
 // Thousands separators for the x40 balance scale's five-figure
 // card numbers on card faces / codex lines.
-const fmtNum = (n: number): string => Math.round(n).toLocaleString("en-US");
+// Card-face numbers are pre-scale base values; display them at the
+// in-game x10000 magnitude with 万/亿/兆 formatting.
+const fmtNum = (n: number): string => formatCombatNumber(n * COMBAT_SCALE);
 
 // Human-readable stat line for card faces / codex, computed from the
 // same constants the engine uses (rank/star scaling included).
@@ -876,8 +926,12 @@ export const ACTIVITIES: Activity[] = [
 // Bosses immunize 45%->80% of every hit while legendary damage came
 // down — so the 蝙蝠 2.6-hits / 终焉 45% anchors above describe the
 // pre-layer scale, not the current late game.
-export const TOWER_BASE_HP = 20800;
-export const TOWER_HP_PER_LEVEL = 3600;
+// Tower HP constants carry COMBAT_SCALE directly (2026-12-25
+// x10000 magnitude pass): base 20,800 -> 2.08亿， per level
+// 3,600 -> 3600万， full build 159,740 -> 15.97亿. Ratios against
+// monster damage are exactly as calibrated above.
+export const TOWER_BASE_HP = 20800 * COMBAT_SCALE;
+export const TOWER_HP_PER_LEVEL = 3600 * COMBAT_SCALE;
 export const TOWER_UPGRADE_COST = (level: number) => 150 + (level - 1) * 120;
 export const LEVEL_REWARD = (levelIndex: number) => 100 + Math.round(Math.sqrt(levelIndex) * 60);
 // Normal-card draw interval (user rule, 2026-12-11: slowed to 8s
@@ -1569,12 +1623,18 @@ export function lotteryEffectText(bonus: LotteryBonus, level: number): string {
   if (bonus.key === "towerRegen") return `每秒回复 ${num}% 塔血`;
   if (bonus.key === "waveHeal") return `每波回复 ${num}% 塔血`;
   if (bonus.key === "openingParticles") return `开局每种元素 +${num} 颗粒`;
+  // Combat flat bonuses （平A攻击 / 高塔生命） display at the x10000
+  // in-game magnitude; their table values stay pre-scale base.
+  if (bonus.key === "flatAa" || bonus.key === "flatTowerHp")
+    return `+${formatCombatNumber(total * COMBAT_SCALE)}`;
   return bonus.unit === "%" ? `+${num}%` : `+${num}`;
 }
 
 export function lotteryPerLevelText(bonus: LotteryBonus): string {
   if (bonus.key === "multiTarget") return "1/4/7/10级各+1目标";
   if (bonus.key === "handLimit") return "3/5/8/10级各+1张（6→10）";
+  if (bonus.key === "flatAa" || bonus.key === "flatTowerHp")
+    return `每级 +${formatCombatNumber(bonus.perLevel * COMBAT_SCALE)}`;
   const num = Number.isInteger(bonus.perLevel) ? `${bonus.perLevel}` : `${bonus.perLevel}`;
   return bonus.unit === "%" ? `每级 +${num}%` : `每级 +${num}`;
 }
@@ -1717,8 +1777,11 @@ export function lotteryStats(levels: number[] | undefined): LotteryStats {
     splashRadius: pct("splashRadius"),
     chainRange: pct("chainRange"),
     slowPotency: pct("slowPotency"),
+    // flatAa stays pre-scale base (damageMonster scales the whole
+    // flat 平A sum once); flatTowerHp joins the already-scaled
+    // tower base, so it carries COMBAT_SCALE here.
     flatAa: 120 * lv("flatAa"),
-    flatTowerHp: 1200 * lv("flatTowerHp"),
+    flatTowerHp: 1200 * lv("flatTowerHp") * COMBAT_SCALE,
     eliteCoin: pct("eliteCoin"),
     bossCoin: pct("bossCoin"),
   };
@@ -1969,7 +2032,7 @@ export function petSkillDesc(species: PetSpecies, realm: number, scale = 1): str
     case 4:
       return `六种元素各获得 ${n.particles} 颗粒（10 颗粒合成 1 个元素）`;
     case 5:
-      return `全场怪物受到 ${n.dmg.toLocaleString("en-US")} 点伤害，并点燃 ${n.burnDps.toLocaleString("en-US")}/秒、持续 3 秒`;
+      return `全场怪物受到 ${formatCombatNumber(n.dmg * COMBAT_SCALE)} 点伤害，并点燃 ${formatCombatNumber(n.burnDps * COMBAT_SCALE)}/秒、持续 3 秒`;
     case 6:
       return `预置涅槃：高塔血量归零时浴火复活至 ${n.revivePct}% 生命（每局触发一次后需重新释放）`;
     case 7:
@@ -2702,26 +2765,45 @@ export function clothingEffectText(piece: {
   return `${slot.statLabel} +${shown}%${piece.special ? "（特殊衣服 ×1.2）" : ""}`;
 }
 
-// 世界挑战 · 世界Boss (2026-12-24 redesign, user-fixed form):
-// ONE very strong boss for the whole server with ONE shared HP
-// bar stored on the server. A run is a 90-second timed output
-// battle against the single boss at FIXED level-200 strength
-// (same numbers for everyone, so damage is comparable); the tower
-// cannot fall during the run — it is pure output. The run's boss
-// damage is reported to the server, deducted from the shared bar
-// and accumulated into the cycle damage leaderboard. The cycle
-// settles when the boss dies or the 7-day window ends: ranks 1-3
-// receive 特殊衣服 (above), lower ranks descending rewards, then
-// a fresh boss spawns with HP scaled from the last cycle. Daily
-// runs stay 3 (enforced server-side too). Admin 玩家001 may fight
-// but its damage is not counted. Numbers marked 拟定 are tuning
-// values shown in-game.
+// 世界挑战 · 世界Boss (2026-12-24 redesign, user-fixed form;
+// 2026-12-25 rework): ONE very strong boss for the whole server
+// with ONE shared HP bar stored on the server. The boss is its
+// OWN monster （星渊魔君， MONSTER_TYPES.worldboss): stationary on
+// its throne at the right side of the field, bombarding the tower
+// from range — it never walks toward the tower and cannot be
+// displaced. A run is 90 seconds against it at fixed level-200
+// growth scaling (same numbers for everyone, so damage is
+// comparable) with the player's REAL tower HP (same formula as a
+// normal level): its ranged hits damage the tower, and if the
+// tower falls the run ends early with the damage dealt so far
+// still counted. The run's boss damage is reported to the
+// server, deducted from the shared bar and accumulated into the
+// cycle damage leaderboard. The cycle settles when the boss dies
+// or the 7-day window ends: ranks 1-3 receive 特殊衣服 (above),
+// lower ranks descending rewards, then a fresh boss spawns with
+// HP scaled from the last cycle. Daily runs stay 3 (enforced
+// server-side too). Admin 玩家001 may fight but its damage is not
+// counted.
+//
+// 2026-12-25 recalibration (user real-device anchor: full build
+// ~200万/run against the old borrowed 骨龙 at 90% ward, shared HP
+// 2亿 unreachable): the whole game moved to the x10000 magnitude
+// (COMBAT_SCALE) AND the world boss gets its own 50% ward instead
+// of the level-200 boss 90% — the formal levels' three-layer
+// ward is untouched. Net full-build run lands in the 2000亿
+// magnitude the user fixed. Its ranged damage is its own factor
+// of the level-200 scaling so a full tower survives the 90s under
+// pressure while a new account's tower falls partway (damage
+// still counted). Shared HP / run cap are in actions.ts at the
+// same magnitude; numbers marked 拟定 are tuning values.
 export const CHALLENGE_RUNS_PER_DAY = 3;
-export const WORLD_BOSS_SECONDS = 90; // 拟定：单场输出时长
-export const WORLD_BOSS_LEVEL = 200; // 固定强度，保证伤害可比
-export const WORLD_BOSS_HP_MUL = 3; // 本地 Boss 血量倍率（90 秒打不死）
-export const WORLD_BOSS_RUN_DAMAGE_CAP = 30_000_000; // 服务端单场钳制（拟定）
-export const WORLD_BOSS_CYCLE_DAYS = 7; // 拟定：一轮周期
+export const WORLD_BOSS_SECONDS = 90; // 单场时长（秒）
+export const WORLD_BOSS_LEVEL = 200; // 固定成长强度，保证伤害可比
+export const WORLD_BOSS_HP_MUL = 10; // 本地 Boss 血量倍率（90 秒打不死，不截断伤害；%最大生命伤害按未乘倍率的 200 关 Boss 血量结算，不随此倍率膨胀）
+export const WORLD_BOSS_WARD_PCT = 50; // 独立常驻免伤（不套 200 关 Boss 的 90%）
+export const WORLD_BOSS_DMG_FACTOR = 0.055; // 远程伤害 = 200 关伤害倍率 × 此系数（单独校准）
+export const WORLD_BOSS_RUN_DAMAGE_CAP = 1_000_000_000_000; // 服务端单场钳制 1兆（防刷，约为合法满配模拟上限 3 倍）
+export const WORLD_BOSS_CYCLE_DAYS = 7; // 一轮周期
 // 拟定奖励表 — must match worldBossRewardForRank in actions.ts.
 export const WORLD_BOSS_REWARD_TABLE: { rank: string; reward: string }[] = [
   { rank: "第 1 名", reward: "✨特殊衣服 5 级 1 件 + 🪙20000 + 🔮50 + 🧩500" },
